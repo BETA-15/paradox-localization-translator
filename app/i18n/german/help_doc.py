@@ -72,6 +72,8 @@ Speichert den bisherigen Cache und die Sitzung und hält die Verarbeitung an. Be
 ［Einstellungen auf aktuelle Übersetzung anwenden］:
 Wenn Sie während der Übersetzung Modell, Anbieter, URL, Stapelgröße, Parallelität, Glossar, die Einstellungen für die kombinierte Nutzung von Englisch und Chinesisch usw. ändern, verwendet die Anwendung nach einem Klick auf diesen Button die neuen Einstellungen ab dem nächsten Stapel.
 
+Verwenden Sie ［Zusätzliche Übersetzungsanweisungen (global)］ in den Einstellungen und ［Anweisungen…］ für den ausgewählten Eintrag in einer der beiden Warteschlangen. Jedes Feld fasst 2.000 Zeichen. Globale Anweisungen stehen zuerst. Die Anweisungen werden beim Start festgelegt. Die Differenzübersetzung aus der Differenzprüfung und die automatische Korrektur im QA-Tab verwenden nur globale Anweisungen.
+
 ［Ausgewählte Einträge überschreiben］:
 Überträgt die fertige Übersetzung in den Ursprungsmod oder in den für die Zielsprache erkannten Übersetzungsmod.
 Wenn ein Übersetzungsmod vorhanden ist, schreibt „Ja“ im Bestätigungsdialog die Änderungen in den Übersetzungsmod, „Nein“ in den Ursprungsmod und „Abbrechen“ beendet den Vorgang ohne Übernahme. Vor dem Überschreiben wird das Ziel ausdrücklich angezeigt und eine Sicherung erstellt.
@@ -208,6 +210,8 @@ Beispiel (Japanisch): Grand Campaign → 開辺
 
 Wenn der passende Originaltext in einem Übersetzungsstapel enthalten ist, werden nur die betreffenden Begriffe in den LLM-Prompt aufgenommen.
 Auch Änderungen am Glossar während der Verarbeitung werden ab dem nächsten Stapel wirksam, wenn Sie die Einstellungen auf die aktuelle Übersetzung anwenden.
+
+Alphanumerische Begriffe werden an Wortgrenzen gesucht: Art passt nicht zu Artillery. Die Endungen s, es, 's und ’s zählen zum selben Wort. Längere Treffer haben Vorrang vor darin enthaltenen kürzeren Begriffen. Das gilt für Prompt, QA-Warnungen und Sammelvereinheitlichung.
 
 '''),
     ('s11_models', '''【11. Tab Modelle / Verbindung】
@@ -387,4 +391,4 @@ Das Werkzeug ist kostenlos und alle Funktionen stehen jedem zur Verfügung (MIT-
 • Wenn maschinell übersetzte Texte enthalten sind, hilft ein entsprechender Hinweis in der Beschreibung den Nutzern bei ihrer Entscheidung.
 '''),
 ]
-SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': '38ceaa862083', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': 'f3d3a966a4a3', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': '054ef2c9de07', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}
+SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': 'b95bb06e134f', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': '742067506fed', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': 'c670d34f602e', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}

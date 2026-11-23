@@ -73,6 +73,8 @@ HELP_SECTIONS = [
 ［将设置应用于当前翻译］：
 翻译过程中更改模型、提供商、URL、批次、并行、术语表或英中双源设置等后，点击此按钮，即可从下一批次起使用新设置。
 
+在设置中使用［附加翻译指示（全局）］，或在任一翻译队列中用［附加指示…］为所选项目添加指示。每个字段最多输入 2,000 个字符。全局指示在前。翻译开始时固定所用指示。通过差异扫描启动的翻译及 QA 标签页中的自动修复只使用全局指示。
+
 ［批量覆盖所选项目］：
 将已完成的译文应用到原模组，或已检测到的目标语言翻译模组。
 如果存在翻译模组，可在确认窗口中选择“是”，将差异覆盖到翻译模组；选择“否”，覆盖原模组；选择“取消”，中止操作。覆盖前会明确显示操作对象，并创建备份。
@@ -209,6 +211,8 @@ AI 校对使用当前的翻译用 LLM 设置。更改设置后，请点击［应
 
 如果翻译批次包含对应的原文，只会将相关术语提供给 LLM 提示词。
 即使在翻译过程中更改术语表，只要将设置应用于当前翻译，也会从下一批次起生效。
+
+字母数字术语按单词边界匹配（Art 不匹配 Artillery）。词尾 s、es、's 和 ’s 视为同一个词。较长术语命中后，不再计算其中较短的术语。这适用于提示词、QA 警告及批量统一术语。
 
 '''),
     ('s11_models', '''【11. 模型 / 连接 标签页】
@@ -389,4 +393,4 @@ Paradox Localization Translator/
 • 如果包含机器翻译，请在说明中注明，以便用户自行判断。
 '''),
 ]
-SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': '38ceaa862083', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': 'f3d3a966a4a3', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': '054ef2c9de07', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}
+SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': 'b95bb06e134f', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': '742067506fed', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': 'c670d34f602e', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}

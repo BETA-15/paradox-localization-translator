@@ -73,6 +73,8 @@ O ana kadarki önbelleği ve oturumu kaydederek işlemi durdurur. Uygulamayı bi
 ［Mevcut çeviriye ayarları uygula］:
 Çeviri sırasında model, sağlayıcı, URL, toplu işlem boyutu, paralellik, Sözlük, İngilizce ve Çinceyi birlikte kullanma ayarı veya başka ayarları değiştirdikten sonra bu düğmeye basarsanız, yeni ayarlar bir sonraki toplu işlemden itibaren kullanılır.
 
+Ayarlarda ［Ek çeviri talimatları (genel)］ alanını, iki kuyruktan birinde seçili öğe için ［Ek talimatlar…］ düğmesini kullanın. Her alan 2.000 karakter alır. Genel talimatlar önce kullanılır. Talimatlar başlangıçta sabitlenir. Fark taramasından başlatılan çeviri ve QA sekmesindeki otomatik onarım yalnızca genel talimatları kullanır.
+
 ［Seçilenlerin üzerine topluca yaz］:
 Tamamlanmış çeviriyi kaynak moda veya hedef dil için tespit edilmiş çeviri moduna uygular.
 Mevcut bir çeviri modu varsa, onay ekranında 「Evet」 seçeneği farkları çeviri moduna yazar; 「Hayır」 kaynak modun üzerine yazar; 「İptal」 işlemi iptal eder. Üzerine yazmadan önce hedef açıkça belirtilir ve bir yedek oluşturulur.
@@ -209,6 +211,8 @@ Bir sonucu seçtiğinizde mevcut çeviriyi düzenleyebilir ve ［Bu Japonca çev
 
 İlgili kaynak terim çeviri grubunda yer alıyorsa, LLM istemine yalnızca o terim sunulur.
 Çeviri sırasında Sözlük verilerini değiştirirseniz, ayarları mevcut çeviriye uygulayarak değişikliklerin bir sonraki toplu işlemden itibaren kullanılmasını sağlayabilirsiniz.
+
+Alfasayısal terimler sözcük sınırında eşleştirilir: Art, Artillery ile eşleşmez. s, es, 's ve ’s ekleri aynı sözcüğün parçası sayılır. Uzun eşleşme, içindeki kısa terime göre önceliklidir. Bu kural istem, QA uyarıları ve toplu terim birleştirme için geçerlidir.
 
 '''),
     ('s11_models', '''【11. Modeller / Bağlantı sekmesi】
@@ -389,4 +393,4 @@ Araç ücretsizdir ve tüm özelliklerini herkes kullanabilir (MIT lisansı).
 • Makine çevirisi içeriyorsa bunu açıklamada belirtmeniz, kullanıcıların karar vermesini kolaylaştırır.
 '''),
 ]
-SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': '38ceaa862083', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': 'f3d3a966a4a3', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': '054ef2c9de07', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}
+SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': 'b95bb06e134f', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': '742067506fed', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': 'c670d34f602e', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}

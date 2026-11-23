@@ -71,7 +71,9 @@ Save the cache and session up to this point, then stop. You can resume the next 
 ［Apply settings to current translation］:
 After changing the model, provider, URL, batch size, worker count, Glossary, combined English/Chinese settings, or other settings during translation, press this button to use the new settings from the next batch onward.
 
-［Overwrite］:
+Use ［Additional translation instructions (global)］ in Settings and ［Instructions…］ for the selected item in either queue. Each field holds up to 2,000 characters. Global instructions go first. The instructions are fixed at the start of translation. Diff translation from the diff scan and auto-repair from the QA tab use only the global instructions.
+
+［Overwrite selected items］:
 Apply the completed translation to the source mod or a detected translation mod for the target language.
 If an existing translation mod has been found, choose “Yes” in the confirmation dialog to overwrite differences in the translation mod, “No” to overwrite the source mod, or “Cancel” to stop. The destination is shown explicitly and a backup is created before overwriting.
 
@@ -207,6 +209,8 @@ Example (Japanese): Grand Campaign → 開辺
 
 When the corresponding source text is included in a translation batch, only the relevant terms are supplied in the LLM prompt.
 If you change the Glossary during translation, applying settings to the current translation makes the changes take effect from the next batch onward.
+
+Alphanumeric terms match at word boundaries: Art does not match Artillery. The endings s, es, 's and ’s count as the same word. Longer matches take precedence over shorter terms they contain. This applies to prompt terms, QA warnings and bulk term normalization.
 
 '''),
     ('s11_models', '''【11. Model / Connection tab】
@@ -358,7 +362,7 @@ Repair gaps in an existing translation mod:
 3. Translate the target mod
 4. During translation, you can use ［Pause］ or ［Save and stop］
 5. Use ［Open output］ to check the completed files
-6. Press ［Overwrite］; if a translation mod for the target language has been found, select the destination in the confirmation dialog
+6. Press ［Overwrite selected items］; if a translation mod for the target language has been found, select the destination in the confirmation dialog
 
 Translate additions only after a mod update:
 1. Choose the target language and add the updated mod again
@@ -387,4 +391,4 @@ The tool is free, and all features are available to everyone (MIT license).
 - If it includes machine translation, mentioning this in the description helps users make an informed decision.
 '''),
 ]
-SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': '38ceaa862083', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': 'f3d3a966a4a3', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': '054ef2c9de07', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}
+SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': 'b95bb06e134f', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': '742067506fed', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': 'c670d34f602e', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}

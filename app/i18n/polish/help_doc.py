@@ -72,6 +72,8 @@ Zapisuje dotychczasową pamięć podręczną i sesję, a następnie zatrzymuje p
 ［Zastosuj ustawienia do bieżącego tłumaczenia］:
 Jeśli podczas tłumaczenia zmienisz model, dostawcę, URL, wielkość partii, liczbę równoległych żądań, Glosariusz, ustawienia wspólnego użycia angielskiego i chińskiego lub inne opcje, naciśnij ten przycisk, aby zastosować nowe ustawienia od następnej partii.
 
+Użyj pola ［Dodatkowe instrukcje tłumaczenia (globalne)］ w ustawieniach lub przycisku ［Instrukcje…］ dla pozycji wybranej w jednej z dwóch kolejek. Każde pole mieści do 2000 znaków. Instrukcje globalne są pierwsze. Instrukcje zostają ustalone przy starcie. Tłumaczenie uruchomione ze skanowania różnic i automatyczna naprawa z karty QA korzystają tylko z instrukcji globalnych.
+
 ［Nadpisz wybrane pozycje］:
 Nanosi ukończone tłumaczenie na mod źródłowy lub wykryty mod tłumaczący dla języka docelowego.
 Jeśli istnieje mod tłumaczący, w oknie potwierdzenia możesz wybrać „Tak”, aby nadpisać różnice w modzie tłumaczącym, „Nie”, aby nadpisać mod źródłowy, lub „Anuluj”, aby przerwać. Przed nadpisaniem aplikacja wyraźnie wskazuje cel i tworzy kopię zapasową.
@@ -208,6 +210,8 @@ Przykład w języku japońskim: Grand Campaign → 開辺
 
 Do promptu LLM trafiają tylko te terminy, których tekst źródłowy występuje w danej partii tłumaczenia.
 Jeśli zmienisz Glosariusz w trakcie pracy, zastosowanie ustawień do bieżącego tłumaczenia pozwoli uwzględnić zmiany od następnej partii.
+
+Terminy alfanumeryczne są dopasowywane na granicach słów: Art nie pasuje do Artillery. Końcówki s, es, 's i ’s należą do tego samego słowa. Dłuższe dopasowanie ma pierwszeństwo przed zawartym w nim krótszym terminem. Dotyczy to promptu, ostrzeżeń QA i zbiorczego ujednolicania terminów.
 
 '''),
     ('s11_models', '''【11. Karta Modele / Połączenie】
@@ -387,4 +391,4 @@ Narzędzie jest bezpłatne, a wszystkie jego funkcje są dostępne dla każdego 
 • Jeśli mod zawiera tłumaczenie maszynowe, zaznacz to w opisie, aby użytkownicy mogli świadomie ocenić jego przydatność.
 '''),
 ]
-SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': '38ceaa862083', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': 'f3d3a966a4a3', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': '054ef2c9de07', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}
+SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': 'b95bb06e134f', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': '742067506fed', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': 'c670d34f602e', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}

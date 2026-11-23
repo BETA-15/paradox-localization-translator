@@ -72,6 +72,8 @@ Enregistre le cache et la session dans leur état actuel, puis arrête le traite
 ［Appliquer les paramètres à la traduction actuelle］ :
 Si vous modifiez en cours de traduction le modèle, le fournisseur, l’URL, la taille des lots, le parallélisme, le Glossaire, les réglages combinant anglais et chinois, etc., ce bouton applique les nouveaux paramètres à partir du lot suivant.
 
+Utilisez ［Consignes de traduction supplémentaires (globales)］ dans les paramètres et ［Consignes…］ pour l’élément sélectionné dans l’une des deux files. Chaque champ accepte 2 000 caractères. Les consignes globales passent en premier. Les consignes sont fixées au début de la traduction. La traduction lancée depuis l’analyse des différences et la correction automatique depuis l’onglet QA utilisent seulement les consignes globales.
+
 ［Écraser les éléments sélectionnés］ :
 Reporte la traduction terminée dans le mod d’origine ou dans le mod de traduction détecté pour la langue cible.
 Si un mod de traduction existe, « Oui » dans la fenêtre de confirmation écrit les différences dans ce mod de traduction, « Non » écrit dans le mod d’origine et « Annuler » abandonne l’opération. La destination est explicitement indiquée et une sauvegarde est créée avant l’écriture.
@@ -208,6 +210,8 @@ Exemple (japonais) : Grand Campaign → 開辺
 
 Lorsque le texte source correspondant figure dans un lot de traduction, seuls les termes concernés sont transmis au prompt du LLM.
 Si vous modifiez le Glossaire en cours de traitement, appliquez les paramètres à la traduction actuelle pour que les changements prennent effet à partir du lot suivant.
+
+Les termes alphanumériques sont recherchés aux limites des mots : Art ne correspond pas à Artillery. Les finales s, es, 's et ’s sont assimilées au même mot. Une correspondance longue prime sur un terme plus court qu’elle contient. Cela vaut pour le prompt, les avertissements QA et l’harmonisation groupée.
 
 '''),
     ('s11_models', '''【11. Onglet Modèles / Connexion】
@@ -387,4 +391,4 @@ L’outil est gratuit et toutes ses fonctions sont accessibles à tous (licence 
 • Si la traduction comprend des passages traduits automatiquement, le mentionner dans la description aide les utilisateurs à faire leur choix.
 '''),
 ]
-SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': '38ceaa862083', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': 'f3d3a966a4a3', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': '054ef2c9de07', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}
+SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': 'b95bb06e134f', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': '742067506fed', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': 'c670d34f602e', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}

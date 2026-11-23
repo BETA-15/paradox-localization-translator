@@ -73,6 +73,8 @@ Salva o cache e a sessão até o ponto atual e interrompe o processamento. Você
 ［Aplicar configurações à tradução atual］:
 Se você mudar o modelo, provedor, URL, tamanho do lote, paralelismo, Glossário, configuração de uso combinado de inglês e chinês ou outras opções durante a tradução, pressione este botão para usar as novas configurações a partir do próximo lote.
 
+Use ［Instruções adicionais de tradução (globais)］ nas configurações e ［Instruções…］ para o item selecionado em qualquer uma das duas filas. Cada campo aceita até 2.000 caracteres. As instruções globais vêm primeiro. As instruções são fixadas no início. A tradução iniciada pela análise de diferenças e o reparo automático na aba de QA usam apenas as instruções globais.
+
 ［Sobrescrever itens selecionados em lote］:
 Aplica a tradução concluída ao mod original ou ao mod de tradução detectado para o idioma de destino.
 Se houver um mod de tradução existente, escolha 「Sim」 na confirmação para aplicar as diferenças a ele, 「Não」 para sobrescrever o mod original ou 「Cancelar」 para interromper a operação. Antes da sobrescrita, o destino é informado e um backup é criado.
@@ -209,6 +211,8 @@ Exemplo (japonês): Grand Campaign → 開辺
 
 Quando um termo original registrado aparece no lote de tradução, somente esse termo é apresentado no prompt do LLM.
 Se você mudar o Glossário durante a tradução, também pode aplicar as configurações à tradução atual para que as mudanças entrem em vigor a partir do próximo lote.
+
+Termos alfanuméricos são reconhecidos nos limites das palavras: Art não corresponde a Artillery. As terminações s, es, 's e ’s contam como parte da mesma palavra. Uma correspondência longa tem prioridade sobre um termo menor contido nela. Isso vale para o prompt, os avisos de QA e a padronização em lote.
 
 '''),
     ('s11_models', '''【11. Aba Modelo / Conexão】
@@ -389,4 +393,4 @@ A ferramenta é gratuita, e todas as funções estão disponíveis para qualquer
 • Se a tradução incluir tradução automática, informar isso na descrição ajuda os usuários a decidir se querem utilizá-la.
 '''),
 ]
-SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': '38ceaa862083', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': 'f3d3a966a4a3', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': '054ef2c9de07', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}
+SOURCE_HASHES = {'intro': 'dc0e64262c52', 's00_overview': '57e3f61ee91f', 's01_requirements': 'f6c2c4898718', 's02_first_checks': 'ad4282fa15f0', 's03_translate_queue': 'b95bb06e134f', 's04_batch_workers': '0ad57aad8db6', 's05_llm_settings': 'f50d5592d09b', 's06_cache': '053b8fd863bd', 's07_review': 'effd2b2c02b3', 's08_diff': '047b909759cf', 's09_search': '331764e4826a', 's10_glossary': '742067506fed', 's11_models': '101883be6b22', 's12_monitor': 'b317e0f4bc37', 's13_status': '7273a7c98ae2', 's14_data_folder': '5e1b34c6fa85', 's15_logs_diagnostics': '78e7512742d6', 's16_close_button': 'bf95d994339e', 's17_safety': 'a3ae50ab1c28', 's18_common_uses': 'c670d34f602e', 'unofficial': '4f1fb69113b7', 'support': '17cde2812921', 'publishing': '13a1da9a3844'}
