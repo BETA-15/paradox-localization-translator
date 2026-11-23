@@ -426,7 +426,8 @@ def test_new_placeholder_names_match_in_both_dictionaries():
         assert names(japanese_p0.STRINGS[key]) == names(english_p0.STRINGS[key])
 
 
-def test_p0_has_no_pending_display_literals():
+def test_p0_has_no_pending_display_literals(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "tools"))
     from i18n_exclusions import EXCLUDED_VALUES
     from i18n_pending import PENDING
     from i18n_scan import japanese_strings
