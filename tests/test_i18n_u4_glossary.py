@@ -286,12 +286,6 @@ CASES = [('App._build_glossary_tab', '"言語"', 'u4.language', {}, {}, '言語'
   {'count': "stats.get('unmatched',0)"},
   {'count': 3},
   'ゲーム本体に対応原文がないため 3件をスキップしました。'),
- ('App._save_imported_glossary_pairs',
-  '"原文（英語/簡体字中国語）と日本語を対応付けられるlocalizationが見つかりませんでした。\\n\\n日本語だけでは原語→日本語の用語集を作れません。英語または簡体字中国語の対応原文が必要です。"',
-  'u4.no_pairs',
-  {},
-  {},
-  '原文（英語/簡体字中国語）と日本語を対応付けられるlocalizationが見つかりませんでした。\n\n日本語だけでは原語→日本語の用語集を作れません。英語または簡体字中国語の対応原文が必要です。'),
  ('App._save_imported_glossary_pairs', '"用語集取り込み"', 'u4.import_context', {}, {}, '用語集取り込み'),
  ('App.import_glossary_from_base_game',
   '"用語取り込みはすでにバックグラウンドで実行中です。"',
@@ -670,11 +664,6 @@ TEMPLATES = {'u4.language': ('言語', 'Language'),
  'u4.unmatched': ('対応なし: {count}件', 'Unmatched: {count}'),
  'u4.skipped_unmatched': ('ゲーム本体に対応原文がないため {count}件をスキップしました。',
                           'Skipped {count} items with no matching source text in the base game.'),
- 'u4.no_pairs': ('原文（英語/簡体字中国語）と日本語を対応付けられるlocalizationが見つかりませんでした。\n\n日本語だけでは原語→日本語の用語集を作れません。英語または簡体字中国語の対応原文が必要です。',
-                 'No localization matching English / Simplified Chinese source text to Japanese was found.\n'
-                 '\n'
-                 'Japanese alone cannot create a source → Japanese Glossary. Matching English or Simplified Chinese '
-                 'source text is required.'),
  'u4.import_context': ('用語集取り込み', 'Glossary import'),
  'u4.base_import': ('{game} 本体からの用語取り込み', 'Term import from {game} base game'),
  'u4.base_scan': ('{game} 本体localizationを走査中…', 'Scanning {game} base-game localization…'),
@@ -777,11 +766,11 @@ TARGET_KEYS = {
     "u4.japanese_mod_import": "u4.target_mod_import",
     "u4.japanese_keys": "u4.target_keys",
     **{"u4." + name: "u4.target_" + name for name in (
-        "base_help", "generated_help", "drop_help", "import_help", "no_pairs",
+        "base_help", "generated_help", "drop_help", "import_help",
         "drop_no_targets", "no_candidates_stats")},
 }
 NEW_TARGET_KEYS = set(TARGET_KEYS.values()) | {
-    "u4.target_key_alignment", "u4.target_invalid", "u4.target_fallback_help", "u4.target_localization_import"}
+    "u4.target_no_pairs", "u4.target_key_alignment", "u4.target_invalid", "u4.target_fallback_help", "u4.target_localization_import"}
 
 
 @pytest.mark.parametrize("new_key,old_key", [

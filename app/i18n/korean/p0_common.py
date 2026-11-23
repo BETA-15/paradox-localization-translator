@@ -71,7 +71,6 @@ STRINGS = {
     'p0.unknown_file': '알 수 없는 파일',
     'p0.the_qa_comparison_editor_also': 'QA / 비교 편집 탭도 여기에서 선택한 번역 대상 언어를 기준으로 확인합니다. 일본어가 아닌 번역 대상 언어의 품질 검사는 일본어보다 간단합니다(다른 문자 체계의 혼입, 원문과 같은 값, 남아 있는 영어를 확인합니다). 번역 대상 언어가 영어일 때는 모드 조사에서 외부 번역 모드를 대조하지 않습니다.',
     'p0.this_feature_is_available_only': '이 기능은 일본어 용어집에서만 사용할 수 있습니다',
-    'p0.missing_only_translation_is_available': '“변경분만 번역”은 번역 대상 언어가 일본어인 항목에서만 사용할 수 있습니다. 다른 언어의 항목은 “처음부터 모두 번역”을 사용하세요.',
     'p0.the_llm_response_was_empty': 'LLM 응답이 비어 있습니다',
     'p0.internal_markers_n_remain': '내부 표식 (@@N@@) 이 남아 있습니다',
     'p0.game_variables_or_tags_do': '게임 변수/태그가 원문과 일치하지 않습니다',

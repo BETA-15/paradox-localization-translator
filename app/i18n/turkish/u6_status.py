@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': 'Gerçekten kaynak moda yazılsın mı?\nBu işlem hedef dosyaları değiştirir.',
     'u6.source_mod_overwrite': 'Kaynak mod üzerine yazma',
     'u6.source_text_before_direct_source_mod': 'Kaynak modun üzerine doğrudan yazmadan önceki kaynak (mevcut yerelleştirmenin tamamı)',
-    'u6.post_overwrite_check_skipped_for_non': 'Üzerine yazma sonrası denetim: Japonca dışındaki dillerde atlandı',
     'u6.the_text_itself_has_gaps_2': '⚠ Metnin kendisinde eksikler var.\n{value}',
     'u6.no_existing_files': 'Mevcut dosya yok',
     'u6.overwrote_mod_with_translated_files_files': 'Modun üzerine {target_name} çeviri dosyaları yazıldı.\n\nYazılan dosya: {copied}\nYedek: {backed}\nYedek konumu: {value}\n\n{validation_text}',

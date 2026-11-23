@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': 'Wirklich in den Ursprungsmod schreiben?\nDabei werden die Zieldateien ersetzt.',
     'u6.source_mod_overwrite': 'Ursprungsmod überschreiben',
     'u6.source_text_before_direct_source_mod': 'Ausgangstext vor direkter Überschreibung des Ursprungsmods (gesamte vorhandene localization)',
-    'u6.post_overwrite_check_skipped_for_non': 'Prüfung nach Überschreiben: für andere Sprachen als Japanisch übersprungen',
     'u6.the_text_itself_has_gaps_2': '⚠ Der Text selbst enthält Lücken.\n{value}',
     'u6.no_existing_files': 'Keine vorhandenen Dateien',
     'u6.overwrote_mod_with_translated_files_files': 'Mod mit Übersetzungsdateien für {target_name} überschrieben.\n\nGeschrieben: {copied} Dateien\nSicherungen: {backed}\nSicherungsziel: {value}\n\n{validation_text}',

@@ -79,7 +79,6 @@ STRINGS = {
     'u4.chinese_matches': 'Chinesische Zuordnungen: {count}',
     'u4.unmatched': 'Ohne Zuordnung: {count}',
     'u4.skipped_unmatched': '{count} Einträge ohne passenden Originaltext im Hauptspiel übersprungen.',
-    'u4.no_pairs': 'Keine localization zum Abgleich des englischen / vereinfachten chinesischen Originals mit Japanisch gefunden.\n\nJapanisch allein reicht nicht für ein Glossar Original→Japanisch. Passender englischer oder vereinfachter chinesischer Originaltext ist erforderlich.',
     'u4.import_context': 'Glossarimport',
     'u4.base_import': 'Begriffsimport aus dem Hauptspiel {game}',
     'u4.base_scan': 'localization des Hauptspiels {game} wird durchsucht…',

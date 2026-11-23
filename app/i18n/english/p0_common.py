@@ -71,7 +71,6 @@ STRINGS = {
     'p0.unknown_file': 'Unknown file',
     'p0.the_qa_comparison_editor_also': 'The QA / Comparison editor also checks against the selected target language. Quality checks for target languages other than Japanese are simpler (mixed-in scripts, text identical to the source, and leftover English). When the target is English, the mod scan does not match external translation mods.',
     'p0.this_feature_is_available_only': 'This feature is available only for Japanese glossaries',
-    'p0.missing_only_translation_is_available': 'Missing-only translation is available only for items targeting Japanese. For other languages, use full translation.',
     'p0.the_llm_response_was_empty': 'The LLM response was empty',
     'p0.internal_markers_n_remain': 'Internal markers (@@N@@) remain',
     'p0.game_variables_or_tags_do': 'Game variables or tags do not match the source',

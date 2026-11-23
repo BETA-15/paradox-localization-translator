@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': 'Write to the source mod?\nThis replaces the target files.',
     'u6.source_mod_overwrite': 'Source mod overwrite',
     'u6.source_text_before_direct_source_mod': 'Source text before direct source mod overwrite (entire existing localization)',
-    'u6.post_overwrite_check_skipped_for_non': 'Post-overwrite check: skipped for non-Japanese languages',
     'u6.the_text_itself_has_gaps_2': '⚠ The text itself has gaps.\n{value}',
     'u6.no_existing_files': 'No existing files',
     'u6.overwrote_mod_with_translated_files_files': 'Overwrote mod with {target_name} translation files.\n\nFiles written: {copied}\nBackups: {backed}\nBackup location: {value}\n\n{validation_text}',

@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': 'Écrire vraiment dans le mod d’origine ?\nCette opération remplace les fichiers cibles.',
     'u6.source_mod_overwrite': 'Écrasement du mod d’origine',
     'u6.source_text_before_direct_source_mod': 'Source juste avant l’écrasement direct du mod d’origine (toute la localisation existante)',
-    'u6.post_overwrite_check_skipped_for_non': 'Vérification après écriture : omise pour les langues autres que le japonais',
     'u6.the_text_itself_has_gaps_2': '⚠ Le texte lui-même comporte des omissions.\n{value}',
     'u6.no_existing_files': 'Aucun fichier existant',
     'u6.overwrote_mod_with_translated_files_files': 'Fichiers de traduction en {target_name} écrits dans le mod.\n\nFichiers écrits : {copied}\nSauvegardes : {backed}\nEmplacement de sauvegarde : {value}\n\n{validation_text}',

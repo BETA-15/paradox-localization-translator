@@ -79,7 +79,6 @@ STRINGS = {
     'u4.chinese_matches': 'Chinese matches: {count}',
     'u4.unmatched': 'Unmatched: {count}',
     'u4.skipped_unmatched': 'Skipped {count} items with no matching source text in the base game.',
-    'u4.no_pairs': 'No localization matching English / Simplified Chinese source text to Japanese was found.\n\nJapanese alone cannot create a source → Japanese Glossary. Matching English or Simplified Chinese source text is required.',
     'u4.import_context': 'Glossary import',
     'u4.base_import': 'Term import from {game} base game',
     'u4.base_scan': 'Scanning {game} base-game localization…',

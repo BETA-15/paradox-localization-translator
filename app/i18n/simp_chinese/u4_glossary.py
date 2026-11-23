@@ -79,7 +79,6 @@ STRINGS = {
     "u4.chinese_matches": "中文匹配：{count} 条",
     "u4.unmatched": "无匹配：{count} 条",
     "u4.skipped_unmatched": "已跳过游戏本体中没有对应原文的 {count} 条。",
-    "u4.no_pairs": "未找到能将原文（英语/简体中文）与日语匹配的本地化文件。\n\n仅凭日语无法创建原词→日语的术语表。需要对应的英语或简体中文原文。",
     "u4.import_context": "术语表导入",
     "u4.base_import": "从{game}游戏本体导入术语表",
     "u4.base_scan": "正在扫描{game}游戏本体的本地化文本…",

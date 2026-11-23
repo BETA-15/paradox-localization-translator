@@ -79,7 +79,6 @@ STRINGS = {
     'u4.chinese_matches': 'Çince eşleşme: {count}',
     'u4.unmatched': 'Eşleşmeyen: {count}',
     'u4.skipped_unmatched': 'Temel oyunda eşleşen kaynak metni olmayan {count} öğe atlandı.',
-    'u4.no_pairs': 'İngilizce / Basitleştirilmiş Çince kaynak metni Japoncayla eşleştiren yerelleştirme bulunamadı.\n\nYalnızca Japonca metinden kaynak → Japonca Sözlük oluşturulamaz. Eşleşen İngilizce veya Basitleştirilmiş Çince kaynak metin gerekir.',
     'u4.import_context': 'Sözlük içe aktarımı',
     'u4.base_import': '{game} temel oyunundan terim içe aktarımı',
     'u4.base_scan': '{game} temel oyun yerelleştirmesi taranıyor…',

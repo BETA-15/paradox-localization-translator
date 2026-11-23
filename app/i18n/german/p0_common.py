@@ -71,7 +71,6 @@ STRINGS = {
     'p0.unknown_file': 'Unbekannte Datei',
     'p0.the_qa_comparison_editor_also': 'Auch der Tab „QA / Vergleichseditor“ prüft anhand der hier gewählten Zielsprache. Für andere Zielsprachen als Japanisch ist die Qualitätsprüfung einfacher (eingemischte Schriftsysteme, mit dem Ursprungstext identischer Text und verbliebenes Englisch). Ist die Zielsprache Englisch, gleicht die Mod-Untersuchung keine externen Übersetzungsmods ab.',
     'p0.this_feature_is_available_only': 'Diese Funktion ist nur für japanische Glossare verfügbar',
-    'p0.missing_only_translation_is_available': '„Nur Änderungen übersetzen“ ist nur bei Zielsprache Japanisch verfügbar. Für andere Sprachen „Alles von Grund auf übersetzen“ verwenden.',
     'p0.the_llm_response_was_empty': 'Die LLM-Antwort war leer',
     'p0.internal_markers_n_remain': 'Interne Marker (@@N@@) sind verblieben',
     'p0.game_variables_or_tags_do': 'Spielvariablen oder Tags stimmen nicht mit dem Original überein',

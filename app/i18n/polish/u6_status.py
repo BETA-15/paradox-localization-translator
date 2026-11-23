@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': 'Na pewno zapisać w modzie źródłowym?\nTa operacja zastępuje docelowe pliki.',
     'u6.source_mod_overwrite': 'Nadpisanie moda źródłowego',
     'u6.source_text_before_direct_source_mod': 'Źródło tuż przed bezpośrednim nadpisaniem moda źródłowego (cała istniejąca lokalizacja)',
-    'u6.post_overwrite_check_skipped_for_non': 'Sprawdzenie po nadpisaniu: pominięto dla języków innych niż japoński',
     'u6.the_text_itself_has_gaps_2': '⚠ W samym tekście są braki.\n{value}',
     'u6.no_existing_files': 'Brak istniejących plików',
     'u6.overwrote_mod_with_translated_files_files': 'Nadpisano mod plikami tłumaczenia na {target_name}.\n\nZapisane pliki: {copied}\nKopie zapasowe: {backed}\nLokalizacja kopii: {value}\n\n{validation_text}',

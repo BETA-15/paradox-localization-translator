@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': '정말 원본 모드에 쓸까요?\n이 작업은 대상 파일을 교체합니다.',
     'u6.source_mod_overwrite': '원본 모드 덮어쓰기',
     'u6.source_text_before_direct_source_mod': '원본 모드에 직접 덮어쓰기 직전의 원문 (기존 현지화 전체)',
-    'u6.post_overwrite_check_skipped_for_non': '덮어쓰기 후 확인: 일본어 이외의 언어는 생략',
     'u6.the_text_itself_has_gaps_2': '⚠ 본문 자체에 누락이 있습니다.\n{value}',
     'u6.no_existing_files': '기존 파일 없음',
     'u6.overwrote_mod_with_translated_files_files': '모드에 {target_name} 번역 파일을 덮어썼습니다.\n\n쓴 파일: {copied}개\n백업: {backed}개\n백업 위치: {value}\n\n{validation_text}',

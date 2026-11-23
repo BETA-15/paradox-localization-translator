@@ -79,7 +79,6 @@ STRINGS = {
     'u4.chinese_matches': 'Coincidencias en chino: {count}',
     'u4.unmatched': 'Sin coincidencia: {count}',
     'u4.skipped_unmatched': 'Se omitieron {count} elementos sin original correspondiente en el juego base.',
-    'u4.no_pairs': 'No se encontró localización que permita cotejar el original en inglés / chino simplificado con el japonés.\n\nEl japonés por sí solo no permite crear un Glosario original → japonés. Hace falta el original correspondiente en inglés o chino simplificado.',
     'u4.import_context': 'Importación del Glosario',
     'u4.base_import': 'Importación de términos del juego base {game}',
     'u4.base_scan': 'Analizando localization del juego base {game}…',

@@ -71,7 +71,6 @@ STRINGS = {
     'p0.unknown_file': 'Arquivo desconhecido',
     'p0.the_qa_comparison_editor_also': 'A aba QA / Editor de comparação também verifica com base no idioma de destino selecionado aqui. As verificações de qualidade para idiomas de destino que não sejam o japonês são mais simples (mistura de sistemas de escrita, texto idêntico ao original e inglês remanescente). Quando o destino é o inglês, a análise de mods não compara mods de tradução externos.',
     'p0.this_feature_is_available_only': 'Este recurso está disponível apenas para o Glossário em japonês',
-    'p0.missing_only_translation_is_available': '“Traduzir apenas as diferenças” está disponível apenas para itens cujo idioma de destino é japonês. Para outros idiomas, use “Traduzir tudo do zero”.',
     'p0.the_llm_response_was_empty': 'A resposta do LLM estava vazia',
     'p0.internal_markers_n_remain': 'Restaram marcadores internos (@@N@@)',
     'p0.game_variables_or_tags_do': 'As variáveis / tags do jogo não correspondem ao texto original',

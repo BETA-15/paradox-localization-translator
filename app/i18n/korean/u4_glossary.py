@@ -79,7 +79,6 @@ STRINGS = {
     'u4.chinese_matches': '중국어 대응 항목: {count}개',
     'u4.unmatched': '대응 항목 없음: {count}개',
     'u4.skipped_unmatched': '기본 게임에 대응하는 원문이 없어 항목 {count}개를 건너뛰었습니다.',
-    'u4.no_pairs': '영어 / 중국어 간체 원문과 일본어를 대응시킬 수 있는 현지화를 찾지 못했습니다.\n\n일본어만으로는 원어 → 일본어 용어집을 만들 수 없습니다. 대응하는 영어 또는 중국어 간체 원문이 필요합니다.',
     'u4.import_context': '용어집 가져오기',
     'u4.base_import': '{game} 기본 게임에서 용어 가져오기',
     'u4.base_scan': '{game} 기본 게임의 현지화 탐색 중…',

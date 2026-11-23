@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': '本当に元のModへ書き込みますか？\nこの操作は対象ファイルを置き換えます。',
     'u6.source_mod_overwrite': '元Mod上書き',
     'u6.source_text_before_direct_source_mod': '元Modへの直接上書き直前の原文（既存localization全体）',
-    'u6.post_overwrite_check_skipped_for_non': '上書き後確認: 日本語以外は省略',
     'u6.the_text_itself_has_gaps_2': '⚠ 本文自体に欠落があります。\n{value}',
     'u6.no_existing_files': '既存ファイルなし',
     'u6.overwrote_mod_with_translated_files_files': 'Modへ{target_name}化ファイルを上書きしました。\n\n書き込み: {copied}件\nバックアップ: {backed}件\nバックアップ先: {value}\n\n{validation_text}',

@@ -21,7 +21,6 @@ FIXED_ORIGINALS = [
     ('p0.unknown_file', '不明ファイル'),
     ('p0.the_qa_comparison_editor_also', 'QA／比較編集タブも、ここで選んだ翻訳先の基準で確認します。日本語以外の品質チェックは日本語より簡易です（文字の種類の混入・原文と同じ値・英語の残りを確認します）。翻訳先が英語のときは、Mod調査で外の翻訳Modを照合しません。'),
     ('p0.this_feature_is_available_only', 'この機能は日本語の用語集だけで使えます'),
-    ('p0.missing_only_translation_is_available', '「差分だけ翻訳」は翻訳先が日本語の項目だけで使えます。日本語以外の項目は「一からすべて翻訳」を使ってください。'),
     ('p0.the_llm_response_was_empty', 'LLMの応答が空でした'),
     ('p0.internal_markers_n_remain', '内部の記号（@@N@@）が残りました'),
     ('p0.game_variables_or_tags_do', 'ゲーム変数・タグが原文と一致しません'),
@@ -396,9 +395,8 @@ def test_all_added_keys_have_independent_original_cases():
         "p0.restore_backup": "p0.tab_label.backup",
         "p0.help": "p0.tab_label.help",
     }
-    retired = {"p0.missing_only_translation_is_available"}
     assert main._target_language_problems([{"target_lang": "english"}], diff_requested=True)[0] == ""
-    assert {migrated.get(key, key) for key in cases - retired} <= referenced
+    assert {migrated.get(key, key) for key in cases} <= referenced
     assert len(cases) == len(FIXED_ORIGINALS) + len(DYNAMIC_ORIGINALS)
 
 

@@ -258,7 +258,7 @@ def test_diff_and_manual_qa_use_global_only(main_module,monkeypatch,tmp_path):
 
 # ce58b8b（A2 の前の main）の値の SHA-256。git の履歴が無い浅い clone（CI）でも比べられるように、
 # 履歴を読まずに固定の値で持つ。日本語の文・指示文・キャッシュのキーを意図して変えたときだけ更新する。
-BASELINE_JAPANESE_STRINGS_SHA256 = 'e681565a788625dc5da11fd15661d75d81e61183c8eae3f26d9d2969e2b24cec'  # 2101 key
+BASELINE_JAPANESE_STRINGS_SHA256 = '8e720cff6b55badaacb0fc95532da3772c82088f20e2a870104a55d6e9a325d8'  # 2098 keys after retiring three unused entries
 BASELINE_PROMPTS_AND_KEYS_SHA256 = '13312485ca8b500c38b2ff08532235357599f7eb9f0b6a9ff69e3c739359f6d2'
 
 

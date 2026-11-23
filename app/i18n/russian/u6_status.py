@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': 'Вы действительно хотите записать файлы в исходный мод?\nЭта операция заменяет целевые файлы.',
     'u6.source_mod_overwrite': 'Перезапись исходного мода',
     'u6.source_text_before_direct_source_mod': 'Исходный текст непосредственно перед прямой перезаписью исходного мода (вся существующая папка localization)',
-    'u6.post_overwrite_check_skipped_for_non': 'Проверка после перезаписи: для языков, кроме японского, пропущена',
     'u6.the_text_itself_has_gaps_2': '⚠ В самом тексте есть пропуски.\n{value}',
     'u6.no_existing_files': 'Нет существующих файлов',
     'u6.overwrote_mod_with_translated_files_files': 'Файлы перевода на язык {target_name} записаны в мод.\n\nЗаписано файлов: {copied}\nРезервных копий: {backed}\nРасположение резервных копий: {value}\n\n{validation_text}',

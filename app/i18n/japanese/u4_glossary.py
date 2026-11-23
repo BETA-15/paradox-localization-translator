@@ -79,7 +79,6 @@ STRINGS = {
     'u4.chinese_matches': '中国語対応: {count}件',
     'u4.unmatched': '対応なし: {count}件',
     'u4.skipped_unmatched': 'ゲーム本体に対応原文がないため {count}件をスキップしました。',
-    'u4.no_pairs': '原文（英語/簡体字中国語）と日本語を対応付けられるlocalizationが見つかりませんでした。\n\n日本語だけでは原語→日本語の用語集を作れません。英語または簡体字中国語の対応原文が必要です。',
     'u4.import_context': '用語集取り込み',
     'u4.base_import': '{game} 本体からの用語取り込み',
     'u4.base_scan': '{game} 本体localizationを走査中…',

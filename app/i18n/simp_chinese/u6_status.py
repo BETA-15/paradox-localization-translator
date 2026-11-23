@@ -347,7 +347,6 @@ STRINGS = {
     "u6.write_to_the_source_mod_this": "确定写入原模组吗？\n此操作将替换目标文件。",
     "u6.source_mod_overwrite": "覆盖原模组",
     "u6.source_text_before_direct_source_mod": "直接覆盖原模组前的原文（现有整个 localization）",
-    "u6.post_overwrite_check_skipped_for_non": "覆盖后检查：日语以外的语言省略",
     "u6.the_text_itself_has_gaps_2": "⚠ 文本本身存在缺失。\n{value}",
     "u6.no_existing_files": "无现有文件",
     "u6.overwrote_mod_with_translated_files_files": "已用{target_name}翻译文件覆盖模组。\n\n写入：{copied} 个文件\n备份：{backed} 个文件\n备份位置：{value}\n\n{validation_text}",

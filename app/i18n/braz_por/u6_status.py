@@ -347,7 +347,6 @@ STRINGS = {
     'u6.write_to_the_source_mod_this': 'Tem certeza de que deseja gravar no mod original?\nEsta operação substitui os arquivos de destino.',
     'u6.source_mod_overwrite': 'Sobrescrita do mod original',
     'u6.source_text_before_direct_source_mod': 'Texto original antes da sobrescrita direta do mod original (toda a localização existente)',
-    'u6.post_overwrite_check_skipped_for_non': 'Verificação após a sobrescrita: ignorada para idiomas diferentes de japonês',
     'u6.the_text_itself_has_gaps_2': '⚠ O próprio texto tem lacunas.\n{value}',
     'u6.no_existing_files': 'Não há arquivos existentes',
     'u6.overwrote_mod_with_translated_files_files': 'O mod foi sobrescrito com arquivos traduzidos em {target_name}.\n\nArquivos gravados: {copied}\nBackups: {backed}\nLocal do backup: {value}\n\n{validation_text}',

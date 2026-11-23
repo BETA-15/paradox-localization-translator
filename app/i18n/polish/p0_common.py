@@ -71,7 +71,6 @@ STRINGS = {
     'p0.unknown_file': 'Nieznany plik',
     'p0.the_qa_comparison_editor_also': 'Karta „QA / Edytor porównań” również sprawdza tekst według wybranego tutaj języka docelowego. Kontrola jakości dla języków docelowych innych niż japoński jest prostsza (domieszki innych pism, tekst identyczny z oryginałem i pozostały tekst angielski). Gdy językiem docelowym jest angielski, analiza modów nie dopasowuje zewnętrznych modów tłumaczących.',
     'p0.this_feature_is_available_only': 'Ta funkcja jest dostępna tylko dla japońskich glosariuszy',
-    'p0.missing_only_translation_is_available': '„Tłumacz tylko różnice” jest dostępne tylko dla pozycji z japońskim jako językiem docelowym. Dla innych użyj „Przetłumacz wszystko od początku”.',
     'p0.the_llm_response_was_empty': 'Odpowiedź LLM była pusta',
     'p0.internal_markers_n_remain': 'Pozostały wewnętrzne znaczniki (@@N@@)',
     'p0.game_variables_or_tags_do': 'Zmienne lub znaczniki gry nie zgadzają się ze źródłem',

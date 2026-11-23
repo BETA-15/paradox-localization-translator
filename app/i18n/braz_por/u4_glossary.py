@@ -79,7 +79,6 @@ STRINGS = {
     'u4.chinese_matches': 'Correspondências em chinês: {count}',
     'u4.unmatched': 'Sem correspondência: {count}',
     'u4.skipped_unmatched': '{count} itens foram ignorados por não terem texto original correspondente no jogo base.',
-    'u4.no_pairs': 'Não foi encontrada uma localização que associe o original (inglês/chinês simplificado) ao japonês.\n\nSomente o japonês não permite criar um Glossário do termo original→japonês. É necessário o texto original correspondente em inglês ou chinês simplificado.',
     'u4.import_context': 'Importação do Glossário',
     'u4.base_import': 'Importação de termos do jogo base {game}',
     'u4.base_scan': 'Examinando a localização do jogo base {game}…',

@@ -79,7 +79,6 @@ STRINGS = {
     'u4.chinese_matches': 'Dopasowania chińskie: {count}',
     'u4.unmatched': 'Bez dopasowania: {count}',
     'u4.skipped_unmatched': 'Pominięto {count} pozycji bez odpowiadającego tekstu źródłowego w grze podstawowej.',
-    'u4.no_pairs': 'Nie znaleziono lokalizacji dopasowującej źródło po angielsku / w chińskim uproszczonym do japońskiego.\n\nSam japoński tekst nie wystarczy do utworzenia glosariusza źródło → japoński. Potrzebny jest odpowiadający mu tekst źródłowy po angielsku lub w chińskim uproszczonym.',
     'u4.import_context': 'Import glosariusza',
     'u4.base_import': 'Import terminów z gry podstawowej {game}',
     'u4.base_scan': 'Skanowanie lokalizacji gry podstawowej {game}…',

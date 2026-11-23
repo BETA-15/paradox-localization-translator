@@ -71,7 +71,6 @@ STRINGS = {
     'p0.unknown_file': 'Bilinmeyen dosya',
     'p0.the_qa_comparison_editor_also': 'QA / Karşılaştırma düzenleyicisi sekmesi de burada seçilen hedef dile göre denetler. Japonca dışındaki hedef dillerde kalite denetimi Japoncadakinden daha basittir (karışmış yazı sistemleri, kaynakla aynı metin ve kalan İngilizce denetlenir). Hedef dil İngilizce olduğunda mod taramasında harici çeviri modları eşleştirilmez.',
     'p0.this_feature_is_available_only': "Bu özellik yalnızca Japonca Sözlük'lerde kullanılabilir",
-    'p0.missing_only_translation_is_available': '“Yalnızca farkları çevir” yalnızca hedef dili Japonca olan öğelerde kullanılabilir. Diğer diller için “Tümünü sıfırdan çevir” seçeneğini kullanın.',
     'p0.the_llm_response_was_empty': 'LLM yanıtı boştu',
     'p0.internal_markers_n_remain': 'İç işaretler (@@N@@) kaldı',
     'p0.game_variables_or_tags_do': 'Oyun değişkenleri veya etiketleri kaynak metinle eşleşmiyor',
