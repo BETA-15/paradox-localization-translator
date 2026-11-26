@@ -54,3 +54,12 @@ def test_target_mod_buttons_fit(search_app):
 def test_save_translation_button_fits(search_app):
     app, i18n = search_app
     assert_button_fits(app.search_edit_text.master, i18n.t("u3.save_japanese"))
+
+
+def test_focus_moves_from_editor_to_save_button(search_app):
+    app, i18n = search_app
+    editor = app.search_edit_text
+    next_widget = editor.tk_focusNext()
+    assert next_widget.master is editor.master
+    assert next_widget.winfo_class() == "TButton"
+    assert next_widget.cget("text") == i18n.t("u3.save_japanese")

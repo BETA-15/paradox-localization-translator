@@ -2832,8 +2832,10 @@ class App(BaseTk):
         xs.grid(row=1, column=0, sticky="ew")
         self.search_selected_var = tk.StringVar(value=i18n.t('u3.select_result'))
         WrappingLabel(right, textvariable=self.search_selected_var).pack(fill="x", anchor="w")
-        ttk.Button(right, text=i18n.t('u3.save_japanese'), command=self.save_search_value).pack(side="bottom", anchor="w")
+        save_button = ttk.Button(right, text=i18n.t('u3.save_japanese'), command=self.save_search_value)
+        save_button.pack(side="bottom", anchor="w")
         self.search_edit_text = tk.Text(right, wrap="word"); self.search_edit_text.pack(fill="both", expand=True, pady=(6,6))
+        save_button.lift(self.search_edit_text)
         self.after_idle(self.refresh_translation_search_mods)
 
     def _build_glossary_tab(self):
