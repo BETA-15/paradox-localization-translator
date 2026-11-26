@@ -2803,10 +2803,10 @@ class App(BaseTk):
         smy=ttk.Scrollbar(listframe, orient="vertical", command=self.search_mod_list.yview); self.search_mod_list.configure(yscrollcommand=smy.set)
         self.search_mod_list.grid(row=0,column=0,sticky="ew"); smy.grid(row=0,column=1,sticky="ns")
         self.search_mod_list.bind("<<ListboxSelect>>", lambda e:self._remember_translation_search_mod_selection())
-        buttons=FlowRow(target); buttons.grid(row=0,column=1,sticky="ns",padx=(8,0))
-        buttons.add(ttk.Button(buttons,text=i18n.t('u3.refresh_mods'),command=self.refresh_translation_search_mods), fill="x")
-        buttons.add(ttk.Button(buttons,text=i18n.t('u3.select_all'),command=self._select_all_translation_search_mods), fill="x",pady=(4,0))
-        buttons.add(ttk.Button(buttons,text=i18n.t('u3.deselect_all'),command=self._clear_translation_search_mod_selection), fill="x",pady=(4,0))
+        buttons=ttk.Frame(target); buttons.grid(row=0,column=1,sticky="ns",padx=(8,0))
+        ttk.Button(buttons,text=i18n.t('u3.refresh_mods'),command=self.refresh_translation_search_mods).pack(fill="x")
+        ttk.Button(buttons,text=i18n.t('u3.select_all'),command=self._select_all_translation_search_mods).pack(fill="x",pady=(4,0))
+        ttk.Button(buttons,text=i18n.t('u3.deselect_all'),command=self._clear_translation_search_mod_selection).pack(fill="x",pady=(4,0))
         ttk.Label(target,textvariable=self.search_mod_status_var,foreground="#555").grid(row=1,column=1,sticky="sw",padx=(8,0))
         WrappingLabel(target,text=i18n.t('u3.search_scope'),foreground="#666").grid(row=2,column=0,columnspan=2,sticky="w",pady=(4,0))
 
@@ -2832,8 +2832,8 @@ class App(BaseTk):
         xs.grid(row=1, column=0, sticky="ew")
         self.search_selected_var = tk.StringVar(value=i18n.t('u3.select_result'))
         WrappingLabel(right, textvariable=self.search_selected_var).pack(fill="x", anchor="w")
+        ttk.Button(right, text=i18n.t('u3.save_japanese'), command=self.save_search_value).pack(side="bottom", anchor="w")
         self.search_edit_text = tk.Text(right, wrap="word"); self.search_edit_text.pack(fill="both", expand=True, pady=(6,6))
-        ttk.Button(right, text=i18n.t('u3.save_japanese'), command=self.save_search_value).pack(anchor="w")
         self.after_idle(self.refresh_translation_search_mods)
 
     def _build_glossary_tab(self):
