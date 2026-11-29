@@ -899,3 +899,124 @@ def test_each_mod_and_translation_job_gets_isolated_cache_without_mixing(tmp_pat
     ):
         _, entries, _ = main.core.parse_localization_file(Path(item["output"]) / "japanese" / "events_l_japanese.yml")
         assert entries == {"shared_line": expected}
+
+
+def test_runtime_setting_changes_apply_from_next_safe_batch_boundary(tmp_path, monkeypatch):
+    """INV-53: 翻訳中の設定変更は実行中バッチを変えず、次の安全なバッチ境界から反映する。"""
+    monkeypatch.setattr(main, "CACHE_ROOT", tmp_path / "cache")
+    monkeypatch.setattr(main, "BACKUP_ROOT", tmp_path / "backup")
+    monkeypatch.setattr(main, "UNATTENDED_LOG_ROOT", tmp_path / "unattended")
+    monkeypatch.setattr(main, "SESSION_PATH", tmp_path / "session.json")
+    monkeypatch.setattr(main, "RESUME_STATE_PATH", tmp_path / "resume_state.json")
+    monkeypatch.setattr(main, "RESUME_HISTORY_PATH", tmp_path / "resume_history.jsonl")
+    monkeypatch.setattr(main, "APP_PREFS_PATH", tmp_path / "app_preferences.json")
+    monkeypatch.setattr(main, "record_error", lambda *args, **kwargs: None)
+
+    src = tmp_path / "ModLive" / "events_l_english.yml"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_text(
+        'l_english:\n'
+        ' k1:0 "First royal edict"\n'
+        ' k2:0 "Second royal edict"\n'
+        ' k3:0 "Third royal edict"\n'
+        ' k4:0 "Fourth royal edict"\n'
+        ' k5:0 "Fifth royal edict"\n',
+        encoding="utf-8-sig",
+    )
+
+    progress_events = []
+    session_saves = []
+    controller = main.core.TranslationController(progress_callback=lambda payload: progress_events.append(payload))
+    controller.update_runtime_settings(
+        provider="Ollama", url="http://localhost:11434", model="model-a", api_key="",
+        preset="CK3", batch_size=2, workers=1, glossary_path=None, dual_source=False,
+    )
+
+    state = SimpleNamespace(
+        queue_items=[],
+        current_queue_index=-1,
+        events=queue.SimpleQueue(),
+        controller=controller,
+        worker=FakeThread(True),
+        target_lang_var=FakeVar("japanese"),
+        provider_var=FakeVar("Ollama"),
+        url_var=FakeVar("http://localhost:11434"),
+        model_var=FakeVar("model-a"),
+        api_key_var=FakeVar(""),
+        preset_var=FakeVar("CK3"),
+        batch_var=FakeVar(2),
+        workers_var=FakeVar(1),
+        glossary_path_var=FakeVar(""),
+        dual_var=FakeVar(False),
+        translation_start_settings={
+            "provider": "Ollama", "url": "http://localhost:11434", "model": "model-a",
+            "api_key": "", "preset": "CK3", "batch": 2, "workers": 1,
+            "glossary": None, "dual": False, "repair": True, "autoqa": False,
+            "normalize_spacing": True, "extra_rules": "",
+        },
+        _normal_queue_locked=lambda: False,
+        _refresh_queue_tree=lambda: None,
+        _save_workspace_state=lambda _reason: None,
+        _save_llm_preferences=lambda: None,
+        save_session=lambda active=False, **_kwargs: session_saves.append(active),
+        _checkpoint=lambda _payload: None,
+        _register_cache_job=lambda _item: None,
+        _item_has_remaining_translation_gap=lambda _item: False,
+        _write_session_file=lambda **_kwargs: None,
+    )
+    state._safe_job_name = lambda p: main.App._safe_job_name(state, p)
+    state._new_cache_path = lambda p: main.App._new_cache_path(state, p)
+    state._ensure_item_cache = lambda item: main.App._ensure_item_cache(state, item)
+    state._default_output = lambda _p, _lang: tmp_path / "out"
+
+    main.App._append_queue(state, src)
+    item = state.queue_items[0]
+
+    batch_calls = []
+
+    def fake_translate_batch(url, model, jobs, _source_lang, _glossary=None, preset="General",
+                             dual_source=False, _controller=None, provider="Ollama", _api_key="",
+                             _chinese_basis=False, **_kwargs):
+        batch_calls.append((url, model, [j["key"] for j in jobs], preset, provider, dual_source))
+        if len(batch_calls) == 1:
+            # 1バッチ目の実行中に GUI 側の設定変更（実の apply_translation_settings_everywhere）を呼ぶ。
+            state.provider_var.set("OpenAI")
+            state.url_var.set("https://api.example.invalid/v1")
+            state.model_var.set("model-b")
+            state.preset_var.set("EU4")
+            state.batch_var.set(3)
+            state.workers_var.set(1)
+            assert main.App.apply_translation_settings_everywhere(state, silent=True) is True
+        return [f"訳_{model}_{j['key']}" for j in jobs]
+
+    monkeypatch.setattr(main.core, "translate_batch", fake_translate_batch)
+
+    state._active_normal_item_ids = [item["queue_item_id"]]
+    main.App._queue_worker(state)
+
+    assert len(batch_calls) == 2
+    assert batch_calls[0] == ("http://localhost:11434", "model-a", ["k1", "k2"], "CK3", "Ollama", False)
+    assert batch_calls[1] == ("https://api.example.invalid/v1", "model-b", ["k3", "k4", "k5"], "EU4", "OpenAI", False)
+
+    batch_notifications = [ev for ev in progress_events if ev.get("kind") == "batch"]
+    assert [(ev["active_model"], ev["active_batch"], ev["key_count"]) for ev in batch_notifications] == [
+        ("model-a", 2, 2),
+        ("model-b", 3, 3),
+    ]
+    assert session_saves == [True]
+    assert item["status"] == main.status_value("done")
+
+    _, entries, _ = main.core.parse_localization_file(Path(item["output"]) / "japanese" / "events_l_japanese.yml")
+    assert entries == {
+        "k1": "訳_model-a_k1",
+        "k2": "訳_model-a_k2",
+        "k3": "訳_model-b_k3",
+        "k4": "訳_model-b_k4",
+        "k5": "訳_model-b_k5",
+    }
+
+    cache = main.core.load_cache(Path(item["cache"]))
+    old_k1 = main.core.translation_cache_key("Ollama", "model-a", "CK3", "english", "First royal edict", target_lang="japanese")
+    new_k3 = main.core.translation_cache_key("OpenAI", "model-b", "EU4", "english", "Third royal edict", target_lang="japanese")
+    assert cache.get(old_k1) == "訳_model-a_k1"
+    assert cache.get(new_k3) == "訳_model-b_k3"
