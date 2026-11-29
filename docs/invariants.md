@@ -99,6 +99,7 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 | INV-57 | 翻訳・診断・復元・上書き中は保存場所の変更をグレーアウトする（v0.11.59） | `test_main_state.py::test_data_root_change_is_disabled_during_active_operations_and_reenabled_when_idle` | なし | あり |
 | INV-53 | 翻訳中の設定変更は、次の安全なバッチ境界から反映する（README「複数Mod翻訳キュー」） | `test_main_state.py::test_runtime_setting_changes_apply_from_next_safe_batch_boundary` | なし | あり |
 | INV-56 | 翻訳状況の検索語は再起動・復元・新規調査で引き継がない（v0.11.66） | `test_main_state.py::test_mod_status_search_is_not_inherited_across_restart_restore_and_new_scan` | なし | あり |
+| INV-54 | 「セーブして中断」と次回起動時のセッション復元（同上） | `test_main_state.py::test_save_and_stop_persists_session_and_next_launch_restores_it`、`test_main_state.py::test_resume_candidate_respects_saved_at_ns_and_declining_prevents_reoffer` | なし | あり |
 
 ## LLM への接続（v0.11.74〜0.11.77）
 
@@ -111,9 +112,7 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 
 ## まだテストがないもの
 
-| 番号 | 約束ごと（出典） | メモ |
-|---|---|---|
-| INV-54 | 「セーブして中断」と次回起動時のセッション復元（同上） | `save_session`／`restore_session` は App の状態が多い |
+なし（全項目にテストあり）。
 
 ## 見つかった不具合
 
