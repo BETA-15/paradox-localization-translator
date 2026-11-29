@@ -796,9 +796,10 @@ def test_data_root_change_is_disabled_during_active_operations_and_reenabled_whe
 
 
 def test_each_mod_and_translation_job_gets_isolated_cache_without_mixing(tmp_path, monkeypatch):
-    """INV-52: Mod ごと・翻訳ジョブごとにキャッシュを分け、同じ原文でも訳が混ざらない。"""
+    """INV-52: Mod ごと・翻訳ジョブごとにキャッシュを分け、実の _queue_worker 経路でも訳が混ざらない。"""
     cache_root = tmp_path / "cache"
     monkeypatch.setattr(main, "CACHE_ROOT", cache_root)
+    monkeypatch.setattr(main, "record_error", lambda *args, **kwargs: None)
 
     mod_a = tmp_path / "ModA" / "events_l_english.yml"
     mod_b = tmp_path / "ModB" / "events_l_english.yml"
@@ -808,13 +809,27 @@ def test_each_mod_and_translation_job_gets_isolated_cache_without_mixing(tmp_pat
 
     state = SimpleNamespace(
         queue_items=[],
+        current_queue_index=-1,
+        events=queue.SimpleQueue(),
+        controller=main.core.TranslationController(),
         target_lang_var=FakeVar("japanese"),
+        translation_start_settings={
+            "model": "test-model", "url": "http://localhost:11434",
+            "workers": 1, "batch": 40, "repair": True, "autoqa": False,
+            "provider": "Ollama", "api_key": "", "preset": "CK3",
+            "normalize_spacing": True, "extra_rules": "",
+        },
         _normal_queue_locked=lambda: False,
         _refresh_queue_tree=lambda: None,
         _save_workspace_state=lambda _reason: None,
+        _checkpoint=lambda _payload: None,
+        _register_cache_job=lambda _item: None,
+        _item_has_remaining_translation_gap=lambda _item: False,
+        _write_session_file=lambda **_kwargs: None,
     )
     state._safe_job_name = lambda p: main.App._safe_job_name(state, p)
     state._new_cache_path = lambda p: main.App._new_cache_path(state, p)
+    state._ensure_item_cache = lambda item: main.App._ensure_item_cache(state, item)
     state._default_output = lambda p, _lang: tmp_path / "out" / f"{p.parent.name}_{len(state.queue_items)}"
 
     main.App._append_queue(state, mod_a)
@@ -822,58 +837,62 @@ def test_each_mod_and_translation_job_gets_isolated_cache_without_mixing(tmp_pat
     main.App._append_queue(state, mod_a)
 
     item_a1, item_b, item_a2 = state.queue_items
-    cache_paths = [Path(item["cache"]).resolve() for item in (item_a1, item_b, item_a2)]
-    assert len(set(cache_paths)) == 3
-    assert len({path.parent for path in cache_paths}) == 3
-    assert all(path.parent.parent == cache_root.resolve() for path in cache_paths)
+    expected_caches = [Path(item["cache"]).resolve() for item in (item_a1, item_b, item_a2)]
+    assert len(set(expected_caches)) == 3
+    assert len({path.parent for path in expected_caches}) == 3
+    assert all(path.parent.parent == cache_root.resolve() for path in expected_caches)
 
-    assert main.App._ensure_item_cache(state, item_a1) == item_a1["cache"]
-    extra_item = {"input": str(mod_a), "output": str(tmp_path / "out" / "extra")}
-    extra_cache = Path(main.App._ensure_item_cache(state, extra_item)).resolve()
-    assert extra_cache not in set(cache_paths)
+    orig_run_translation = main.core.run_translation
+    passed_caches = []
 
-    current_reply = {"text": ""}
-    calls = []
+    def spy_run_translation(input_path, output_path, **kwargs):
+        passed_caches.append(Path(kwargs["cache_path"]).resolve())
+        return orig_run_translation(input_path, output_path, **kwargs)
+
+    monkeypatch.setattr(main.core, "run_translation", spy_run_translation)
+
+    replies = iter(["王門を開く（ModA初回）", "王門を開く（ModB独立）", "王門を開く（ModA別ジョブ）"])
+    llm_calls = []
 
     def fake_translate_batch(_url, _model, jobs, *_args, **_kwargs):
-        calls.append([job["key"] for job in jobs])
-        return [current_reply["text"] for _ in jobs]
+        reply = next(replies)
+        llm_calls.append(([job["key"] for job in jobs], reply))
+        return [reply for _ in jobs]
 
     monkeypatch.setattr(main.core, "translate_batch", fake_translate_batch)
 
-    for item, reply in (
-        (item_a1, "王門を開く（ModA初回）"),
-        (item_b, "王門を開く（ModB独立）"),
-        (item_a2, "王門を開く（ModA別ジョブ）"),
-    ):
-        current_reply["text"] = reply
-        main.core.run_translation(
-            Path(item["input"]),
-            Path(item["output"]),
-            cache_path=Path(item["cache"]),
-            auto_qa=False,
-            verbose=False,
-        )
+    state._active_normal_item_ids = [item["queue_item_id"] for item in state.queue_items]
+    main.App._queue_worker(state)
 
-    assert len(calls) == 3
+    assert passed_caches == expected_caches
+    assert len(set(passed_caches)) == 3
+    assert len(llm_calls) == 3
+    assert [item["status"] for item in state.queue_items] == [main.status_value("done")] * 3
 
-    def fail_if_called(*_args, **_kwargs):
+    # 2回目は別出力先へ _queue_worker を通し、LLM を呼ばず各ジョブ固有のキャッシュ訳だけが返ることを確認する。
+    passed_caches.clear()
+    rerun_llm_calls = []
+
+    def fail_if_called(_url, _model, jobs, *_args, **_kwargs):
+        rerun_llm_calls.append([job["key"] for job in jobs])
         raise AssertionError("キャッシュ再利用時に LLM が呼ばれました")
 
     monkeypatch.setattr(main.core, "translate_batch", fail_if_called)
+
+    for idx, item in enumerate(state.queue_items):
+        item["output"] = str(tmp_path / "rerun" / f"job_{idx}")
+
+    state._active_normal_item_ids = [item["queue_item_id"] for item in state.queue_items]
+    main.App._queue_worker(state)
+
+    assert passed_caches == expected_caches
+    assert rerun_llm_calls == []
+    assert [item["status"] for item in state.queue_items] == [main.status_value("done")] * 3
 
     for item, expected in (
         (item_a1, "王門を開く（ModA初回）"),
         (item_b, "王門を開く（ModB独立）"),
         (item_a2, "王門を開く（ModA別ジョブ）"),
     ):
-        rerun_out = tmp_path / "rerun" / Path(item["output"]).name
-        main.core.run_translation(
-            Path(item["input"]),
-            rerun_out,
-            cache_path=Path(item["cache"]),
-            auto_qa=False,
-            verbose=False,
-        )
-        _, entries, _ = main.core.parse_localization_file(rerun_out / "japanese" / "events_l_japanese.yml")
+        _, entries, _ = main.core.parse_localization_file(Path(item["output"]) / "japanese" / "events_l_japanese.yml")
         assert entries == {"shared_line": expected}
