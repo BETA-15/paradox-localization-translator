@@ -32,6 +32,7 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 | INV-09 | 日本語出力に無いキーだけを欠落とし、別の日本語ファイルにあるキーは欠落にしない | `test_missing_translation_keys_use_all_japanese_files` | なし | あり |
 | INV-10 | 生成した日本語 YAML は english・simp_chinese のフォルダや localization 直下に置かない | `test_generated_japanese_files_never_share_source_language_folder` | なし | あり |
 | INV-11 | 状態の JSON は一時ファイル経由で置き換え、壊れていれば既定値で読む | `test_broken_json_falls_back_and_save_leaves_no_temp_file` | なし | あり |
+| INV-55 | 差分翻訳では追加・変更された箇所だけを LLM へ送り、ほかはキャッシュを使う（README「Mod更新時の差分翻訳」） | `test_translator_core.py::test_differential_translation_sends_only_added_and_changed_entries` | なし | あり |
 
 ## QA と自動修復（v0.11.70〜0.11.73）
 
@@ -111,7 +112,6 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 | INV-52 | Mod ごと・翻訳ジョブごとにキャッシュを分け、混ざらない（README「翻訳ごとの独立キャッシュ」） | キャッシュの置き場所を決めるのは main.py 側。分割のときに関数を切り出してから試すのがよい |
 | INV-53 | 翻訳中の設定変更は、次の安全なバッチ境界から反映する（README「複数Mod翻訳キュー」） | `TranslationController` とワーカーの組み合わせが要る |
 | INV-54 | 「セーブして中断」と次回起動時のセッション復元（同上） | `save_session`／`restore_session` は App の状態が多い |
-| INV-55 | 差分翻訳では追加・変更された箇所だけを LLM へ送り、ほかはキャッシュを使う（README「Mod更新時の差分翻訳」） | `run_translation` に偽の `translate_batch` を渡せば試せる。次に足す候補 |
 | INV-56 | 翻訳状況の検索語は再起動・復元・新規調査で引き継がない（v0.11.66） | |
 | INV-57 | 翻訳・診断・復元・上書き中は保存場所の変更をグレーアウトする（v0.11.59） | |
 

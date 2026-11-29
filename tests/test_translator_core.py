@@ -85,6 +85,48 @@ def test_run_translation_recovers_mixed_bom_and_normalizes_output(tmp_path):
     assert "l_japanese:" in generated.read_text(encoding="utf-8-sig")
 
 
+def test_differential_translation_sends_only_added_and_changed_entries(tmp_path, monkeypatch):
+    """INV-55: 更新後の翻訳は未変更の訳文をキャッシュから再利用する。"""
+    source = tmp_path / "input" / "events_l_english.yml"
+    cache = tmp_path / "cache" / core.CACHE_FILE_NAME
+    translations = {
+        "Open the western gate": "西門を開く",
+        "Send the guard to the harbor": "衛兵を港へ派遣する",
+        "Send the guard to the castle": "衛兵を城へ派遣する",
+        "Light the beacon": "かがり火をともす",
+    }
+    sent = []
+
+    def translate_batch(_url, _model, jobs, *_args, **_kwargs):
+        entries = [(job["key"], job["value"]) for job in jobs]
+        sent.extend(entries)
+        return [translations[value] for _, value in entries]
+
+    monkeypatch.setattr(core, "translate_batch", translate_batch)
+    _write(source, 'l_english:\n kept:0 "Open the western gate"\n changed:0 "Send the guard to the harbor"\n')
+    core.run_translation(source, tmp_path / "original_output", cache_path=cache, auto_qa=False, verbose=False)
+    assert sorted(sent) == [
+        ("changed", "Send the guard to the harbor"),
+        ("kept", "Open the western gate"),
+    ]
+
+    sent.clear()
+    _write(
+        source,
+        'l_english:\n kept:0 "Open the western gate"\n changed:0 "Send the guard to the castle"\n'
+        ' added:0 "Light the beacon"\n',
+    )
+    output = tmp_path / "updated_output"
+    core.run_translation(source, output, cache_path=cache, auto_qa=False, verbose=False)
+
+    assert sorted(sent) == [
+        ("added", "Light the beacon"),
+        ("changed", "Send the guard to the castle"),
+    ]
+    _, entries, _ = core.parse_localization_file(output / "japanese" / "events_l_japanese.yml")
+    assert entries == {"kept": "西門を開く", "changed": "衛兵を城へ派遣する", "added": "かがり火をともす"}
+
+
 def test_run_translation_skips_unreadable_file_and_continues(tmp_path):
     root = tmp_path / "input" / "english"
     _write(root / "good_l_english.yml", 'l_english:\n dynamic_only:0 "$VALUE$"\n')
