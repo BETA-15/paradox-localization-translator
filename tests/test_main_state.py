@@ -799,6 +799,8 @@ def test_each_mod_and_translation_job_gets_isolated_cache_without_mixing(tmp_pat
     """INV-52: Mod ごと・翻訳ジョブごとにキャッシュを分け、実の _queue_worker 経路でも訳が混ざらない。"""
     cache_root = tmp_path / "cache"
     monkeypatch.setattr(main, "CACHE_ROOT", cache_root)
+    monkeypatch.setattr(main, "BACKUP_ROOT", tmp_path / "backup")
+    monkeypatch.setattr(main, "UNATTENDED_LOG_ROOT", tmp_path / "unattended_first")
     monkeypatch.setattr(main, "record_error", lambda *args, **kwargs: None)
 
     mod_a = tmp_path / "ModA" / "events_l_english.yml"
@@ -872,6 +874,7 @@ def test_each_mod_and_translation_job_gets_isolated_cache_without_mixing(tmp_pat
     # 2回目は別出力先へ _queue_worker を通し、LLM を呼ばず各ジョブ固有のキャッシュ訳だけが返ることを確認する。
     passed_caches.clear()
     rerun_llm_calls = []
+    monkeypatch.setattr(main, "UNATTENDED_LOG_ROOT", tmp_path / "unattended_rerun")
 
     def fail_if_called(_url, _model, jobs, *_args, **_kwargs):
         rerun_llm_calls.append([job["key"] for job in jobs])
