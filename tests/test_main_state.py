@@ -1206,43 +1206,30 @@ def test_mod_status_search_is_not_inherited_across_restart_restore_and_new_scan(
 
 
 def _session_stub(tmp_path, *, running=False):
-    glossary_path = str(tmp_path / "glossary.json")
-    state = SimpleNamespace(
-        workspace_revision=2,
-        queue_items=[],
-        current_queue_index=0,
-        controller=main.core.TranslationController() if running else None,
-        worker=FakeThread(True) if running else None,
-        stop_btn=FakeWidget(),
-        progress_text=FakeVar(""),
-        provider_var=FakeVar("Ollama"),
-        url_var=FakeVar("http://localhost:11434"),
-        model_var=FakeVar("default-model"),
-        preset_var=FakeVar("CK3"),
-        batch_var=FakeVar(40),
-        workers_var=FakeVar(1),
-        repair_var=FakeVar(True),
-        dual_var=FakeVar(False),
-        autoqa_var=FakeVar(True),
-        normalize_spacing_var=FakeVar(True),
-        extra_rules_var=FakeVar(""),
-        glossary_path_var=FakeVar(glossary_path),
-        translation_start_settings={},
-        _refresh_queue_tree=lambda: None,
-        _save_workspace_state=lambda _reason="autosave": None,
-        _clear_stale_external_translation_relation=main.App._clear_stale_external_translation_relation,
-    )
+    state = _workspace_status_stub(tmp_path)
+    state.workspace_revision = 2
+    state.current_queue_index = 0
+    state.controller = main.core.TranslationController() if running else None
+    state.worker = FakeThread(True) if running else None
+    state.stop_btn = FakeWidget()
+    state.progress_text = FakeVar("")
+    state.translation_start_settings = {}
+    state._save_llm_preferences = lambda: None
+    state._save_diagnostic_state = lambda _reason="update": None
     state._safe_job_name = lambda p: main.App._safe_job_name(state, p)
     state._new_cache_path = lambda p: main.App._new_cache_path(state, p)
     state._ensure_item_cache = lambda item: main.App._ensure_item_cache(state, item)
     state._settings_dict = lambda: main.App._settings_dict(state)
     state._append_resume_history = lambda event, data: main.App._append_resume_history(state, event, data)
+    state._save_workspace_state = lambda reason="autosave": main.App._save_workspace_state(state, reason)
     state._write_session_file = lambda active=False, restore_on_launch=False, checkpoint=None: main.App._write_session_file(
         state, active=active, restore_on_launch=restore_on_launch, checkpoint=checkpoint
     )
     state.save_session = lambda active=False, restore_on_launch=None: main.App.save_session(
         state, active=active, restore_on_launch=restore_on_launch
     )
+    state._queue_item_is_completed = lambda item: main.App._queue_item_is_completed(state, item)
+    state._save_exit_state = lambda: main.App._save_exit_state(state)
     state._workspace_saved_at_ns = lambda: main.App._workspace_saved_at_ns(state)
     state._load_resume_candidate = lambda: main.App._load_resume_candidate(state)
     state.restore_session = lambda data=None: main.App.restore_session(state, data)
@@ -1257,6 +1244,7 @@ def _isolate_session_paths(tmp_path, monkeypatch):
         "resume": tmp_path / "app_home" / "resume_state.json",
         "history": tmp_path / "logs" / "resume_history.jsonl",
         "workspace": tmp_path / "app_home" / "workspace_state.json",
+        "status_state": tmp_path / "cache" / "translation_status_state.json",
         "cache_root": tmp_path / "cache",
         "glossary": tmp_path / "app_home" / "glossary.json",
     }
@@ -1268,31 +1256,48 @@ def _isolate_session_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "RESUME_STATE_PATH", paths["resume"])
     monkeypatch.setattr(main, "RESUME_HISTORY_PATH", paths["history"])
     monkeypatch.setattr(main, "WORKSPACE_STATE_PATH", paths["workspace"])
+    monkeypatch.setattr(main, "TRANSLATION_STATUS_STATE_PATH", paths["status_state"])
+    monkeypatch.setattr(main, "MOD_STATUS_CACHE_PATH", tmp_path / "cache" / "mod_status_cache.json")
+    monkeypatch.setattr(main, "SHARED_MOD_STATE_CACHE_PATH", tmp_path / "cache" / "shared_mod_state_cache.json")
+    monkeypatch.setattr(main, "DIAGNOSTIC_STATE_PATH", tmp_path / "cache" / "diagnostic_state.json")
+    monkeypatch.setattr(main, "APP_PREFS_PATH", tmp_path / "app_home" / "app_preferences.json")
     monkeypatch.setattr(main, "DEFAULT_GLOSSARY", paths["glossary"])
     errors = []
     monkeypatch.setattr(main, "record_error", lambda label, exc=None, detail="": errors.append((label, exc, detail)))
     return paths, errors
 
 
-def test_save_and_stop_persists_session_and_next_launch_restores_it(tmp_path, monkeypatch):
-    """INV-54: セーブして中断で保存したキューと設定を次回起動の復元（はい）で戻し、復元後は再提示しない。"""
+def test_save_and_stop_and_exit_restore_interrupted_work_via_workspace(tmp_path, monkeypatch):
+    """INV-54: セーブして中断と通常終了の実保存経路から、次回起動の workspace 自動復元でキュー・状態・設定・キャッシュが戻る。"""
     paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
-    monkeypatch.setattr(main.time, "time_ns", lambda: 2_000_000_000)
+    ticks = iter(range(1_000, 100_000, 1_000))
+    monkeypatch.setattr(main.time, "time_ns", lambda: next(ticks))
 
+    mod_0 = tmp_path / "ModDone"
     mod_dir = tmp_path / "ModA"
     out_dir = tmp_path / "output" / "ModA_ja"
+    cache_0 = paths["cache_root"] / "job0" / main.core.CACHE_FILE_NAME
     cache_file = paths["cache_root"] / "job1" / main.core.CACHE_FILE_NAME
     custom_glossary = str(tmp_path / "custom_glossary.json")
 
     running = _session_stub(tmp_path, running=True)
-    running.queue_items = [{
-        "input": str(mod_dir),
-        "output": str(out_dir),
-        "cache": str(cache_file),
-        "status": "翻訳中",
-        "queue_item_id": "item-1",
-    }]
-    running.current_queue_index = 0
+    running.queue_items = [
+        {
+            "input": str(mod_0),
+            "output": str(tmp_path / "output" / "ModDone_ja"),
+            "cache": str(cache_0),
+            "status": main.status_value("done"),
+            "queue_item_id": "item-0",
+        },
+        {
+            "input": str(mod_dir),
+            "output": str(out_dir),
+            "cache": str(cache_file),
+            "status": main.status_value("translating"),
+            "queue_item_id": "item-1",
+        },
+    ]
+    running.current_queue_index = 1
     running.provider_var.set("OpenAI")
     running.url_var.set("https://api.example.invalid/v1")
     running.model_var.set("model-x")
@@ -1303,35 +1308,47 @@ def test_save_and_stop_persists_session_and_next_launch_restores_it(tmp_path, mo
     running.dual_var.set(True)
     running.autoqa_var.set(False)
     running.normalize_spacing_var.set(False)
+    running.extra_rules_var.set("敬体を使わない")
     running.glossary_path_var.set(custom_glossary)
     running.translation_start_settings = {"extra_rules": "敬体を使わない"}
 
+    # 1. 実の save_and_stop → save_session → _write_session_file → _save_workspace_state を通す。
     main.App.save_and_stop(running)
 
     assert running.controller.stop_event.is_set() is True
     assert running.controller.save_stop_event.is_set() is True
     assert running.stop_btn.state_value == "disabled"
-    for saved_path in (paths["session"], paths["resume"]):
-        saved = main.core.load_json(saved_path, {})
-        assert saved["active"] is True
-        assert saved["restore_on_launch"] is True
-        assert saved["saved_at_ns"] == 2_000_000_000
-        assert saved["settings"]["model"] == "model-x"
-        assert saved["settings"]["extra_rules"] == "敬体を使わない"
-        assert saved["settings"]["normalize_spacing"] is False
+    assert paths["session"].exists() and paths["resume"].exists() and paths["workspace"].exists()
+    stop_session = main.core.load_json(paths["session"], {})
+    stop_workspace = main.core.load_json(paths["workspace"], {})
+    assert stop_session["active"] is True and stop_session["restore_on_launch"] is True
+    assert stop_session["saved_at_ns"] < stop_workspace["saved_at_ns"]
+
+    # 2. 続けて通常終了の実 _save_exit_state（_save_workspace_state → _write_session_file → _save_workspace_state）を通す。
+    main.App._save_exit_state(running)
+
+    exit_session = main.core.load_json(paths["session"], {})
+    exit_workspace = main.core.load_json(paths["workspace"], {})
+    assert exit_session["active"] is True and exit_session["restore_on_launch"] is True
+    assert exit_session["saved_at_ns"] > stop_workspace["saved_at_ns"]
+    assert exit_workspace["saved_at_ns"] > exit_session["saved_at_ns"]
     history_rows = [json.loads(line) for line in paths["history"].read_text(encoding="utf-8").splitlines()]
-    assert any(row["event"] == "state_saved" and row["active"] is True for row in history_rows)
+    assert sum(1 for row in history_rows if row["event"] == "state_saved" and row["active"] is True) == 2
 
-    ask_calls = []
-    monkeypatch.setattr(main.messagebox, "askyesno", lambda title, message: ask_calls.append(message) or True)
-
+    # 3. 次回起動相当で実の _restore_workspace_state を通し、キュー・中断再開可・位置・設定・キャッシュ割当が戻る。
     restarted = _session_stub(tmp_path, running=False)
-    main.App._offer_restore_session(restarted)
+    restarted.current_queue_index = -1
+    main.App._restore_workspace_state(restarted)
 
-    assert len(ask_calls) == 1
-    assert len(restarted.queue_items) == 1
-    assert restarted.queue_items[0]["status"] == main.status_value("interrupted_resumable")
-    assert restarted.current_queue_index == 0
+    assert errors == []
+    assert len(restarted.queue_items) == 2
+    assert restarted.queue_items[0]["status"] == main.status_value("done")
+    restored_item = restarted.queue_items[1]
+    assert restored_item["input"] == str(mod_dir)
+    assert restored_item["output"] == str(out_dir)
+    assert restored_item["cache"] == str(cache_file)
+    assert restored_item["status"] == main.status_value("interrupted_resumable")
+    assert restarted.current_queue_index == 1
     assert restarted.provider_var.get() == "OpenAI"
     assert restarted.url_var.get() == "https://api.example.invalid/v1"
     assert restarted.model_var.get() == "model-x"
@@ -1345,19 +1362,9 @@ def test_save_and_stop_persists_session_and_next_launch_restores_it(tmp_path, mo
     assert restarted.extra_rules_var.get() == "敬体を使わない"
     assert restarted.glossary_path_var.get() == custom_glossary
 
-    for updated_path in (paths["session"], paths["resume"]):
-        updated = main.core.load_json(updated_path, {})
-        assert updated["active"] is False
-        assert updated["restore_on_launch"] is False
 
-    # 復元後は再度起動チェックしても再提示されない。
-    main.App._offer_restore_session(restarted)
-    assert len(ask_calls) == 1
-    assert errors == []
-
-
-def test_resume_candidate_respects_saved_at_ns_and_declining_prevents_reoffer(tmp_path, monkeypatch):
-    """INV-54: 3 JSON の saved_at_ns 新旧判定と、復元を「いいえ」で断った後に再提示しないことを確かめる。"""
+def test_session_fallback_respects_saved_at_ns_and_declining_prevents_reoffer(tmp_path, monkeypatch):
+    """INV-54（予備のセッション経路）：workspace が無い・壊れた・クラッシュ時の checkpoint で候補を復元し、新旧判定と辞退後の非再提示を守る。"""
     paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
 
     def write_snapshot(path, saved_at_ns, model_name):
@@ -1368,12 +1375,34 @@ def test_resume_candidate_respects_saved_at_ns_and_declining_prevents_reoffer(tm
             "saved_at_ns": saved_at_ns,
             "active": True,
             "restore_on_launch": True,
-            "queue": [{"input": str(tmp_path / "ModA"), "output": str(tmp_path / "out"), "status": "翻訳中"}],
+            "queue": [{
+                "input": str(tmp_path / "ModA"),
+                "output": str(tmp_path / "out"),
+                "cache": str(paths["cache_root"] / "job1" / main.core.CACHE_FILE_NAME),
+                "status": main.status_value("translating"),
+            }],
             "queue_index": 0,
             "settings": {"model": model_name},
         })
 
-    # 1. workspace_state.json の方が新しいときは古い session / resume_state を無視する。
+    # 1. workspace_state.json が欠けているとき、セッション経路が候補を返して復元（はい）でき、復元後は再提示しない。
+    write_snapshot(paths["resume"], 1_000, "from-fallback")
+    assert not paths["workspace"].exists()
+    fallback_state = _session_stub(tmp_path, running=False)
+    data, chosen_path = main.App._load_resume_candidate(fallback_state)
+    assert chosen_path == paths["resume"]
+    assert data["settings"]["model"] == "from-fallback"
+
+    yes_calls = []
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda title, message: yes_calls.append(message) or True)
+    main.App._offer_restore_session(fallback_state)
+    assert len(yes_calls) == 1
+    assert fallback_state.model_var.get() == "from-fallback"
+    assert fallback_state.queue_items[0]["status"] == main.status_value("interrupted_resumable")
+    main.App._offer_restore_session(fallback_state)
+    assert len(yes_calls) == 1
+
+    # 2. workspace_state.json の方が新しいときは古い session / resume_state を無視する。
     write_snapshot(paths["session"], 1_000, "from-session")
     write_snapshot(paths["resume"], 2_000, "from-resume")
     main.core.save_json(paths["workspace"], {"saved_at_ns": 3_000})
@@ -1381,19 +1410,19 @@ def test_resume_candidate_respects_saved_at_ns_and_declining_prevents_reoffer(tm
     state = _session_stub(tmp_path, running=False)
     assert main.App._load_resume_candidate(state) == ({}, None)
 
-    # 2. workspace より新しく、resume_state の方が session より新しいときは resume_state を選ぶ。
+    # 3. クラッシュ時の checkpoint 等で workspace より新しく、resume_state が最新ならそちらを選ぶ。
     write_snapshot(paths["session"], 3_500, "from-session")
     write_snapshot(paths["resume"], 4_000, "from-resume")
     data, chosen_path = main.App._load_resume_candidate(state)
     assert chosen_path == paths["resume"]
     assert data["settings"]["model"] == "from-resume"
 
-    # 3. 次回起動の復元確認で「いいえ」を選ぶと session.json は削除、resume_state は無効化され再提示しない。
-    ask_calls = []
-    monkeypatch.setattr(main.messagebox, "askyesno", lambda title, message: ask_calls.append(message) or False)
+    # 4. 復元確認で「いいえ」を選ぶと session.json 削除・resume_state 無効化となり再提示しない。
+    no_calls = []
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda title, message: no_calls.append(message) or False)
 
     main.App._offer_restore_session(state)
-    assert len(ask_calls) == 1
+    assert len(no_calls) == 1
     assert not paths["session"].exists()
     disabled_resume = main.core.load_json(paths["resume"], {})
     assert disabled_resume["active"] is False
@@ -1402,6 +1431,6 @@ def test_resume_candidate_respects_saved_at_ns_and_declining_prevents_reoffer(tm
     assert any(row["event"] == "restore_declined" for row in history_rows)
 
     main.App._offer_restore_session(state)
-    assert len(ask_calls) == 1
+    assert len(no_calls) == 1
     assert main.App._load_resume_candidate(state) == ({}, None)
     assert errors == []
