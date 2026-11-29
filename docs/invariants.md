@@ -32,6 +32,7 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 | INV-09 | 日本語出力に無いキーだけを欠落とし、別の日本語ファイルにあるキーは欠落にしない | `test_missing_translation_keys_use_all_japanese_files` | なし | あり |
 | INV-10 | 生成した日本語 YAML は english・simp_chinese のフォルダや localization 直下に置かない | `test_generated_japanese_files_never_share_source_language_folder` | なし | あり |
 | INV-11 | 状態の JSON は一時ファイル経由で置き換え、壊れていれば既定値で読む | `test_broken_json_falls_back_and_save_leaves_no_temp_file` | なし | あり |
+| INV-52 | Mod ごと・翻訳ジョブごとにキャッシュを分け、混ざらない（README「翻訳ごとの独立キャッシュ」） | `test_main_state.py::test_each_mod_and_translation_job_gets_isolated_cache_without_mixing` | なし | あり |
 | INV-55 | 差分翻訳では追加・変更された箇所だけを LLM へ送り、ほかはキャッシュを使う（README「Mod更新時の差分翻訳」） | `test_translator_core.py::test_differential_translation_sends_only_added_and_changed_entries` | なし | あり |
 
 ## QA と自動修復（v0.11.70〜0.11.73）
@@ -95,6 +96,7 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 | INV-44 | 処理中は競合するキュー操作をグレーアウトする（v0.11.59） | `test_normal_queue_locks_while_translation_is_running` ほか3件、`test_busy_ui_greys_out_conflicting_normal_controls` | あり | あり |
 | INV-45 | 終了時は保存してから正常終了を記録し、強制終了では記録しない（v0.11.59） | `test_clean_exit_saves_then_writes_clean_marker`、`test_forced_exit_does_not_write_clean_marker` | あり | あり |
 | INV-46 | ログを種類別フォルダへ移し、同名は上書きせず連番を付ける。診断 ZIP は過去の ZIP を入れない（v0.11.69） | `test_log_category_mapping_covers_each_global_log_type`、`test_existing_logs_are_moved_by_category_without_overwrite`、`test_diagnostics_collects_category_logs_but_not_previous_diagnostic_zips` | あり | あり |
+| INV-57 | 翻訳・診断・復元・上書き中は保存場所の変更をグレーアウトする（v0.11.59） | `test_main_state.py::test_data_root_change_is_disabled_during_active_operations_and_reenabled_when_idle` | なし | あり |
 
 ## LLM への接続（v0.11.74〜0.11.77）
 
@@ -109,11 +111,9 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 
 | 番号 | 約束ごと（出典） | メモ |
 |---|---|---|
-| INV-52 | Mod ごと・翻訳ジョブごとにキャッシュを分け、混ざらない（README「翻訳ごとの独立キャッシュ」） | キャッシュの置き場所を決めるのは main.py 側。分割のときに関数を切り出してから試すのがよい |
 | INV-53 | 翻訳中の設定変更は、次の安全なバッチ境界から反映する（README「複数Mod翻訳キュー」） | `TranslationController` とワーカーの組み合わせが要る |
 | INV-54 | 「セーブして中断」と次回起動時のセッション復元（同上） | `save_session`／`restore_session` は App の状態が多い |
 | INV-56 | 翻訳状況の検索語は再起動・復元・新規調査で引き継がない（v0.11.66） | |
-| INV-57 | 翻訳・診断・復元・上書き中は保存場所の変更をグレーアウトする（v0.11.59） | |
 
 ## 見つかった不具合
 

@@ -8,6 +8,8 @@ import queue
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 _data_root = Path(tempfile.mkdtemp(prefix="plt-main-test-"))
 os.environ["PARADOX_TRANSLATOR_DATA_ROOT"] = str(_data_root)
 
@@ -751,3 +753,127 @@ def test_queue_continues_then_retries_only_failed_item(tmp_path, monkeypatch):
     assert done["recovered_items"] == 1
     assert done["unresolved_items"] == 0
     assert state.controller.settings == {"batch_size": 60, "workers": 2}
+
+
+@pytest.mark.parametrize(
+    ("busy_attr", "busy_value"),
+    [
+        ("worker", FakeThread(True)),
+        ("chinese_worker", FakeThread(True)),
+        ("diagnostic_thread", FakeThread(True)),
+        ("backup_restore_operation_thread", FakeThread(True)),
+        ("single_overwrite_thread", FakeThread(True)),
+        ("bulk_overwrite_thread", FakeThread(True)),
+        ("data_root_move_thread", FakeThread(True)),
+        ("_closing", True),
+    ],
+)
+def test_data_root_change_is_disabled_during_active_operations_and_reenabled_when_idle(busy_attr, busy_value):
+    """INV-57: 翻訳・診断・復元・上書き等の処理中は保存場所の変更をグレーアウトし、完了後に戻す。"""
+    state = _state(
+        glossary_import_thread=None,
+        qa_repair_thread=None,
+        llm_preflight_thread=None,
+        **{busy_attr: busy_value},
+    )
+    state._normal_queue_locked = lambda: main.App._normal_queue_locked(state)
+    state._chinese_queue_locked = lambda: main.App._chinese_queue_locked(state)
+    state._active_file_operation_names = lambda: main.App._active_file_operation_names(state)
+    state._set_control_group_state = main.App._set_control_group_state
+    state._normal_queue_controls = []
+    state._chinese_queue_controls = []
+    state._cross_queue_controls = []
+    state._data_root_controls = [FakeWidget()]
+    state.controller = None
+    state.chinese_controller = None
+
+    main.App._refresh_operation_states(state)
+    assert state._data_root_controls[0].state_value == "disabled"
+
+    setattr(state, busy_attr, False if busy_attr == "_closing" else None)
+    main.App._refresh_operation_states(state)
+    assert state._data_root_controls[0].state_value == "normal"
+
+
+def test_each_mod_and_translation_job_gets_isolated_cache_without_mixing(tmp_path, monkeypatch):
+    """INV-52: Mod ごと・翻訳ジョブごとにキャッシュを分け、同じ原文でも訳が混ざらない。"""
+    cache_root = tmp_path / "cache"
+    monkeypatch.setattr(main, "CACHE_ROOT", cache_root)
+
+    mod_a = tmp_path / "ModA" / "events_l_english.yml"
+    mod_b = tmp_path / "ModB" / "events_l_english.yml"
+    for path in (mod_a, mod_b):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('l_english:\n shared_line:0 "Open the royal gate"\n', encoding="utf-8-sig")
+
+    state = SimpleNamespace(
+        queue_items=[],
+        target_lang_var=FakeVar("japanese"),
+        _normal_queue_locked=lambda: False,
+        _refresh_queue_tree=lambda: None,
+        _save_workspace_state=lambda _reason: None,
+    )
+    state._safe_job_name = lambda p: main.App._safe_job_name(state, p)
+    state._new_cache_path = lambda p: main.App._new_cache_path(state, p)
+    state._default_output = lambda p, _lang: tmp_path / "out" / f"{p.parent.name}_{len(state.queue_items)}"
+
+    main.App._append_queue(state, mod_a)
+    main.App._append_queue(state, mod_b)
+    main.App._append_queue(state, mod_a)
+
+    item_a1, item_b, item_a2 = state.queue_items
+    cache_paths = [Path(item["cache"]).resolve() for item in (item_a1, item_b, item_a2)]
+    assert len(set(cache_paths)) == 3
+    assert len({path.parent for path in cache_paths}) == 3
+    assert all(path.parent.parent == cache_root.resolve() for path in cache_paths)
+
+    assert main.App._ensure_item_cache(state, item_a1) == item_a1["cache"]
+    extra_item = {"input": str(mod_a), "output": str(tmp_path / "out" / "extra")}
+    extra_cache = Path(main.App._ensure_item_cache(state, extra_item)).resolve()
+    assert extra_cache not in set(cache_paths)
+
+    current_reply = {"text": ""}
+    calls = []
+
+    def fake_translate_batch(_url, _model, jobs, *_args, **_kwargs):
+        calls.append([job["key"] for job in jobs])
+        return [current_reply["text"] for _ in jobs]
+
+    monkeypatch.setattr(main.core, "translate_batch", fake_translate_batch)
+
+    for item, reply in (
+        (item_a1, "王門を開く（ModA初回）"),
+        (item_b, "王門を開く（ModB独立）"),
+        (item_a2, "王門を開く（ModA別ジョブ）"),
+    ):
+        current_reply["text"] = reply
+        main.core.run_translation(
+            Path(item["input"]),
+            Path(item["output"]),
+            cache_path=Path(item["cache"]),
+            auto_qa=False,
+            verbose=False,
+        )
+
+    assert len(calls) == 3
+
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("キャッシュ再利用時に LLM が呼ばれました")
+
+    monkeypatch.setattr(main.core, "translate_batch", fail_if_called)
+
+    for item, expected in (
+        (item_a1, "王門を開く（ModA初回）"),
+        (item_b, "王門を開く（ModB独立）"),
+        (item_a2, "王門を開く（ModA別ジョブ）"),
+    ):
+        rerun_out = tmp_path / "rerun" / Path(item["output"]).name
+        main.core.run_translation(
+            Path(item["input"]),
+            rerun_out,
+            cache_path=Path(item["cache"]),
+            auto_qa=False,
+            verbose=False,
+        )
+        _, entries, _ = main.core.parse_localization_file(rerun_out / "japanese" / "events_l_japanese.yml")
+        assert entries == {"shared_line": expected}
