@@ -98,6 +98,7 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 | INV-46 | ログを種類別フォルダへ移し、同名は上書きせず連番を付ける。診断 ZIP は過去の ZIP を入れない（v0.11.69） | `test_log_category_mapping_covers_each_global_log_type`、`test_existing_logs_are_moved_by_category_without_overwrite`、`test_diagnostics_collects_category_logs_but_not_previous_diagnostic_zips` | あり | あり |
 | INV-57 | 翻訳・診断・復元・上書き中は保存場所の変更をグレーアウトする（v0.11.59） | `test_main_state.py::test_data_root_change_is_disabled_during_active_operations_and_reenabled_when_idle` | なし | あり |
 | INV-53 | 翻訳中の設定変更は、次の安全なバッチ境界から反映する（README「複数Mod翻訳キュー」） | `test_main_state.py::test_runtime_setting_changes_apply_from_next_safe_batch_boundary` | なし | あり |
+| INV-56 | 翻訳状況の検索語は再起動・復元・新規調査で引き継がない（v0.11.66） | `test_main_state.py::test_mod_status_search_is_not_inherited_across_restart_restore_and_new_scan` | なし | あり |
 
 ## LLM への接続（v0.11.74〜0.11.77）
 
@@ -113,7 +114,6 @@ README.md と CHANGELOG.md に書かれた約束ごと（利用者に約束し�
 | 番号 | 約束ごと（出典） | メモ |
 |---|---|---|
 | INV-54 | 「セーブして中断」と次回起動時のセッション復元（同上） | `save_session`／`restore_session` は App の状態が多い |
-| INV-56 | 翻訳状況の検索語は再起動・復元・新規調査で引き継がない（v0.11.66） | |
 
 ## 見つかった不具合
 

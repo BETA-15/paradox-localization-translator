@@ -1020,3 +1020,186 @@ def test_runtime_setting_changes_apply_from_next_safe_batch_boundary(tmp_path, m
     new_k3 = main.core.translation_cache_key("OpenAI", "model-b", "EU4", "english", "Third royal edict", target_lang="japanese")
     assert cache.get(old_k1) == "訳_model-a_k1"
     assert cache.get(new_k3) == "訳_model-b_k3"
+
+
+def _workspace_status_stub(tmp_path, *, search_query="", multi_select=False):
+    class FakeNotebook:
+        def __init__(self):
+            self.selected = 0
+            self.tabs = ["翻訳"]
+
+        def select(self, idx=None):
+            if idx is not None:
+                self.selected = idx
+            return self.selected
+
+        def index(self, item):
+            return len(self.tabs) if item == "end" else int(item)
+
+        def tab(self, idx, option):
+            return self.tabs[int(idx)] if option == "text" else ""
+
+    state = SimpleNamespace(
+        workspace_revision=0,
+        _workspace_restore_data={},
+        _workspace_selected_location_paths=[],
+        _translation_status_save_after_id=None,
+        _translation_status_pending_reason="",
+        _restore_status_snapshot_cache=None,
+        _restore_status_rows_cache=None,
+        notebook=FakeNotebook(),
+        queue_items=[],
+        current_queue_index=-1,
+        chinese_queue_items=[],
+        chinese_queue_index=-1,
+        normal_input_var=FakeVar(""),
+        normal_output_var=FakeVar(str(tmp_path / "output")),
+        chinese_target_lang_var=FakeVar("japanese"),
+        chinese_target_display_var=FakeVar("日本語"),
+        chinese_input_var=FakeVar(""),
+        chinese_output_var=FakeVar(str(tmp_path / "output" / "中国語基準翻訳")),
+        review_src_var=FakeVar(""),
+        review_dst_var=FakeVar(""),
+        diff_src_var=FakeVar(""),
+        diff_dst_var=FakeVar(""),
+        glossary_path_var=FakeVar(str(tmp_path / "glossary.json")),
+        provider_var=FakeVar("Ollama"),
+        url_var=FakeVar("http://localhost:11434"),
+        model_var=FakeVar("model-a"),
+        preset_var=FakeVar("CK3"),
+        target_lang_var=FakeVar("japanese"),
+        batch_var=FakeVar(40),
+        workers_var=FakeVar(1),
+        performance_preset_var=FakeVar(main.ui_status.performance_preset_label("standard")),
+        repair_var=FakeVar(True),
+        extra_rules_var=FakeVar(""),
+        normalize_spacing_var=FakeVar(True),
+        dual_var=FakeVar(False),
+        autoqa_var=FakeVar(True),
+        chinese_autoqa_var=FakeVar(True),
+        profile_var=FakeVar(""),
+        monitor_target_paths=[],
+        monitor_path_var=FakeVar(""),
+        monitor_interval_var=FakeVar(15),
+        monitor_use_llm_var=FakeVar(True),
+        monitor_check_translation_mods_var=FakeVar(True),
+        monitor_provider_var=FakeVar("Ollama"),
+        monitor_url_var=FakeVar("http://localhost:11434"),
+        monitor_model_var=FakeVar(""),
+        monitor_api_key_var=FakeVar(""),
+        monitor_target_summary_var=FakeVar(""),
+        discovery_multi_select_var=FakeVar(multi_select),
+        mod_status_search_var=FakeVar(search_query),
+        mod_status_search_result_var=FakeVar("1件 / 全2件" if search_query else ""),
+        mod_status_summary_var=FakeVar(""),
+        mod_status_game_filter_var=FakeVar(""),
+        search_game_var=FakeVar("Crusader Kings III"),
+        search_query_var=FakeVar("keep_search_tab"),
+        search_selected_mod_paths=[],
+        detected_mod_locations=[],
+        mod_research_results=[],
+        mod_research_thread=None,
+        mod_research_stop_event=SimpleNamespace(clear=lambda: None),
+        mod_research_stop_btn=FakeWidget(),
+        mod_status_tree=FakeStatusTree(),
+        events=queue.SimpleQueue(),
+        _refresh_queue_tree=lambda: None,
+        _select_chinese_target_language=lambda: None,
+        _refresh_chinese_queue_tree=lambda: None,
+        _set_target_lang=lambda lang, save=False: state.target_lang_var.set(lang),
+        _clear_stale_external_translation_relation=main.App._clear_stale_external_translation_relation,
+        _json_safe_state=main.App._json_safe_state,
+        _save_shared_mod_state_cache=lambda _reason: None,
+        _refresh_diagnostic_targets=lambda: None,
+        _refresh_backup_restore_entries=lambda: None,
+        _set_mod_status_selection_actions_enabled=lambda _enabled: None,
+        _set_mod_status_detail_text=lambda _text: None,
+        _set_monitor_scan_status=lambda *_args: None,
+        _mod_research_worker=lambda *_args: None,
+        refresh_translation_search_mods=lambda: None,
+        after_idle=lambda _fn: None,
+    )
+    state._workspace_scalar = lambda var, default=None: main.App._workspace_scalar(state, var, default)
+    state._workspace_selected_paths = lambda: main.App._workspace_selected_paths(state)
+    state._collect_workspace_state = lambda reason="autosave": main.App._collect_workspace_state(state, reason)
+    state._mod_status_matches_query = lambda result, query: main.App._mod_status_matches_query(state, result, query)
+    state._populate_mod_status_tree = lambda results=None: main.App._populate_mod_status_tree(state, results)
+    state._selected_mod_status_results = lambda: main.App._selected_mod_status_results(state)
+    state._save_translation_status_state = lambda reason="update": main.App._save_translation_status_state(state, reason)
+    state._snapshot_monitor_worker_settings = lambda: main.App._snapshot_monitor_worker_settings(state)
+    return state
+
+
+def test_mod_status_search_is_not_inherited_across_restart_restore_and_new_scan(tmp_path, monkeypatch):
+    """INV-56: 翻訳状況の検索語は再起動・復元・新規調査のいずれでも引き継がない。"""
+    workspace_path = tmp_path / "workspace_state.json"
+    status_state_path = tmp_path / "translation_status_state.json"
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "OUTPUT_ROOT", tmp_path / "output")
+    monkeypatch.setattr(main, "WORKSPACE_STATE_PATH", workspace_path)
+    monkeypatch.setattr(main, "TRANSLATION_STATUS_STATE_PATH", status_state_path)
+    monkeypatch.setattr(main, "MOD_STATUS_CACHE_PATH", tmp_path / "mod_status_cache.json")
+    monkeypatch.setattr(main, "SHARED_MOD_STATE_CACHE_PATH", tmp_path / "shared_mod_state_cache.json")
+    errors = []
+    monkeypatch.setattr(main, "record_error", lambda label, exc=None, detail="": errors.append((label, exc, detail)))
+
+    # 1. 再起動（保存→復元）：検索語が入っていても保存は空で、古いファイルに検索語があっても復元時に空になる。
+    before_restart = _workspace_status_stub(tmp_path, search_query="knight", multi_select=True)
+    main.App._save_workspace_state(before_restart, "exit")
+    saved = main.core.load_json(workspace_path, {})
+    assert saved["translation_status"]["search"] == ""
+    assert saved["translation_status"]["multi_select"] is True
+    assert saved["translation_search"]["query"] == "keep_search_tab"
+
+    saved["translation_status"]["search"] = "stale_saved_query"
+    main.core.save_json(workspace_path, saved)
+
+    restarted = _workspace_status_stub(tmp_path, search_query="leftover_before_restore", multi_select=False)
+    main.App._restore_workspace_state(restarted)
+    assert errors == []
+    assert restarted.mod_status_search_var.get() == ""
+    assert restarted.discovery_multi_select_var.get() is True
+    assert restarted.search_query_var.get() == "keep_search_tab"
+
+    # 2. キャッシュ復元：検索語が残っていても復元時にクリアされ、絞り込みなしで全件が表示される。
+    restarted.mod_status_search_var.set("knight")
+    restarted.mod_status_search_result_var.set("1件 / 全2件")
+    rows = [
+        {"mod": "Knight Mod", "status": "翻訳なし", "path": str(tmp_path / "ModKnight")},
+        {"mod": "Merchant Mod", "status": "翻訳なし", "path": str(tmp_path / "ModMerchant")},
+    ]
+    main.App._apply_restored_mod_status(
+        restarted,
+        {"version": main.MOD_STATUS_CACHE_VERSION, "items": {}, "_restore_target_lang": "japanese"},
+        rows,
+        [],
+    )
+    assert restarted.mod_status_search_var.get() == ""
+    assert restarted.mod_status_search_result_var.get() == ""
+    assert len(restarted.mod_status_tree.rows) == 2
+    assert errors == []
+    assert main.core.load_json(status_state_path, {}).get("search") == ""
+
+    # 3. 新規調査：スレッドを同期差し替えで通し、replace=True で検索語・結果表示がクリアされる。
+    restarted.mod_status_search_var.set("knight")
+    restarted.mod_status_search_result_var.set("1件 / 全2件")
+    started_threads = []
+
+    class FakeSyncThread:
+        def __init__(self, target=None, args=(), daemon=True, **_kwargs):
+            self.target = target
+            self.args = args
+            self.daemon = daemon
+
+        def start(self):
+            started_threads.append((self.target, self.args))
+
+        def is_alive(self):
+            return False
+
+    monkeypatch.setattr(main.threading, "Thread", FakeSyncThread)
+    main.App._start_mod_research(restarted, [str(tmp_path / "ModKnight")], replace=True)
+    assert restarted.mod_status_search_var.get() == ""
+    assert restarted.mod_status_search_result_var.get() == ""
+    assert len(started_threads) == 1
+    assert errors == []
