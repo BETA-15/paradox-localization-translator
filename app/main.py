@@ -10404,11 +10404,14 @@ class App(BaseTk):
             pass
 
     def _write_session_file(self, active=False, restore_on_launch=False, checkpoint=None):
-        """Persist the current work state independently of the application version.
+        """Persist a fallback normal-queue snapshot independently of the application version.
 
-        session.json is kept for backward compatibility. resume_state.json is the
-        stable cross-version source used when a newly installed version cannot find
-        or use the older transient session file.
+        Normal launches auto-restore from workspace_state.json. session.json (kept for
+        backward compatibility) and resume_state.json serve as fallback sources that may
+        prompt to restore the normal queue when workspace_state.json cannot be read or
+        when a newer valid candidate remains after a crash. Applying this fallback
+        replaces the normal queue, queue index, and settings (not settings alone), and
+        progress is not guaranteed lossless if stopped before write or if cache is missing.
         """
         data={
             "schema_version":1,
@@ -10447,10 +10450,14 @@ class App(BaseTk):
         self._write_session_file(active=True,restore_on_launch=True,checkpoint=payload)
 
     def _load_resume_candidate(self):
-        """Load only the newest restorable translation snapshot.
+        """Load only the newest eligible fallback snapshot for the normal queue.
 
-        A stale session file must never override a newer workspace state. Active
-        checkpoints saved after the last workspace autosave remain eligible.
+        Normal launches auto-restore from workspace_state.json. This fallback path may
+        prompt for normal-queue restoration when workspace_state.json is unreadable or
+        when a newer valid candidate (such as a worker checkpoint saved after the last
+        workspace autosave) remains after a crash. Restoring from this snapshot replaces
+        the normal queue, queue index, and settings, and is not lossless if a stop occurs
+        before persistence or if the translation cache is missing.
         """
         workspace_ns=self._workspace_saved_at_ns()
         candidates=[]
