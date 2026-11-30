@@ -1069,3 +1069,32 @@ def test_redaction_failure_skips_log_and_replaces_report_value(tmp_path, monkeyp
     assert saved[0] == {"file": "events_l_english.yml", "error_type": "ValueError", "message": "[REDACTED]"}
     assert saved[1]["message"] == "x-api-key: [REDACTED]"
     assert saved[2]["message"] == "plain message"
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["x", "x-", "a.b", "%40", "~u", "a:", "a@", "a/", "'", "\\", "Bearer ", "api_key=", "authorization: ", "a://"],
+)
+def test_redaction_time_stays_linear_on_long_unbroken_lines(unit):
+    """区切りの無い長い行（上限 5 MB のログにあり得る）でも、伏せが位置ごとの読み直しで止まらない。"""
+    import time
+
+    text = unit * (200_000 // len(unit))
+    start = time.perf_counter()
+    core.redact_sensitive_text(text)
+    assert time.perf_counter() - start < 2.0
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # 陰性対照：長さの上限を置いても、普通の長さの方式名・利用者名は従来どおり伏せる
+        ("see user%40name:FAKE-LB-PW@host:8080/v1 ok", "see [REDACTED]@host:8080/v1 ok"),
+        ("/~user:FAKE-LB-PW@host:8080", "/~[REDACTED]@host:8080"),
+        ("1https://alice:FAKE-LB-PW@api.example.invalid/v1", "1https://[REDACTED]@api.example.invalid/v1"),
+        ("x" * 100 + "https://alice:FAKE-LB-PW@api.example.invalid/v1", "x" * 100 + "https://[REDACTED]@api.example.invalid/v1"),
+        ("u" * 200 + ":FAKE-LB-PW@host:8080", "[REDACTED]@host:8080"),
+    ],
+)
+def test_bounded_userinfo_patterns_still_redact(text, expected):
+    assert core.redact_sensitive_text(text) == expected
