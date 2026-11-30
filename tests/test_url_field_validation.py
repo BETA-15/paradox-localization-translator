@@ -1,0 +1,406 @@
+"""R0985=A: URL 欄の認証情報・非許可クエリを保存前に拒否し直前の有効値を維持する試験。"""
+from __future__ import annotations
+
+import json
+import socket
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_DIR = ROOT / "app"
+if str(APP_DIR) not in sys.path:
+    sys.path.insert(0, str(APP_DIR))
+
+import i18n  # noqa: E402
+import main  # noqa: E402
+import translator_core as core  # noqa: E402
+
+
+class _FakeVar:
+    def __init__(self, value=""):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+def _isolate_all_paths(tmp_path: Path, monkeypatch):
+    app_home = tmp_path / "設定"
+    log_root = tmp_path / "logs"
+    error_root = log_root / "エラー"
+    app_home.mkdir(parents=True, exist_ok=True)
+    error_root.mkdir(parents=True, exist_ok=True)
+    paths = {
+        "app_home": app_home,
+        "prefs": app_home / "app_preferences.json",
+        "profiles": app_home / "model_profiles.json",
+        "workspace": app_home / "workspace_state.json",
+        "session": app_home / "session.json",
+        "resume": app_home / "resume_state.json",
+        "resume_history": log_root / "resume_history.jsonl",
+        "mod_classification": app_home / "mod_classification_cache.json",
+        "mod_relation": app_home / "mod_relation_overrides.json",
+        "stats": app_home / "model_stats.json",
+        "output": tmp_path / "出力",
+    }
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "APP_HOME", app_home)
+    monkeypatch.setattr(main, "APP_PREFS_PATH", paths["prefs"])
+    monkeypatch.setattr(main, "PROFILES_PATH", paths["profiles"])
+    monkeypatch.setattr(main, "WORKSPACE_STATE_PATH", paths["workspace"])
+    monkeypatch.setattr(main, "SESSION_PATH", paths["session"])
+    monkeypatch.setattr(main, "RESUME_STATE_PATH", paths["resume"])
+    monkeypatch.setattr(main, "RESUME_HISTORY_PATH", paths["resume_history"])
+    monkeypatch.setattr(main, "MOD_CLASSIFICATION_CACHE_PATH", paths["mod_classification"])
+    monkeypatch.setattr(main, "MOD_RELATION_OVERRIDES_PATH", paths["mod_relation"])
+    monkeypatch.setattr(main, "STATS_PATH", paths["stats"])
+    monkeypatch.setattr(main, "OUTPUT_ROOT", paths["output"])
+    monkeypatch.setattr(main, "LOG_ROOT", log_root)
+    monkeypatch.setattr(main, "ERROR_LOG_ROOT", error_root)
+    monkeypatch.setattr(main, "CACHE_ROOT", tmp_path / "キャッシュ")
+    monkeypatch.setattr(main, "BACKUP_ROOT", tmp_path / "バックアップ")
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("unexpected network socket")),
+    )
+    return paths
+
+
+def _build_state(tmp_path: Path, prev_url: str, prev_mon_url: str):
+    state = SimpleNamespace(
+        ui_language="japanese",
+        app_preferences={},
+        model_profiles={},
+        workspace_revision=1,
+        provider_var=_FakeVar("OpenAI"),
+        url_var=_FakeVar(prev_url),
+        model_var=_FakeVar("model-x"),
+        api_key_var=_FakeVar(""),
+        preset_var=_FakeVar("CK3"),
+        target_lang_var=_FakeVar("japanese"),
+        batch_var=_FakeVar(40),
+        workers_var=_FakeVar(1),
+        performance_preset_var=_FakeVar("標準"),
+        repair_var=_FakeVar(True),
+        extra_rules_var=_FakeVar(""),
+        normalize_spacing_var=_FakeVar(True),
+        dual_var=_FakeVar(False),
+        autoqa_var=_FakeVar(True),
+        chinese_autoqa_var=_FakeVar(True),
+        glossary_path_var=_FakeVar(str(tmp_path / "glossary.json")),
+        profile_var=_FakeVar(""),
+        close_action_var=_FakeVar("終了前に確認"),
+        normal_input_var=_FakeVar(""),
+        normal_output_var=_FakeVar(str(tmp_path / "out")),
+        chinese_input_var=_FakeVar(""),
+        chinese_output_var=_FakeVar(str(tmp_path / "out_zh")),
+        review_src_var=_FakeVar(""),
+        review_dst_var=_FakeVar(""),
+        diff_src_var=_FakeVar(""),
+        diff_dst_var=_FakeVar(""),
+        monitor_target_paths=[],
+        monitor_interval_var=_FakeVar(15),
+        monitor_use_llm_var=_FakeVar(True),
+        monitor_check_translation_mods_var=_FakeVar(True),
+        monitor_provider_var=_FakeVar("OpenAI"),
+        monitor_url_var=_FakeVar(prev_mon_url),
+        monitor_model_var=_FakeVar("monitor-m"),
+        monitor_api_key_var=_FakeVar(""),
+        monitor_connection_var=_FakeVar(""),
+        monitor_llm_detail_var=_FakeVar(""),
+        discovery_multi_select_var=_FakeVar(False),
+        search_game_var=_FakeVar("Crusader Kings III"),
+        search_query_var=_FakeVar(""),
+        search_selected_mod_paths=[],
+        progress_text=_FakeVar(""),
+        queue_items=[],
+        current_queue_index=-1,
+        chinese_queue_items=[],
+        chinese_queue_index=-1,
+        worker=None,
+        controller=None,
+        llm_preflight_thread=None,
+        _llm_preflight_request=None,
+        _last_valid_url=prev_url,
+        _last_valid_monitor_url=prev_mon_url,
+        _workspace_scalar=lambda var, default="": var.get() if var is not None else default,
+        _workspace_selected_paths=lambda: [],
+        refresh_profiles_ui=lambda: None,
+        _refresh_queue_tree=lambda: None,
+        _refresh_operation_states=lambda: None,
+        _clear_log=lambda: None,
+        _append_log=lambda *_a, **_kw: None,
+        _ensure_isolated_item_output=lambda *_a, **_kw: None,
+        progress={"value": 0},
+        start_btn=SimpleNamespace(config=lambda **_kw: None),
+        pause_btn=SimpleNamespace(config=lambda **_kw: None),
+        stop_btn=SimpleNamespace(config=lambda **_kw: None),
+        after=lambda *_a, **_kw: None,
+    )
+    state._collect_workspace_state = lambda reason="autosave": main.App._collect_workspace_state(state, reason)
+    state._save_workspace_state = lambda reason="autosave": main.App._save_workspace_state(state, reason)
+    state._save_llm_preferences = lambda **kw: main.App._save_llm_preferences(state, **kw)
+    state._settings_dict = lambda: main.App._settings_dict(state)
+    state._append_resume_history = lambda ev, data: main.App._append_resume_history(state, ev, data)
+    state._write_session_file = lambda **kw: main.App._write_session_file(state, **kw)
+    state.save_session = lambda **kw: main.App.save_session(state, **kw)
+    state._checkpoint = lambda payload: main.App._checkpoint(state, payload)
+    state._begin_llm_preflight = lambda ctx, cb: main.App._begin_llm_preflight(state, ctx, cb)
+    state._launch_llm_preflight = lambda: None
+    return state
+
+
+def test_core_validate_endpoint_url_for_save_rules():
+    """core の一元判定関数が userinfo と非許可クエリを拒否し、許可クエリのみ通す。"""
+    assert hasattr(core, "validate_endpoint_url_for_save")
+    prev_lang = i18n.get_ui_language()
+    try:
+        i18n.set_ui_language("japanese")
+        for bad_url in (
+            "https://u:K30@api.example.invalid/v1",
+            "u:K30@api.example.invalid/v1",
+            "http://u%3AK30%40api.example.invalid/v1",
+            "https://api.example.invalid/v1?key=K31",
+            "https://api.example.invalid/v1?model=x&token=K31",
+            "api.example.invalid/v1?api_key=K31",
+            "https://api.example.invalid/v1?K31",
+        ):
+            with pytest.raises(ValueError) as exc_info:
+                core.validate_endpoint_url_for_save(bad_url)
+            msg = str(exc_info.value)
+            assert "K30" not in msg and "K31" not in msg
+            assert msg == i18n.t("u9.url_auth_not_allowed_on_save")
+
+        # 対照: 許可クエリと通常URL・空文字は通る
+        for good_url in (
+            "",
+            "http://localhost:11434",
+            "https://api.example.invalid/v1",
+            "https://api.example.invalid/v1?model=x&api_version=y",
+            "https://api.example.invalid/v1?model=x&api-version=2024-01-01",
+        ):
+            assert core.validate_endpoint_url_for_save(good_url) == good_url
+
+        # 11 言語すべてに案内キーが存在すること
+        for lang in i18n.UI_LANGUAGES:
+            text = i18n.t_lang(lang, "u9.url_auth_not_allowed_on_save")
+            assert text != "u9.url_auth_not_allowed_on_save" and text.strip()
+    finally:
+        i18n.set_ui_language(prev_lang)
+
+
+@pytest.mark.parametrize(
+    "bad_url,secret_token",
+    [
+        ("https://u:K30@bad.example.invalid/v1", "K30"),
+        ("https://bad.example.invalid/v1?key=K31", "K31"),
+    ],
+)
+def test_all_five_persistence_paths_reject_bad_url_and_keep_previous_valid_value(
+    tmp_path, monkeypatch, bad_url, secret_token
+):
+    """全5保存先で偽 userinfo / 偽クエリが一度も書かれず、直前の有効値が残る。"""
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    prev_url = "https://prev.example.invalid/v1"
+    prev_mon_url = "https://prev-mon.example.invalid/v1"
+    state = _build_state(tmp_path, prev_url, prev_mon_url)
+
+    shown_errors = []
+    shown_infos = []
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: shown_errors.append(msg))
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda _t, msg: shown_infos.append(msg))
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *_a, **_kw: "prof1")
+
+    # まず直前の有効値を全5保存先へ保存しておく
+    assert main.App.apply_translation_settings_everywhere(state, silent=True) is True
+    assert main.App.apply_monitor_settings(state, silent=True) is True
+    main.App.save_current_profile(state)
+    main.App._save_workspace_state(state, "initial")
+    main.App.save_session(state, active=False)
+
+    write_history = []
+    orig_save_json = core.save_json
+
+    def _spy_save_json(path, data):
+        dumped = json.dumps(data, ensure_ascii=False)
+        write_history.append((Path(path), dumped))
+        return orig_save_json(path, data)
+
+    monkeypatch.setattr(core, "save_json", _spy_save_json)
+
+    # 1. 翻訳設定の適用 (app_preferences.json)
+    state.url_var.set(bad_url)
+    assert main.App.apply_translation_settings_everywhere(state, silent=False) is False
+    assert state.url_var.get() == prev_url
+    assert shown_errors and secret_token not in shown_errors[-1]
+
+    # 2. 監視設定の適用 (app_preferences.json)
+    state.monitor_url_var.set(bad_url)
+    assert main.App.apply_monitor_settings(state, silent=False) is False
+    assert state.monitor_url_var.get() == prev_mon_url
+    assert secret_token not in shown_errors[-1]
+
+    # 3. プロファイル保存 (model_profiles.json)
+    state.url_var.set(bad_url)
+    main.App.save_current_profile(state)
+    assert state.url_var.get() == prev_url
+    assert secret_token not in shown_errors[-1]
+
+    # 4. 15秒自動保存 (workspace_state.json): 欄に直接不正値があっても直前の有効値だけを書く
+    state.url_var.set(bad_url)
+    state.monitor_url_var.set(bad_url)
+    main.App._workspace_autosave_tick(state)
+    ws_data = json.loads(paths["workspace"].read_text(encoding="utf-8"))
+    assert ws_data["models"]["url"] == prev_url
+    assert ws_data["monitor"]["url"] == prev_mon_url
+
+    # 5. セッション保存・checkpoint・翻訳開始 (session.json / resume_state.json)
+    state.url_var.set(bad_url)
+    main.App.save_session(state, active=False)
+    assert state.url_var.get() == prev_url
+
+    state.url_var.set(bad_url)
+    main.App._checkpoint(state, {"current_file": "a.yml"})
+
+    state.url_var.set(bad_url)
+    state.queue_items = [{"input": str(tmp_path / "ModA"), "output": str(tmp_path / "out" / "ModA")}]
+    started = []
+    monkeypatch.setattr(main.threading, "Thread", lambda *a, **kw: started.append((a, kw)) or SimpleNamespace(start=lambda: None))
+    main.App._start_normal_selected(state, [0], _llm_ready=False)
+    assert state.url_var.get() == prev_url
+    assert started == []
+    state.url_var.set(bad_url)
+    main.App._start_normal_selected(state, [0], _llm_ready=True)
+    assert state.url_var.get() == prev_url
+    assert started == []
+
+    # すべての書き込み履歴および最終ファイルに拒否値が一度も書かれていないこと
+    for written_path, dumped in write_history:
+        assert secret_token not in dumped, f"rejected URL written to {written_path}"
+    for key in ("prefs", "profiles", "workspace", "session", "resume"):
+        raw = paths[key].read_text(encoding="utf-8")
+        assert secret_token not in raw, key
+    assert json.loads(paths["prefs"].read_text(encoding="utf-8"))["translation_llm"]["url"] == prev_url
+    assert json.loads(paths["prefs"].read_text(encoding="utf-8"))["monitor_llm"]["url"] == prev_mon_url
+    assert json.loads(paths["profiles"].read_text(encoding="utf-8"))["prof1"]["url"] == prev_url
+    assert json.loads(paths["session"].read_text(encoding="utf-8"))["settings"]["url"] == prev_url
+    assert json.loads(paths["resume"].read_text(encoding="utf-8"))["settings"]["url"] == prev_url
+
+
+def test_allowlisted_query_url_is_saved_across_all_paths(tmp_path, monkeypatch):
+    """対照: ?model=x&api_version=y を含むURLは全5保存先へ正常に保存される。"""
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    good_url = "https://ok.example.invalid/v1?model=x&api_version=y"
+    good_mon_url = "https://mon.example.invalid/v1?model=m&api-version=2024-02-01"
+    state = _build_state(tmp_path, "https://prev.example.invalid/v1", "https://prev-mon.example.invalid/v1")
+
+    errors = []
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(msg))
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *_a, **_kw: "prof_ok")
+
+    state.url_var.set(good_url)
+    state.monitor_url_var.set(good_mon_url)
+    assert main.App.apply_translation_settings_everywhere(state, silent=True) is True
+    assert main.App.apply_monitor_settings(state, silent=True) is True
+    main.App.save_current_profile(state)
+    main.App._workspace_autosave_tick(state)
+    main.App.save_session(state, active=False)
+
+    assert errors == []
+    assert json.loads(paths["prefs"].read_text(encoding="utf-8"))["translation_llm"]["url"] == good_url
+    assert json.loads(paths["prefs"].read_text(encoding="utf-8"))["monitor_llm"]["url"] == good_mon_url
+    assert json.loads(paths["profiles"].read_text(encoding="utf-8"))["prof_ok"]["url"] == good_url
+    assert json.loads(paths["workspace"].read_text(encoding="utf-8"))["models"]["url"] == good_url
+    assert json.loads(paths["workspace"].read_text(encoding="utf-8"))["monitor"]["url"] == good_mon_url
+    assert json.loads(paths["session"].read_text(encoding="utf-8"))["settings"]["url"] == good_url
+    assert json.loads(paths["resume"].read_text(encoding="utf-8"))["settings"]["url"] == good_url
+
+
+def test_existing_files_with_secret_url_are_not_modified_on_startup_or_load(tmp_path, monkeypatch):
+    """要件④: 既存の保存ファイルに K を含む URL があっても起動・読込で書き換えない。"""
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    legacy_url = "https://u:K30@legacy.example.invalid/v1?key=K31"
+
+    core.save_json(paths["prefs"], {
+        "version": 2,
+        "translation_llm": {"provider": "OpenAI", "url": legacy_url, "model": "m"},
+        "monitor_llm": {"provider": "OpenAI", "url": legacy_url, "model": "m"},
+    })
+    core.save_json(paths["profiles"], {
+        "old": {"label": "", "provider": "OpenAI", "url": legacy_url, "model": "m", "batch": 40, "workers": 1, "preset": "CK3"}
+    })
+    core.save_json(paths["workspace"], {
+        "schema_version": 1,
+        "saved_at_ns": 100,
+        "models": {"provider": "OpenAI", "url": legacy_url, "model": "m"},
+        "monitor": {"provider": "OpenAI", "url": legacy_url, "model": "m"},
+    })
+    core.save_json(paths["session"], {
+        "schema_version": 1,
+        "saved_at_ns": 100,
+        "active": False,
+        "restore_on_launch": False,
+        "queue": [],
+        "settings": {"provider": "OpenAI", "url": legacy_url, "model": "m"},
+    })
+    core.save_json(paths["resume"], {
+        "schema_version": 1,
+        "saved_at_ns": 100,
+        "active": False,
+        "restore_on_launch": False,
+        "queue": [],
+        "settings": {"provider": "OpenAI", "url": legacy_url, "model": "m"},
+    })
+    before = {k: paths[k].read_text(encoding="utf-8") for k in ("prefs", "profiles", "workspace", "session", "resume")}
+
+    monkeypatch.setattr(main, "_collect_native_crash_reports", lambda: None)
+    monkeypatch.setattr(main, "_mark_runtime_started", lambda: None)
+    monkeypatch.setattr(main.faulthandler, "enable", lambda **_kw: None)
+    monkeypatch.setattr(main.BaseTk, "__init__", lambda self: None)
+
+    class _StopAfterLoad(Exception):
+        pass
+
+    class _DummyApp(main.App):
+        def title(self, *_a, **_kw):
+            raise _StopAfterLoad()
+
+    writes = []
+    orig_save_json = core.save_json
+    monkeypatch.setattr(core, "save_json", lambda p, d: (writes.append(Path(p)), orig_save_json(p, d)))
+
+    dummy = _DummyApp.__new__(_DummyApp)
+    try:
+        main.App.__init__(dummy)
+    except _StopAfterLoad:
+        pass
+    finally:
+        h = getattr(dummy, "_fatal_log_handle", None)
+        if h is not None:
+            h.close()
+
+    # _restore_workspace_state と _load_resume_candidate の読込経路でも書き換えない
+    state = _build_state(tmp_path, "https://prev.example.invalid/v1", "https://prev-mon.example.invalid/v1")
+    state._refresh_chinese_queue_tree = lambda: None
+    state._set_target_lang = lambda *_a, **_kw: None
+    state.after_idle = lambda *_a, **_kw: None
+    state.notebook = SimpleNamespace(index=lambda *_a: 0, tab=lambda *_a: "", select=lambda *_a: None)
+    state.monitor_path_var = _FakeVar("")
+    state.monitor_target_summary_var = _FakeVar("")
+    state.mod_status_search_var = _FakeVar("")
+    state._workspace_saved_at_ns = lambda: main.App._workspace_saved_at_ns(state)
+    main.App._restore_workspace_state(state)
+    main.App._load_resume_candidate(state)
+
+    protected = {paths[k] for k in ("prefs", "profiles", "workspace", "session", "resume")}
+    assert not (set(writes) & protected)
+    for k in ("prefs", "profiles", "workspace", "session", "resume"):
+        assert paths[k].read_text(encoding="utf-8") == before[k], k
