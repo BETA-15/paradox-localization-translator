@@ -1195,14 +1195,9 @@ _PERSISTED_SECRET_EXACT_KEYS = frozenset({
     "bearer_token",
 })
 _PERSISTED_SECRET_KEY_SUFFIXES = ("_api_key", "_secret", "_password", "_token")
-_SECRET_URL_QUERY_KEYS = frozenset({
-    "key",
-    "auth",
-    "pwd",
-    "pass",
-    "passwd",
-    "sig",
-    "signature",
+_SAFE_DIAGNOSTIC_URL_QUERY_KEYS = frozenset({
+    "model",
+    "api_version",
 })
 _URL_FIELD_EXACT_KEYS = frozenset({
     "url",
@@ -1223,11 +1218,12 @@ def _is_secret_key_name(key) -> bool:
     low = key.strip().lower()
     if not low:
         return False
-    if low in _PERSISTED_SECRET_EXACT_KEYS:
+    norm = low.replace("-", "_")
+    if low in _PERSISTED_SECRET_EXACT_KEYS or norm in _PERSISTED_SECRET_EXACT_KEYS:
         return True
-    if "api_key" in low or "apikey" in low:
+    if "api_key" in norm or "apikey" in norm:
         return True
-    return low.endswith(_PERSISTED_SECRET_KEY_SUFFIXES)
+    return norm.endswith(_PERSISTED_SECRET_KEY_SUFFIXES)
 
 
 def _is_url_field_key(key) -> bool:
@@ -1239,20 +1235,19 @@ def _is_url_field_key(key) -> bool:
     return low in _URL_FIELD_EXACT_KEYS or low.endswith("_url")
 
 
-def _is_secret_query_param(name: str) -> bool:
+def _is_safe_diagnostic_query_param(name: str) -> bool:
     if not isinstance(name, str):
         return False
-    low = name.strip().lower()
-    if not low:
-        return False
-    return _is_secret_key_name(low) or low in _SECRET_URL_QUERY_KEYS or low.endswith("_key")
+    norm = name.strip().lower().replace("-", "_")
+    return norm in _SAFE_DIAGNOSTIC_URL_QUERY_KEYS
 
 
 def _redact_url_secrets(text: str, *, force_url: bool = False) -> tuple[str, bool]:
-    """Keep only scheme, host[:port], path, and redacted query for diagnostic URLs.
+    """Keep only scheme, host[:port], path, and allowlisted query values for diagnostic URLs.
 
-    Drops userinfo and fragment completely; returns a fixed placeholder when a URL value
-    cannot be parsed safely. Plain non-URL strings (when force_url is False) stay unchanged.
+    Drops userinfo and fragment completely; redacts all non-allowlisted query parameter values
+    to REDACTED; returns a fixed placeholder when a URL value cannot be parsed safely.
+    Plain non-URL strings (when force_url is False) stay unchanged.
     """
     if not isinstance(text, str):
         return text, False
@@ -1281,7 +1276,7 @@ def _redact_url_secrets(text: str, *, force_url: bool = False) -> tuple[str, boo
     if query:
         pairs = parse_qsl(query, keep_blank_values=True)
         redacted_pairs = [
-            (k, "REDACTED") if _is_secret_query_param(k) else (k, v)
+            (k, v) if _is_safe_diagnostic_query_param(k) else (k, "REDACTED")
             for k, v in pairs
         ]
         query = urlencode(redacted_pairs, doseq=True)
