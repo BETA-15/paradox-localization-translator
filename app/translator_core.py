@@ -2589,7 +2589,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     def collect_file_error(path: Path, stage: str, exc: Exception, action_id: str = "skip_continue"):
         action = file_error_actions[action_id]
         skipped = action_id == "skip_continue"
-        safe_msg = redact_sensitive_text(str(exc))
+        safe_msg = redact_sensitive_obj(str(exc))
         row = {
             "file": str(path), "stage": stage, "error_type": type(exc).__name__,
             "message": safe_msg, "message_parts": [ui_status.message_part("u9.exception_detail", detail=safe_msg)], "action": action, "action_id": action_id, "skipped": skipped,
@@ -2599,6 +2599,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
         print(i18n.t('u9.file_error', stage=stage, action=action, path=path, error_type=type(exc).__name__, error=safe_msg))
         if controller:
             controller.notify(kind="file_error", **row)
+        return safe_msg
 
     def save_error_report(interrupted: bool = False) -> Path:
         report_path = output_path / "translation_error_report.json"
@@ -2691,10 +2692,10 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             except StopRequested:
                 raise
             except Exception as exc:
-                collect_file_error(f, "翻訳処理", exc)
+                safe_error = collect_file_error(f, "翻訳処理", exc)
                 save_cache(cache_file, cache)
                 if controller:
-                    controller.checkpoint({"current_file": str(f), "file_error": str(exc),
+                    controller.checkpoint({"current_file": str(f), "file_error": safe_error,
                                            "timestamp": time.time()})
                 continue
             processed += 1; total_jobs += stats["jobs"]; total_failed += stats["failed"]

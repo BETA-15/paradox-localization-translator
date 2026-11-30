@@ -1413,20 +1413,22 @@ def _redact_url_secrets(text: str, *, force_url: bool = False) -> tuple[str, boo
     host_part = parsed.netloc.rsplit("@", 1)[1] if "@" in parsed.netloc else parsed.netloc
     if not host_part:
         return _REDACTED_URL_PLACEHOLDER, True
+    host_part = core.redact_sensitive_obj(host_part)
+    path_part = core.redact_sensitive_obj(parsed.path)
 
     query = parsed.query
     if query:
         pairs = parse_qsl(query, keep_blank_values=True)
         redacted_pairs = [
-            (k, v) if _is_safe_diagnostic_query_param(k) else (k, "REDACTED")
+            (k, core.redact_sensitive_obj(v)) if _is_safe_diagnostic_query_param(k) else (k, "REDACTED")
             for k, v in pairs
         ]
         query = urlencode(redacted_pairs, doseq=True)
 
     if has_scheme:
-        rebuilt = urlunsplit((parsed.scheme, host_part, parsed.path, query, ""))
+        rebuilt = urlunsplit((parsed.scheme, host_part, path_part, query, ""))
     else:
-        rebuilt = f"{host_part}{parsed.path}" + (f"?{query}" if query else "")
+        rebuilt = f"{host_part}{path_part}" + (f"?{query}" if query else "")
     return rebuilt, (rebuilt != text)
 
 
@@ -1457,7 +1459,11 @@ def _strip_persisted_secrets(obj, *, redact_urls: bool = False):
                 changed = True
         return out_list, changed
     if redact_urls and isinstance(obj, str):
-        return _redact_url_secrets(obj, force_url=False)
+        raw = obj.strip()
+        if raw and "://" in raw and not any(ch.isspace() for ch in raw):
+            return _redact_url_secrets(obj, force_url=False)
+        cleaned = core.redact_sensitive_obj(obj)
+        return cleaned, (cleaned != obj)
     return obj, False
 
 
