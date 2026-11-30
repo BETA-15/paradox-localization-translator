@@ -1218,12 +1218,11 @@ def _is_secret_key_name(key) -> bool:
     low = key.strip().lower()
     if not low:
         return False
-    norm = low.replace("-", "_")
-    if low in _PERSISTED_SECRET_EXACT_KEYS or norm in _PERSISTED_SECRET_EXACT_KEYS:
+    if low in _PERSISTED_SECRET_EXACT_KEYS:
         return True
-    if "api_key" in norm or "apikey" in norm:
+    if "api_key" in low or "apikey" in low:
         return True
-    return norm.endswith(_PERSISTED_SECRET_KEY_SUFFIXES)
+    return low.endswith(_PERSISTED_SECRET_KEY_SUFFIXES)
 
 
 def _is_url_field_key(key) -> bool:
