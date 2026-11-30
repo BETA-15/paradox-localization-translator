@@ -931,3 +931,141 @@ def test_legacy_exception_values_hidden_in_zip_and_report_for_any_line_ending(tm
     assert saved[0]["message"] == "Invalid header value [REDACTED]"
     assert saved[1]["message"] == f"Invalid header value [REDACTED]{eol}next 'stays'"
     assert saved[2]["message"] == f"Invalid header value [REDACTED]{eol}next 'stays'"
+
+
+def _many_labels_line(count: int) -> str:
+    return " / ".join(f"Invalid header value b'sk-ant-FAKE-RC-{i}\\nX'" for i in range(count))
+
+
+def test_many_exception_labels_on_one_line_do_not_depend_on_recursion_depth():
+    """同じ行に例外ラベルが再帰上限を超えて並んでも、伏せが短時間で完了し偽キーが残らない。"""
+    import time
+
+    count = sys.getrecursionlimit() * 5
+    line = "head 'kept' / " + _many_labels_line(count) + " / tail 'kept'"
+    # 行末の探索を毎回やり直さないこと（長い行でも二乗時間にならない）の確認用に、長い尾を付ける
+    line += " " + "x" * 2_000_000 + "\nnext 'line'\n"
+    start = time.perf_counter()
+    out = core.redact_sensitive_text(line)
+    elapsed = time.perf_counter() - start
+    assert "FAKE-RC" not in out
+    assert out.count("Invalid header value [REDACTED]") == count
+    assert out.startswith("head 'kept' / Invalid header value [REDACTED] / Invalid")
+    assert out.endswith("x\nnext 'line'\n") and " / tail 'kept' x" in out
+    assert elapsed < 5.0
+    # 陰性対照：少数のラベルでも同じ結果の形になる
+    assert core.redact_sensitive_text(_many_labels_line(3)) == " / ".join(["Invalid header value [REDACTED]"] * 3)
+    # 境界不明の値の後ろは、同じ行に後続ラベルがあっても論理行末まで伏せる（従来どおり）
+    assert (
+        core.redact_sensitive_text("Invalid header value b'sk-FAKE-RC-A\\'q' / " + _many_labels_line(2) + "\nnext")
+        == "Invalid header value [REDACTED]\nnext"
+    )
+
+
+def _write_legacy_report(tmp_path: Path, mod: str, out: str, messages: list) -> tuple:
+    src_dir = tmp_path / mod / "localization" / "english"
+    out_dir = tmp_path / out
+    src_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "events_l_english.yml").write_text('l_english:\n k1:0 "Hello"\n', encoding="utf-8-sig")
+    legacy_errors = [{"file": "events_l_english.yml", "error_type": "ValueError", "message": m} for m in messages]
+    legacy_report = out_dir / "translation_error_report.json"
+    core.save_json(
+        legacy_report,
+        {
+            "generated_at": "2026-11-29T10:00:00+0900",
+            "input": str(tmp_path / mod),
+            "output": str(out_dir),
+            "interrupted": False,
+            "encoding_recoveries": [],
+            "file_errors": legacy_errors,
+            "llm_failures": [],
+            "attempts": [{"generated_at": "2026-11-28T10:00:00+0900", "file_errors": legacy_errors, "llm_failures": []}],
+        },
+    )
+    return tmp_path / mod, out_dir, legacy_report
+
+
+def _resave_report(tmp_path: Path, monkeypatch, mod_dir: Path, out_dir: Path, tag: str) -> Path:
+    monkeypatch.setattr(core, "translate_batch", lambda _u, _m, jobs, *_a, **_kw: ["こんにちは" for _ in jobs])
+    result = core.run_translation(
+        mod_dir,
+        out_dir,
+        "https://api.example.invalid/v1",
+        "model-x",
+        "japanese",
+        workers=1,
+        batch_size=5,
+        auto_qa=False,
+        provider="OpenAI",
+        api_key="sk-FAKE-OK",
+        cache_path=tmp_path / f"cache_{tag}.json",
+    )
+    return Path(result["error_report"])
+
+
+def test_many_exception_labels_in_zip_and_report_resave(tmp_path, monkeypatch):
+    """実経路: ラベルが数千個並ぶ単一行の旧ログ・旧 report でも、ZIP 生成と再保存が完了し偽キーが残らない。"""
+    paths = _isolate_log_paths(tmp_path, monkeypatch)
+    count = sys.getrecursionlimit() * 3
+    line = _many_labels_line(count)
+    (paths["error_root"] / "errors_20261129.log").write_text("old line ok\n" + line + "\nlast line ok\n", encoding="utf-8")
+
+    diag_zip = _collect_diag_zip(paths, monkeypatch)
+    with zipfile.ZipFile(diag_zip, "r") as zf:
+        members = {name: zf.read(name).decode("utf-8") for name in zf.namelist()}
+    for name, content in members.items():
+        assert "FAKE-RC" not in content, name
+    zipped = members["logs/エラー/errors_20261129.log"]
+    assert zipped.startswith("old line ok\n") and zipped.endswith("\nlast line ok\n")
+    assert zipped.count("Invalid header value [REDACTED]") == count
+    assert json.loads(members["diagnostics.json"])["skipped_logs"] == []
+
+    mod_dir, out_dir, legacy_report = _write_legacy_report(tmp_path, "ModRC", "out_rc", [line, "plain message"])
+    assert _resave_report(tmp_path, monkeypatch, mod_dir, out_dir, "rc") == legacy_report
+    saved_text = legacy_report.read_text(encoding="utf-8")
+    assert "FAKE-RC" not in saved_text
+    saved = json.loads(saved_text)["attempts"][0]["file_errors"]
+    assert saved[0]["message"].count("Invalid header value [REDACTED]") == count
+    assert saved[1]["message"] == "plain message"
+
+
+def test_redaction_failure_skips_log_and_replaces_report_value(tmp_path, monkeypatch):
+    """防御の重ね: 伏せ処理が例外を投げても、ZIP は当該ログを中身なしで見送って完了し、report は固定の伏せ字で保存を完了する。"""
+    paths = _isolate_log_paths(tmp_path, monkeypatch)
+    real_redact = core.redact_sensitive_text
+
+    def flaky_redact(text):
+        if isinstance(text, str) and "FAKE-BOOM" in text:
+            raise RecursionError("maximum recursion depth exceeded")
+        return real_redact(text)
+
+    monkeypatch.setattr(core, "redact_sensitive_text", flaky_redact)
+
+    (paths["error_root"] / "boom.log").write_text("x-api-key: sk-FAKE-BOOM-LOG\n", encoding="utf-8")
+    # 陰性対照：伏せが成功するログは従来どおり入る
+    (paths["error_root"] / "fine.log").write_text("fine line ok\nx-api-key: sk-FAKE-FINE\n", encoding="utf-8")
+
+    diag_zip = _collect_diag_zip(paths, monkeypatch)
+    with zipfile.ZipFile(diag_zip, "r") as zf:
+        members = {name: zf.read(name).decode("utf-8") for name in zf.namelist()}
+    for name, content in members.items():
+        assert "FAKE-BOOM" not in content and "FAKE-FINE" not in content, name
+    assert "logs/エラー/boom.log" not in members
+    assert members["logs/エラー/fine.log"] == "fine line ok\nx-api-key: [REDACTED]\n"
+    assert json.loads(members["diagnostics.json"])["skipped_logs"] == [
+        {"path": "logs/エラー/boom.log", "reason": "redaction_failed"}
+    ]
+
+    mod_dir, out_dir, legacy_report = _write_legacy_report(
+        tmp_path, "ModBoom", "out_boom", ["x-api-key: sk-FAKE-BOOM-REPORT", "x-api-key: sk-FAKE-FINE-REPORT", "plain message"]
+    )
+    assert _resave_report(tmp_path, monkeypatch, mod_dir, out_dir, "boom") == legacy_report
+    saved_text = legacy_report.read_text(encoding="utf-8")
+    assert "FAKE-BOOM" not in saved_text and "FAKE-FINE" not in saved_text
+    saved_obj = json.loads(saved_text)
+    assert len(saved_obj["attempts"]) == 2
+    saved = saved_obj["attempts"][0]["file_errors"]
+    assert saved[0] == {"file": "events_l_english.yml", "error_type": "ValueError", "message": "[REDACTED]"}
+    assert saved[1]["message"] == "x-api-key: [REDACTED]"
+    assert saved[2]["message"] == "plain message"
