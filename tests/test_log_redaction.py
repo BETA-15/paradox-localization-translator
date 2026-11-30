@@ -1614,3 +1614,34 @@ def test_header_value_ipv6_url_redacted_as_whole_while_plain_token_delimiter_pre
         t0 = time.perf_counter()
         core.redact_sensitive_text(sample)
         assert time.perf_counter() - t0 < 2.0
+
+
+def test_scheme_userinfo_stays_within_authority_before_query_and_fragment():
+    """監査6 5回目の戻し対応 (a)(b)(c): scheme 付き userinfo 走査を authority 内(? # 手前)に限定。"""
+    import time
+
+    # (a) パス省略URLのクエリ・断片に生の @ があっても ? / # を越えず、クエリ・断片・userinfo をすべて伏せる
+    out_q = core.redact_sensitive_text("https://h?x=a@b&key=K12")
+    assert "K12" not in out_q
+    assert out_q == "https://h?x=REDACTED&key=REDACTED"
+
+    out_f = core.redact_sensitive_text("https://h#f@x?key=K13")
+    assert "K13" not in out_f
+    assert "f@x" not in out_f
+    assert out_f == "https://h"
+
+    out_both = core.redact_sensitive_text("https://u:p@h?x=a@b&token=K14")
+    assert "K14" not in out_both
+    assert "u:p" not in out_both
+    assert out_both == "https://[REDACTED]@h?x=REDACTED&token=REDACTED"
+
+    # (b) 対照: 通常の scheme://u:K15@h/p?model=m は従来どおり K15 が消え model=m が残る
+    out_ctrl = core.redact_sensitive_text("https://u:K15@h/p?model=m")
+    assert "K15" not in out_ctrl
+    assert out_ctrl == "https://[REDACTED]@h/p?model=m"
+    assert core.redact_sensitive_text(out_ctrl) == out_ctrl
+
+    # (c) 200KB 長行でも線形時間
+    t0 = time.perf_counter()
+    core.redact_sensitive_text("https://h?x=a@b&key=K12 " * 8_000)
+    assert time.perf_counter() - t0 < 2.0
