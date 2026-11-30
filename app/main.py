@@ -1465,55 +1465,114 @@ def _sanitize_persisted_secrets(obj, *, redact_urls: bool = False):
     return cleaned
 
 
-def _remember_loaded_endpoint_url(app, raw_url, *, monitor: bool = False):
-    """Remember a URL loaded from an existing persisted file so unchanged saves keep it intact."""
-    raw = (raw_url or "").strip() if isinstance(raw_url, str) else ""
-    loaded_attr = "_loaded_monitor_url" if monitor else "_loaded_url"
-    last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
-    prov_var = getattr(app, "monitor_provider_var", None) if monitor else getattr(app, "provider_var", None)
-    provider = prov_var.get() if prov_var is not None else "Ollama"
-    if raw:
+def _current_data_root_key() -> str:
+    try:
+        return str(Path(DATA_ROOT).expanduser().resolve())
+    except Exception:
+        return str(DATA_ROOT)
+
+
+def _legacy_url_store(app) -> dict:
+    store = getattr(app, "_loaded_legacy_urls", None)
+    if not isinstance(store, dict):
+        store = {}
         try:
-            setattr(app, loaded_attr, raw)
-            setattr(app, last_attr, raw)
+            setattr(app, "_loaded_legacy_urls", store)
         except Exception:
             pass
+    return store
+
+
+def _clear_loaded_legacy_urls(app):
+    try:
+        setattr(app, "_loaded_legacy_urls", {})
+    except Exception:
+        pass
+
+
+def _forget_loaded_legacy_url(app, *, monitor: bool = False, slot=None):
+    target_slot = slot if slot is not None else ("monitor" if monitor else "translation")
+    _legacy_url_store(app).pop((_current_data_root_key(), target_slot), None)
+
+
+def _remember_loaded_endpoint_url(app, raw_url, *, monitor: bool = False, slot=None, update_last: bool = True):
+    """Remember a URL loaded from an existing persisted file bound to (DATA_ROOT, slot)."""
+    raw = (raw_url or "").strip() if isinstance(raw_url, str) else ""
+    target_slot = slot if slot is not None else ("monitor" if monitor else "translation")
+    key = (_current_data_root_key(), target_slot)
+    store = _legacy_url_store(app)
+    if raw:
+        store[key] = raw
     else:
+        store.pop(key, None)
+    if update_last and target_slot in ("translation", "monitor"):
+        last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
+        prov_var = getattr(app, "monitor_provider_var", None) if monitor else getattr(app, "provider_var", None)
+        provider = prov_var.get() if prov_var is not None else "Ollama"
         try:
-            setattr(app, loaded_attr, None)
-            setattr(app, last_attr, core.default_url_for_provider(provider))
+            setattr(app, last_attr, raw if raw else core.default_url_for_provider(provider))
         except Exception:
             pass
 
 
 def _remember_loaded_profile_urls(app):
-    """Remember URLs loaded from an existing model_profiles.json."""
-    urls = set()
+    """Remember URLs loaded from an existing model_profiles.json bound to (DATA_ROOT, ('profile', name))."""
+    root_key = _current_data_root_key()
+    store = _legacy_url_store(app)
+    for k in [k for k in store if k[0] == root_key and isinstance(k[1], tuple) and len(k[1]) == 2 and k[1][0] == "profile"]:
+        store.pop(k, None)
     profiles = getattr(app, "model_profiles", None)
     if isinstance(profiles, dict):
-        for entry in profiles.values():
-            if isinstance(entry, dict) and isinstance(entry.get("url"), str) and entry["url"].strip():
-                urls.add(entry["url"].strip())
+        for name, entry in profiles.items():
+            if isinstance(name, str) and isinstance(entry, dict) and isinstance(entry.get("url"), str) and entry["url"].strip():
+                store[(root_key, ("profile", name))] = entry["url"].strip()
+
+
+def _reload_legacy_urls_for_current_root(app):
+    """Clear legacy URL memory and re-read existing persisted URLs from the current DATA_ROOT only."""
+    _clear_loaded_legacy_urls(app)
+    prefs = load_persistent_json(APP_PREFS_PATH, {}, i18n.t('p0.app_settings')) if APP_PREFS_PATH.exists() else {}
+    if not isinstance(prefs, dict):
+        prefs = {}
     try:
-        setattr(app, "_loaded_profile_urls", urls)
+        app.app_preferences = prefs
     except Exception:
         pass
+    last_tr = prefs.get("translation_llm") if isinstance(prefs.get("translation_llm"), dict) else {}
+    last_mon = prefs.get("monitor_llm") if isinstance(prefs.get("monitor_llm"), dict) else {}
+    if isinstance(last_tr.get("url"), str) and last_tr["url"].strip():
+        _remember_loaded_endpoint_url(app, last_tr["url"], monitor=False, update_last=True)
+    if isinstance(last_mon.get("url"), str) and last_mon["url"].strip():
+        _remember_loaded_endpoint_url(app, last_mon["url"], monitor=True, update_last=True)
+    if WORKSPACE_STATE_PATH.exists():
+        ws = load_persistent_json(WORKSPACE_STATE_PATH, {}, i18n.t('u7.workspace_state'))
+        if isinstance(ws, dict):
+            m = ws.get("models") if isinstance(ws.get("models"), dict) else {}
+            mon = ws.get("monitor") if isinstance(ws.get("monitor"), dict) else {}
+            if isinstance(m.get("url"), str) and m["url"].strip():
+                _remember_loaded_endpoint_url(app, m["url"], monitor=False, update_last=True)
+            if isinstance(mon.get("url"), str) and mon["url"].strip():
+                _remember_loaded_endpoint_url(app, mon["url"], monitor=True, update_last=True)
+    _remember_loaded_profile_urls(app)
 
 
-def _is_loaded_legacy_url(app, raw: str, *, monitor: bool = False) -> bool:
+def _is_loaded_legacy_url(app, raw: str, *, monitor: bool = False, slot=None) -> bool:
     if not raw:
         return False
-    loaded_attr = "_loaded_monitor_url" if monitor else "_loaded_url"
-    loaded = getattr(app, loaded_attr, None)
+    target_slot = slot if slot is not None else ("monitor" if monitor else "translation")
+    loaded = _legacy_url_store(app).get((_current_data_root_key(), target_slot))
     return isinstance(loaded, str) and bool(loaded) and raw == loaded
 
 
 def _fallback_valid_endpoint_url(app, *, monitor: bool = False) -> str:
     last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
-    loaded_attr = "_loaded_monitor_url" if monitor else "_loaded_url"
+    target_slot = "monitor" if monitor else "translation"
     prov_var = getattr(app, "monitor_provider_var", None) if monitor else getattr(app, "provider_var", None)
     provider = prov_var.get() if prov_var is not None else "Ollama"
-    candidates = [getattr(app, last_attr, None), getattr(app, loaded_attr, None)]
+    candidates = [
+        getattr(app, last_attr, None),
+        _legacy_url_store(app).get((_current_data_root_key(), target_slot)),
+    ]
     prefs = getattr(app, "app_preferences", None)
     if isinstance(prefs, dict):
         sec = prefs.get("monitor_llm" if monitor else "translation_llm")
@@ -1536,18 +1595,18 @@ def _fallback_valid_endpoint_url(app, *, monitor: bool = False) -> str:
 
 
 def _validate_endpoint_url_field(
-    app, *, monitor: bool = False, notify: bool = False, restore_var: bool = True, allow_legacy: bool = True
+    app, *, monitor: bool = False, notify: bool = False, restore_var: bool = True, allow_legacy: bool = True, slot=None
 ) -> tuple[str, bool]:
     var = getattr(app, "monitor_url_var", None) if monitor else getattr(app, "url_var", None)
     last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
-    loaded_attr = "_loaded_monitor_url" if monitor else "_loaded_url"
+    target_slot = slot if slot is not None else ("monitor" if monitor else "translation")
     raw = ""
     if var is not None:
         try:
             raw = (var.get() or "").strip()
         except Exception:
             raw = ""
-    if allow_legacy and _is_loaded_legacy_url(app, raw, monitor=monitor):
+    if allow_legacy and _is_loaded_legacy_url(app, raw, monitor=monitor, slot=target_slot):
         return raw, True
     fallback = _fallback_valid_endpoint_url(app, monitor=monitor)
     try:
@@ -1566,12 +1625,16 @@ def _validate_endpoint_url_field(
             messagebox.showerror(APP_NAME, str(exc))
         return fallback, False
     if valid:
-        try:
-            setattr(app, last_attr, valid)
-            if getattr(app, loaded_attr, None) != valid:
-                setattr(app, loaded_attr, None)
-        except Exception:
-            pass
+        if target_slot in ("translation", "monitor"):
+            try:
+                setattr(app, last_attr, valid)
+            except Exception:
+                pass
+            if not _is_loaded_legacy_url(app, valid, monitor=monitor, slot=target_slot):
+                _forget_loaded_legacy_url(app, monitor=monitor, slot=target_slot)
+        else:
+            if not _is_loaded_legacy_url(app, valid, monitor=monitor, slot=target_slot):
+                _forget_loaded_legacy_url(app, monitor=monitor, slot=target_slot)
     return valid, True
 
 
@@ -3476,7 +3539,7 @@ class App(BaseTk):
             except Exception:
                 if not current_glossary or current_glossary==str(old_root/'設定'/'glossary.json'): self.glossary_path_var.set(str(DEFAULT_GLOSSARY))
             self.model_stats=load_persistent_json(STATS_PATH,{},i18n.t('u5.model_stats')); self.model_profiles=load_persistent_json(PROFILES_PATH,{},i18n.t('u5.model_profiles'))
-            _remember_loaded_profile_urls(self)
+            _reload_legacy_urls_for_current_root(self)
             # Large status cache is intentionally not decoded here; its worker does that.
             self.mod_status_cache={'version':MOD_STATUS_CACHE_VERSION,'items':{}}
             _cls=load_persistent_json(MOD_CLASSIFICATION_CACHE_PATH,{'schema':2,'mods':{}},i18n.t('u5.classification_cache')); _cls=_cls if isinstance(_cls,dict) else {'schema':2,'mods':{}}
@@ -6299,7 +6362,7 @@ class App(BaseTk):
         default_mon_url = core.default_url_for_provider(provider)
         self.monitor_url_var.set(default_mon_url)
         self._last_valid_monitor_url = default_mon_url
-        self._loaded_monitor_url = None
+        _forget_loaded_legacy_url(self, monitor=True)
         self.monitor_model_var.set("")
         self.monitor_connection_var.set(i18n.t('u6.monitor_llm_not_checked'))
         self._save_llm_preferences()
@@ -8593,7 +8656,7 @@ class App(BaseTk):
         default_url=core.default_url_for_provider(self.provider_var.get())
         self.url_var.set(default_url)
         self._last_valid_url=default_url
-        self._loaded_url=None
+        _forget_loaded_legacy_url(self, monitor=False)
         self.model_var.set("")
         self.refresh_models()
 
@@ -8702,13 +8765,10 @@ class App(BaseTk):
                 self.profile_tree.insert("","end",iid=name,values=(name,p.get("label",""),p.get("provider",""),p.get("model",""),p.get("batch",40),p.get("workers",1)))
 
     def save_current_profile(self):
-        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
-        if not ok:
-            return False
         name=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_name'))
         if not name: return False
         label=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_purpose'),initialvalue=self.model_profiles.get(name,{}).get("label","")) or ""
-        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True, allow_legacy=True, slot=("profile", name))
         if not ok:
             return False
         self.model_profiles[name]={"label":label,"provider":self.provider_var.get(),"url":safe_url,"model":self.model_var.get(),"batch":self.batch_var.get(),"workers":self.workers_var.get(),"preset":self.preset_var.get()}
@@ -8721,10 +8781,8 @@ class App(BaseTk):
         prov=p.get("provider","Ollama")
         raw_url=p.get("url",core.default_url_for_provider(prov))
         stripped_url=(raw_url or "").strip() if isinstance(raw_url, str) else ""
-        loaded_profiles=getattr(self, "_loaded_profile_urls", set())
-        if stripped_url and stripped_url in loaded_profiles:
+        if _is_loaded_legacy_url(self, stripped_url, slot=("profile", name)):
             self.provider_var.set(prov); self.url_var.set(stripped_url)
-            _remember_loaded_endpoint_url(self, stripped_url, monitor=False)
         else:
             try:
                 valid_url=core.validate_endpoint_url_for_save(raw_url)
@@ -8733,7 +8791,7 @@ class App(BaseTk):
                 return False
             self.provider_var.set(prov); self.url_var.set(valid_url)
             self._last_valid_url=valid_url or core.default_url_for_provider(prov)
-            self._loaded_url=None
+            _forget_loaded_legacy_url(self, monitor=False)
         self.model_var.set(p.get("model","")); self.batch_var.set(p.get("batch",40)); self.workers_var.set(p.get("workers",1)); self.preset_var.set(p.get("preset","CK3")); self.profile_var.set(name)
         self._swap_api_key_for_provider()
         self.refresh_models()
@@ -8753,7 +8811,9 @@ class App(BaseTk):
         names=list(sel)
         if not messagebox.askyesno(APP_NAME, i18n.t('u5.confirm_delete_profiles', names="\n".join(names))):
             return
-        for name in names: self.model_profiles.pop(name,None)
+        for name in names:
+            self.model_profiles.pop(name,None)
+            _forget_loaded_legacy_url(self, slot=("profile", name))
         if self.profile_var.get() in names: self.profile_var.set("")
         core.save_json(PROFILES_PATH,self.model_profiles); self.refresh_profiles_ui()
 
@@ -8765,6 +8825,7 @@ class App(BaseTk):
         if not messagebox.askyesno(APP_NAME,i18n.t('u5.confirm_delete_profile', name=name)):
             return
         self.model_profiles.pop(name,None)
+        _forget_loaded_legacy_url(self, slot=("profile", name))
         self.profile_var.set("")
         core.save_json(PROFILES_PATH,self.model_profiles)
         self.refresh_profiles_ui()
