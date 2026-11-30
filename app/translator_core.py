@@ -986,12 +986,12 @@ def _redact_exception_values(text: str) -> str:
 _REDACT_BEARER_RE = re.compile(
     r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])([^\s'"`,;)}\]>]+)"""
 )
-# 方式名の長さに上限を置く（区切りの無い長い行で、位置ごとに行末まで読み直さないため）。
+# 方式名・利用者名の長さに上限を置く（区切りの無い長い行で、位置ごとに行末まで読み直さないため）。
 _REDACT_URL_USERINFO_RE = re.compile(
     r"""(?i)([a-z][a-z0-9+.-]{0,30}://)([^\s/@'"<>]+@)"""
 )
 _REDACT_SCHEMELESS_USERINFO_RE = re.compile(
-    r"""(?<![\w.:/-])([A-Za-z0-9._~%-]+):([^\s/@'"<>]+)@([A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*))"""
+    r"""(?<![\w.:/-])([A-Za-z0-9._~%-]{1,256}):([^\s/@'"<>]+)@([A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*))"""
 )
 _REDACT_INVALID_PORT_USERINFO_RE = re.compile(
     r"""(?i)(nonnumeric port:[ \t]*['"]?)([^\s'"@]+)@"""
