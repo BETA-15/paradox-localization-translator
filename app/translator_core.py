@@ -951,6 +951,17 @@ def redact_sensitive_text(text: str) -> str:
     return out
 
 
+def redact_sensitive_obj(obj):
+    """Recursively apply redact_sensitive_text to string values in dicts and lists."""
+    if isinstance(obj, str):
+        return redact_sensitive_text(obj)
+    if isinstance(obj, dict):
+        return {k: redact_sensitive_obj(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [redact_sensitive_obj(item) for item in obj]
+    return obj
+
+
 def _contains_control_chars(value: str) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
 
@@ -2464,7 +2475,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                 and not file_errors and not llm_failures
                 and any((row.get("file_errors") or row.get("llm_failures")) for row in attempts[:-1]),
         }
-        save_json(report_path, payload)
+        save_json(report_path, redact_sensitive_obj(payload))
         return report_path
 
     def sort_key(p):
