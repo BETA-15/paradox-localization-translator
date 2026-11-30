@@ -1494,8 +1494,10 @@ def test_process_file_checkpoint_excludes_api_key_and_term_meta(tmp_path, monkey
         assert "pw" not in persisted_cp
         assert '"api_key"' not in persisted_cp
         assert '"term_meta"' not in persisted_cp
-        # 上位の settings.url は利用者の設定としてそのまま保持される。
-        assert loaded["settings"]["url"] == secret_url
+        # R0985=A: 新規作成される session/resume の settings.url には認証情報・非許可クエリ付きの URL を書かない。
+        assert loaded["settings"]["url"] != secret_url
+        assert "pw" not in persisted.read_text(encoding="utf-8")
+        assert "sk-FAKE-TEST" not in persisted.read_text(encoding="utf-8")
     assert errors == []
 
 

@@ -1532,6 +1532,58 @@ def _validate_endpoint_url_field(app, *, monitor: bool = False, notify: bool = F
     return valid, True
 
 
+def _read_existing_json_url(path: Path, key_path: tuple[str, ...]) -> str | None:
+    """Read an existing string URL at key_path from disk without modifying the file; None if absent."""
+    try:
+        p = Path(path)
+        if not p.exists():
+            return None
+        cur = core.load_json(p, {})
+        for k in key_path:
+            if not isinstance(cur, dict) or k not in cur:
+                return None
+            cur = cur[k]
+        return cur if isinstance(cur, str) else None
+    except Exception:
+        return None
+
+
+def _safe_url_for_disk_write(candidate_url, path: Path, key_path: tuple[str, ...], *, fallback_default: str = "") -> str:
+    """Validate candidate_url before writing to path; on rejection keep existing disk URL or fallback_default."""
+    raw = (candidate_url or "").strip() if isinstance(candidate_url, str) else ""
+    try:
+        return core.validate_endpoint_url_for_save(raw)
+    except ValueError:
+        existing = _read_existing_json_url(path, key_path)
+        if existing is not None:
+            return existing
+        return fallback_default
+
+
+def _save_model_profiles_safely(profiles: dict):
+    """Validate every profile URL before writing PROFILES_PATH; preserve disk URL per profile on rejection."""
+    disk_profiles = core.load_json(PROFILES_PATH, {}) if PROFILES_PATH.exists() else {}
+    if not isinstance(disk_profiles, dict):
+        disk_profiles = {}
+    sanitized = {}
+    for name, entry in (profiles or {}).items():
+        if not isinstance(entry, dict):
+            sanitized[name] = entry
+            continue
+        row = dict(entry)
+        raw_url = row.get("url", "")
+        try:
+            row["url"] = core.validate_endpoint_url_for_save(raw_url)
+        except ValueError:
+            disk_entry = disk_profiles.get(name)
+            if isinstance(disk_entry, dict) and isinstance(disk_entry.get("url"), str):
+                row["url"] = disk_entry["url"]
+            else:
+                row["url"] = core.default_url_for_provider(row.get("provider", "Ollama"))
+        sanitized[name] = row
+    core.save_json(PROFILES_PATH, sanitized)
+
+
 def _reset_invalid_memory_urls_for_new_data_root(app):
     """When switching DATA_ROOT, reset any invalid in-memory URL to its provider default before saving."""
     prefs = load_persistent_json(APP_PREFS_PATH, {}, i18n.t('p0.app_settings')) if APP_PREFS_PATH.exists() else {}
@@ -6334,12 +6386,22 @@ class App(BaseTk):
     def _save_llm_preferences(self):
         """Persist last-used translation/monitor settings. API keys are intentionally excluded."""
         try:
+            tr_provider = self.provider_var.get()
+            mon_provider = self.monitor_provider_var.get()
+            safe_tr_url = _safe_url_for_disk_write(
+                self.url_var.get(), APP_PREFS_PATH, ("translation_llm", "url"),
+                fallback_default=core.default_url_for_provider(tr_provider),
+            )
+            safe_mon_url = _safe_url_for_disk_write(
+                self.monitor_url_var.get(), APP_PREFS_PATH, ("monitor_llm", "url"),
+                fallback_default=core.default_url_for_provider(mon_provider),
+            )
             data = dict(self.app_preferences) if isinstance(self.app_preferences, dict) else {}
             data.update({
                 "version": 2,
                 "translation_llm": {
-                    "provider": self.provider_var.get(),
-                    "url": self.url_var.get().strip(),
+                    "provider": tr_provider,
+                    "url": safe_tr_url,
                     "model": self.model_var.get().strip(),
                     # バッチ/並列も前回値を復元する。中国語基準翻訳も同じ翻訳設定を共有する。
                     "batch": max(1, self.batch_var.get()),
@@ -6349,8 +6411,8 @@ class App(BaseTk):
                     "normalize_spacing": _normalize_spacing_enabled(self),
                 },
                 "monitor_llm": {
-                    "provider": self.monitor_provider_var.get(),
-                    "url": self.monitor_url_var.get().strip(),
+                    "provider": mon_provider,
+                    "url": safe_mon_url,
                     "model": self.monitor_model_var.get().strip(),
                 },
                 "window_close": {
@@ -8713,7 +8775,7 @@ class App(BaseTk):
         if not ok:
             return False
         self.model_profiles[name]={"label":label,"provider":self.provider_var.get(),"url":safe_url,"model":self.model_var.get(),"batch":self.batch_var.get(),"workers":self.workers_var.get(),"preset":self.preset_var.get()}
-        core.save_json(PROFILES_PATH,self.model_profiles); self.profile_var.set(name); self.refresh_profiles_ui()
+        _save_model_profiles_safely(self.model_profiles); self.profile_var.set(name); self.refresh_profiles_ui()
         return True
 
     def _apply_profile(self,name):
@@ -8749,7 +8811,7 @@ class App(BaseTk):
             return
         for name in names: self.model_profiles.pop(name,None)
         if self.profile_var.get() in names: self.profile_var.set("")
-        core.save_json(PROFILES_PATH,self.model_profiles); self.refresh_profiles_ui()
+        _save_model_profiles_safely(self.model_profiles); self.refresh_profiles_ui()
 
     def delete_selected_profile_combo(self):
         name=self.profile_var.get().strip()
@@ -8760,7 +8822,7 @@ class App(BaseTk):
             return
         self.model_profiles.pop(name,None)
         self.profile_var.set("")
-        core.save_json(PROFILES_PATH,self.model_profiles)
+        _save_model_profiles_safely(self.model_profiles)
         self.refresh_profiles_ui()
 
     # ---------------- queue ----------------
@@ -10425,7 +10487,10 @@ class App(BaseTk):
             },
             "models":{
                 "provider":self._workspace_scalar(self.provider_var,"Ollama"),
-                "url":self._workspace_scalar(self.url_var,""),
+                "url":_safe_url_for_disk_write(
+                    self._workspace_scalar(self.url_var,""), WORKSPACE_STATE_PATH, ("models", "url"),
+                    fallback_default=core.default_url_for_provider(self._workspace_scalar(self.provider_var,"Ollama")),
+                ),
                 "model":self._workspace_scalar(self.model_var,""),
                 "preset":self._workspace_scalar(self.preset_var,"CK3"),
                 "target_lang":self._workspace_scalar(self.target_lang_var,core.DEFAULT_TARGET_LANG),
@@ -10446,7 +10511,10 @@ class App(BaseTk):
                 "use_llm":bool(self._workspace_scalar(self.monitor_use_llm_var,True)),
                 "check_translation_mods":bool(self._workspace_scalar(self.monitor_check_translation_mods_var,True)),
                 "provider":self._workspace_scalar(self.monitor_provider_var,"Ollama"),
-                "url":self._workspace_scalar(self.monitor_url_var,""),
+                "url":_safe_url_for_disk_write(
+                    self._workspace_scalar(self.monitor_url_var,""), WORKSPACE_STATE_PATH, ("monitor", "url"),
+                    fallback_default=core.default_url_for_provider(self._workspace_scalar(self.monitor_provider_var,"Ollama")),
+                ),
                 "model":self._workspace_scalar(self.monitor_model_var,""),
             },
             "translation_status":{
@@ -10705,12 +10773,24 @@ class App(BaseTk):
         }
         if checkpoint is not None:
             data["checkpoint"]=checkpoint
-        data=_sanitize_persisted_secrets(data)
-        core.save_json(SESSION_PATH,data)
-        core.save_json(RESUME_STATE_PATH,data)
+        last_written = data
+        for target_path in (SESSION_PATH, RESUME_STATE_PATH):
+            per_file = dict(data)
+            s_obj = data.get("settings")
+            if isinstance(s_obj, dict) and isinstance(s_obj.get("url"), str):
+                s_copy = dict(s_obj)
+                prov = s_copy.get("provider") or "Ollama"
+                s_copy["url"] = _safe_url_for_disk_write(
+                    s_copy["url"], target_path, ("settings", "url"),
+                    fallback_default=core.default_url_for_provider(prov),
+                )
+                per_file["settings"] = s_copy
+            per_file = _sanitize_persisted_secrets(per_file)
+            core.save_json(target_path, per_file)
+            last_written = per_file
         # Checkpoints may occur every batch; keep the human-readable history compact.
         if checkpoint is None:
-            self._append_resume_history("state_saved",data)
+            self._append_resume_history("state_saved",last_written)
             if threading.current_thread() is threading.main_thread():
                 self._save_workspace_state("session_state_saved")
 
@@ -10805,6 +10885,15 @@ class App(BaseTk):
         try:
             data=core.load_json(RESUME_STATE_PATH,{})
             if isinstance(data,dict) and data:
+                s_obj = data.get("settings")
+                if isinstance(s_obj, dict) and isinstance(s_obj.get("url"), str):
+                    s_copy = dict(s_obj)
+                    prov = s_copy.get("provider") or "Ollama"
+                    s_copy["url"] = _safe_url_for_disk_write(
+                        s_copy["url"], RESUME_STATE_PATH, ("settings", "url"),
+                        fallback_default=core.default_url_for_provider(prov),
+                    )
+                    data["settings"] = s_copy
                 data=_sanitize_persisted_secrets(data)
                 data["active"]=False; data["restore_on_launch"]=False
                 data["saved_at"]=datetime.now().isoformat(timespec="seconds")
