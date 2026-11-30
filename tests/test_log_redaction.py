@@ -1645,3 +1645,40 @@ def test_scheme_userinfo_stays_within_authority_before_query_and_fragment():
     t0 = time.perf_counter()
     core.redact_sensitive_text("https://h?x=a@b&key=K12 " * 8_000)
     assert time.perf_counter() - t0 < 2.0
+
+
+def test_schemeless_userinfo_with_query_redacts_userinfo_and_query_preserving_plain_text():
+    """監査6b (a)(b)(c)(d): 方式なし user:pass@host?query で認証部と非許可クエリを伏せ、非対象文は維持。"""
+    import time
+
+    # (a) 方式なし接続先のポート・パス無しクエリ付き、およびポート/パス+クエリ・断片・括弧
+    out_q = core.redact_sensitive_text("user:K16@host?key=K17&model=m")
+    assert "K16" not in out_q and "K17" not in out_q
+    assert out_q == "[REDACTED]@host?key=REDACTED&model=m"
+    assert core.redact_sensitive_text(out_q) == out_q
+
+    out_port_q = core.redact_sensitive_text("user:K16@host:8080?key=K17&api_version=2024-02-01#frag")
+    assert "K16" not in out_port_q and "K17" not in out_port_q and "frag" not in out_port_q
+    assert out_port_q == "[REDACTED]@host:8080?key=REDACTED&api_version=2024-02-01"
+
+    out_path_q = core.redact_sensitive_text("user:K16@host/v1?key=K17&model=m")
+    assert "K16" not in out_path_q and "K17" not in out_path_q
+    assert out_path_q == "[REDACTED]@host/v1?key=REDACTED&model=m"
+
+    assert core.redact_sensitive_text("(user:K16@host?key=K17&model=m)") == "([REDACTED]@host?key=REDACTED&model=m)"
+
+    # (b) 自由文の中で K18・K19 が消え、前後の文が残る
+    out_inline = core.redact_sensitive_text("failed for user:K18@api.example.com?token=K19 retry")
+    assert "K18" not in out_inline and "K19" not in out_inline
+    assert out_inline == "failed for [REDACTED]@api.example.com?token=REDACTED retry"
+
+    # (c) 対照: userinfo の無い host?key=x や普通の文 a:b@c 等は不変
+    assert core.redact_sensitive_text("host?key=x") == "host?key=x"
+    assert core.redact_sensitive_text("a:b@c") == "a:b@c"
+    assert core.redact_sensitive_text("contact someone@example.com?subject=hi") == "contact someone@example.com?subject=hi"
+
+    # (d) 200KB 長行でも線形時間
+    t0 = time.perf_counter()
+    out_long = core.redact_sensitive_text("user:K16@host?key=K17 " * 9_000)
+    assert time.perf_counter() - t0 < 2.0
+    assert "K16" not in out_long and "K17" not in out_long
