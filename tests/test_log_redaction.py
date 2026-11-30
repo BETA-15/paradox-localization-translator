@@ -1098,3 +1098,81 @@ def test_redaction_time_stays_linear_on_long_unbroken_lines(unit):
 )
 def test_bounded_userinfo_patterns_still_redact(text, expected):
     assert core.redact_sensitive_text(text) == expected
+
+
+@pytest.mark.parametrize("length", [257, 1000, 100_000])
+def test_long_schemeless_user_name_is_still_redacted(length):
+    """方式なし URL の利用者名が長くても（257 字以上）、認証部は伏せる。"""
+    text = "see " + "u" * length + ":FAKE-LONG-PW@host:8080/v1 ok\nnext 'line'"
+    assert core.redact_sensitive_text(text) == "see [REDACTED]@host:8080/v1 ok\nnext 'line'"
+    text = "see /~" + "u%40" * (length // 4 + 1) + ":FAKE-LONG-PW@host/v1 ok"
+    assert core.redact_sensitive_text(text) == "see /~[REDACTED]@host/v1 ok"
+
+
+@pytest.mark.parametrize("length", [32, 33, 1000, 100_000])
+def test_long_url_scheme_is_still_redacted(length):
+    """方式名が長くても（32 字以上）、方式付き URL の認証部は伏せる。"""
+    scheme = "s" * (length - 6) + "+a.b-c"
+    text = f"see {scheme}://alice:FAKE-LONG-PW@api.example.invalid/v1 ok\nnext 'line'"
+    assert core.redact_sensitive_text(text) == f"see {scheme}://[REDACTED]@api.example.invalid/v1 ok\nnext 'line'"
+    text = "1" * length + "x://alice:FAKE-LONG-PW@h/v1"
+    assert core.redact_sensitive_text(text) == "1" * length + "x://[REDACTED]@h/v1"
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["a@", "a:b@", "u:p@h:1/ ", "u:p@h ", "a://b@", "a://", "1://u@", "%40:", "~u:", "u:p@h/x@y/", "@", ":@", "a:@", "x"],
+)
+def test_userinfo_scan_time_stays_linear_with_many_at_signs(unit):
+    """'@' や ':'・'://' が大量に並ぶ 2 MB の行でも、伏せが短時間で終わる（閾値は重い機械向けに余裕を持たせる）。"""
+    import time
+
+    text = unit * (2_000_000 // len(unit))
+    start = time.perf_counter()
+    out = core.redact_sensitive_text(text)
+    assert time.perf_counter() - start < 30.0
+    assert "u:p@" not in out
+
+
+_ORIGINAL_URL_USERINFO_RE = __import__("re").compile(r"""(?i)([a-z][a-z0-9+.-]*://)([^\s/@'"<>]+@)""")
+_ORIGINAL_SCHEMELESS_USERINFO_RE = __import__("re").compile(
+    r"""(?<![\w.:/-])([A-Za-z0-9._~%-]+):([^\s/@'"<>]+)@([A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*))"""
+)
+
+
+def _original_userinfo_redaction(text: str) -> str:
+    out = _ORIGINAL_URL_USERINFO_RE.sub(r"\1[REDACTED]@", text)
+    return _ORIGINAL_SCHEMELESS_USERINFO_RE.sub(r"[REDACTED]@\3", out)
+
+
+def test_userinfo_scan_matches_original_unbounded_patterns():
+    """陰性対照を兼ねる: 長さ上限の無い元の正規表現（7700825 の形）と、短い入力 4 万件で結果が一致する。
+
+    伏せるもの（user:pass@host:port、scheme://user@）も、変えないもの（メールアドレス風、普通の文、次の行）も同じ。
+    """
+    import random
+
+    rng = random.Random(960)
+    alphabet = "aZ09._~%-+:/@ \t\n'\"<>é!=,[]"
+    weights = [6, 2, 3, 1, 3, 1, 2, 2, 2, 1, 8, 6, 8, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    assert len(alphabet) == len(weights)
+    fixed = [
+        "mail me: a:b@host/path",
+        "contact someone@example.com please",
+        "user@host:22 ok",
+        "a:b@c",
+        "https://alice:pw@api.example.invalid/v1\nnext line a:b",
+        "//~u:p@h:1/x@y:2/ z:w@q/",
+        "a://b://c@d e:f@g:1",
+        "é:p@h/ x!u:p@h:80 1+x://u@h",
+        "u:p@h:80u2:p2@h2/ a://x@b://y@",
+        "see 'u:p@h/' and <u:p@h:1>",
+    ]
+    samples = fixed + ["".join(rng.choices(alphabet, weights, k=rng.randint(1, 16))) for _ in range(40_000)]
+    changed = 0
+    for sample in samples:
+        expected = _original_userinfo_redaction(sample)
+        assert core._redact_userinfo(sample) == expected, repr(sample)
+        changed += expected != sample
+    # 試験が空振りでないこと（伏せる例も変えない例も十分に含む）
+    assert 500 < changed < len(samples) - 500
