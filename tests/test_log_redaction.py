@@ -611,7 +611,7 @@ def test_redaction_keeps_harmless_text_and_stays_within_line(harmless):
         ("{'Proxy-Authorization': sk-FAKE-R9}", "{'Proxy-Authorization': [REDACTED]}"),
         ("sent x-api-key: sk-FAKE-R10 ok", "sent x-api-key: [REDACTED] ok"),
         ("sent x-goog-api-key=sk-FAKE-R11 ok", "sent x-goog-api-key=[REDACTED] ok"),
-        ("Invalid header value b'Bearer sk-FAKE-R12\\nT'", "Invalid header value b'Bearer [REDACTED]'"),
+        ("Invalid header value b'Bearer sk-FAKE-R12\\nT'", "Invalid header value [REDACTED]"),
         ("https://alice:FAKE-R13@api.example.invalid/v1", "https://[REDACTED]@api.example.invalid/v1"),
         ("nonnumeric port: 'FAKE-R14@host'", "nonnumeric port: '[REDACTED]@host'"),
         ("x-api-key:\nx-api-key: sk-FAKE-R15", "x-api-key:\nx-api-key: [REDACTED]"),
@@ -659,3 +659,122 @@ def test_redaction_is_idempotent(text):
 def test_redaction_hides_token_like_values_after_general_names_mid_line(text, expected):
     """行の途中の `Name: value` でも、値が鍵らしい形（16 字以上で数字・-・_ を含む）なら伏せる。"""
     assert core.redact_sensitive_text(text) == expected
+
+
+_LEGACY_HEADER_VALUE_LINES = (
+    # 旧版が書いた http.client の例外文。ヘッダー名が無く、値（repr）だけを含む。
+    "ValueError: Invalid header value b'Bearer sk-FAKE-HV-OPENAI\\nX'",
+    "ValueError: Invalid header value b'sk-ant-FAKE-HV-ANTH\\nX'",
+    "ValueError: Invalid header value b'FAKE-HV-GEMINI-AIza\\rX'",
+    'ValueError: Invalid header value b"sk-ant-FAKE-HV-DQ\'q\\r\\nX"',
+    "ValueError: Invalid header value 'sk-ant-FAKE-HV-STR\\nX'",
+    '{"message": "Invalid header value b\'sk-ant-FAKE-HV-JSON\\\\nX\'", "file": "a.yml"}',
+    "ValueError: Invalid header value b'sk-ant-FAKE-HV-CUT",
+    "InvalidURL: URL can't contain control characters. '/v1/FAKE-HV-URL\\n' (found at least '\\n')",
+    "ValueError: Tunnel host can't contain control characters 'FAKE-HV-TUNNEL\\n'",
+)
+_LEGACY_HEADER_VALUE_FAKES = (
+    "FAKE-HV-OPENAI", "FAKE-HV-ANTH", "FAKE-HV-GEMINI", "FAKE-HV-DQ", "FAKE-HV-STR", "FAKE-HV-JSON",
+    "FAKE-HV-CUT", "FAKE-HV-URL", "FAKE-HV-TUNNEL",
+)
+
+
+@pytest.mark.parametrize("line", _LEGACY_HEADER_VALUE_LINES)
+def test_redaction_hides_whole_value_after_http_client_exception_labels(line):
+    """http.client の値入り例外ラベルに続く値は、Bearer やヘッダー名が無くても全体を伏せ、再適用でも変わらない。"""
+    once = core.redact_sensitive_text(line)
+    assert "FAKE-HV" not in once
+    assert "[REDACTED]" in once
+    assert core.redact_sensitive_text(once) == once
+
+
+def test_redaction_of_exception_value_keeps_rest_of_line():
+    assert (
+        core.redact_sensitive_text("a / Invalid header value b'sk-ant-FAKE-HV-ANTH\\nX' / tail 'kept'\nnext 'line'")
+        == "a / Invalid header value [REDACTED] / tail 'kept'\nnext 'line'"
+    )
+    assert (
+        core.redact_sensitive_text('{"message": "Invalid header value b\'sk-ant-FAKE-HV-JSON\\\\nX\'", "file": "a.yml"}')
+        == '{"message": "Invalid header value [REDACTED]", "file": "a.yml"}'
+    )
+
+
+@pytest.mark.parametrize(
+    "harmless",
+    [
+        "Invalid header value が出たときは API キー欄を確認してください",
+        "Invalid header value was reported by the server",
+        "Invalid header value:\n'next line stays'",
+        "Invalid header name b'x-api-key'",
+        "the header value b'plain' is fine",
+        ' k1:0 "An invalid header value \'sealed\' by the king"',
+        "URL can't contain control characters, so check the endpoint",
+    ],
+)
+def test_redaction_of_exception_value_keeps_harmless_text(harmless):
+    """陰性対照: ラベルの直後に引用された値が無い文、別のラベル、次の行は変えない。"""
+    assert core.redact_sensitive_text(harmless) == harmless
+
+
+def test_legacy_header_value_exceptions_hidden_in_zip_and_report_resave(tmp_path, monkeypatch):
+    """旧版が書いた値だけの例外文（Bearer 無しを含む）が、既存ログの ZIP 同梱と既存 report の再保存で残らない。"""
+    paths = _isolate_log_paths(tmp_path, monkeypatch)
+    legacy_log = paths["error_root"] / "errors_20261129.log"
+    legacy_original = "old line ok\n" + "\n".join(_LEGACY_HEADER_VALUE_LINES) + "\nlast line ok\n"
+    legacy_log.write_text(legacy_original, encoding="utf-8")
+
+    diag_zip = _collect_diag_zip(paths, monkeypatch)
+    with zipfile.ZipFile(diag_zip, "r") as zf:
+        members = {name: zf.read(name).decode("utf-8") for name in zf.namelist()}
+    for name, content in members.items():
+        assert "FAKE-HV" not in content, name
+    zipped = members["logs/エラー/errors_20261129.log"]
+    assert zipped.startswith("old line ok\n") and zipped.endswith("\nlast line ok\n")
+    assert zipped.count("\n") == legacy_original.count("\n")
+    assert legacy_log.read_text(encoding="utf-8") == legacy_original
+
+    src_dir = tmp_path / "ModHV" / "localization" / "english"
+    out_dir = tmp_path / "out_hv"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "events_l_english.yml").write_text('l_english:\n k1:0 "Hello"\n', encoding="utf-8-sig")
+    legacy_errors = [
+        {"file": "events_l_english.yml", "error_type": "ValueError", "message": line.split(": ", 1)[1]}
+        for line in _LEGACY_HEADER_VALUE_LINES[:5]
+    ]
+    legacy_report = out_dir / "translation_error_report.json"
+    core.save_json(
+        legacy_report,
+        {
+            "generated_at": "2026-11-29T10:00:00+0900",
+            "input": str(tmp_path / "ModHV"),
+            "output": str(out_dir),
+            "interrupted": False,
+            "encoding_recoveries": [],
+            "file_errors": legacy_errors,
+            "llm_failures": [{"file": "events_l_english.yml", "key": "k1", "reason": legacy_errors[1]["message"]}],
+            "attempts": [{"generated_at": "2026-11-28T10:00:00+0900", "file_errors": legacy_errors, "llm_failures": []}],
+        },
+    )
+    assert "FAKE-HV-ANTH" in legacy_report.read_text(encoding="utf-8")
+    monkeypatch.setattr(core, "translate_batch", lambda _u, _m, jobs, *_a, **_kw: ["こんにちは" for _ in jobs])
+    result = core.run_translation(
+        tmp_path / "ModHV",
+        out_dir,
+        "https://api.example.invalid/v1",
+        "model-x",
+        "japanese",
+        workers=1,
+        batch_size=5,
+        auto_qa=False,
+        provider="OpenAI",
+        api_key="sk-FAKE-OK",
+        cache_path=tmp_path / "cache_hv.json",
+    )
+    assert Path(result["error_report"]) == legacy_report
+    saved_text = legacy_report.read_text(encoding="utf-8")
+    assert "FAKE-HV" not in saved_text
+    saved = json.loads(saved_text)
+    assert len(saved["attempts"]) == 2
+    assert saved["attempts"][0]["file_errors"][1]["message"] == "Invalid header value [REDACTED]"
+    assert saved["attempts"][0]["file_errors"][0]["file"] == "events_l_english.yml"
