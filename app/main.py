@@ -1498,8 +1498,10 @@ def _fallback_valid_endpoint_url(app, *, monitor: bool = False) -> str:
     return core.default_url_for_provider(provider)
 
 
-def _validate_endpoint_url_field(app, *, monitor: bool = False, notify: bool = False, restore_var: bool = True) -> tuple[str, bool]:
-    """Validate an endpoint URL at user-input entry points; reject and restore previous valid URL on error."""
+def _validate_endpoint_url_field(
+    app, *, monitor: bool = False, notify: bool = False, restore_var: bool = True, restore_to: str | None = None
+) -> tuple[str, bool]:
+    """Validate an endpoint URL at user-input entry points; reject and optionally restore on error."""
     var = getattr(app, "monitor_url_var", None) if monitor else getattr(app, "url_var", None)
     last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
     raw = ""
@@ -1512,24 +1514,51 @@ def _validate_endpoint_url_field(app, *, monitor: bool = False, notify: bool = F
     try:
         valid = core.validate_endpoint_url_for_save(raw)
     except ValueError as exc:
-        if restore_var and var is not None:
-            try:
-                var.set(fallback)
-            except Exception:
-                pass
-        try:
-            setattr(app, last_attr, fallback)
-        except Exception:
-            pass
+        target = restore_to if (restore_var and isinstance(restore_to, str)) else fallback
+        if restore_var:
+            if var is not None:
+                try:
+                    var.set(target)
+                except Exception:
+                    pass
+            if target == fallback:
+                try:
+                    setattr(app, last_attr, fallback)
+                except Exception:
+                    pass
         if notify:
             messagebox.showerror(APP_NAME, str(exc))
-        return fallback, False
+        return target, False
     if valid:
         try:
             setattr(app, last_attr, valid)
         except Exception:
             pass
     return valid, True
+
+
+def _commit_endpoint_url_entry(app, *, monitor: bool = False) -> tuple[str, bool]:
+    """Handle URL entry FocusOut/Return: skip when unmodified since FocusIn, otherwise validate and restore FocusIn value on rejection."""
+    var = getattr(app, "monitor_url_var", None) if monitor else getattr(app, "url_var", None)
+    focus_attr = "_monitor_url_focus_in_value" if monitor else "_url_focus_in_value"
+    current = ""
+    if var is not None:
+        try:
+            current = (var.get() or "").strip()
+        except Exception:
+            current = ""
+    focus_in = getattr(app, focus_attr, None)
+    if isinstance(focus_in, str) and current == focus_in:
+        return current, True
+    res, ok = _validate_endpoint_url_field(
+        app, monitor=monitor, notify=True, restore_var=True, restore_to=focus_in
+    )
+    if ok:
+        try:
+            setattr(app, focus_attr, res)
+        except Exception:
+            pass
+    return res, ok
 
 
 def _read_existing_json_url(path: Path, key_path: tuple[str, ...]) -> str | None:
@@ -1586,6 +1615,11 @@ def _save_model_profiles_safely(profiles: dict):
 
 def _reset_invalid_memory_urls_for_new_data_root(app):
     """When switching DATA_ROOT, reset any invalid in-memory URL to its provider default before saving."""
+    for focus_attr in ("_url_focus_in_value", "_monitor_url_focus_in_value"):
+        try:
+            setattr(app, focus_attr, None)
+        except Exception:
+            pass
     prefs = load_persistent_json(APP_PREFS_PATH, {}, i18n.t('p0.app_settings')) if APP_PREFS_PATH.exists() else {}
     if not isinstance(prefs, dict):
         prefs = {}
@@ -2831,7 +2865,7 @@ class App(BaseTk):
         if any(_item_target_lang(self.chinese_queue_items[index]) not in core.CHINESE_BASIS_TARGETS
                for index in selected_indices):
             messagebox.showinfo(APP_NAME, i18n.t("u2.supported_targets_reason")); return
-        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=False)
         if not ok:
             return
         if not _llm_ready:
@@ -3812,6 +3846,7 @@ class App(BaseTk):
         ttk.Label(cfg, text="URL").grid(row=4, column=0, sticky="w", pady=(5,0))
         mon_url_entry = ttk.Entry(cfg, textvariable=self.monitor_url_var)
         mon_url_entry.grid(row=4, column=1, columnspan=2, sticky="ew", padx=6, pady=(5,0))
+        mon_url_entry.bind("<FocusIn>", self._on_monitor_url_focus_in)
         mon_url_entry.bind("<FocusOut>", self._on_monitor_url_commit)
         mon_url_entry.bind("<Return>", self._on_monitor_url_commit)
         ttk.Label(cfg, text=i18n.t('u6.model')).grid(row=5, column=0, sticky="w", pady=(5,0))
@@ -3928,6 +3963,7 @@ class App(BaseTk):
         ttk.Label(moncfg,text="URL").grid(row=1,column=0,sticky="w", pady=(6,0))
         status_mon_url_entry = ttk.Entry(moncfg,textvariable=self.monitor_url_var,width=26)
         status_mon_url_entry.grid(row=1,column=1,columnspan=2,sticky="ew",padx=(5,8), pady=(6,0))
+        status_mon_url_entry.bind("<FocusIn>", self._on_monitor_url_focus_in)
         status_mon_url_entry.bind("<FocusOut>", self._on_monitor_url_commit)
         status_mon_url_entry.bind("<Return>", self._on_monitor_url_commit)
         ttk.Label(moncfg,text=i18n.t('u6.model')).grid(row=2,column=0,sticky="w", pady=(6,0))
@@ -6377,11 +6413,17 @@ class App(BaseTk):
             self.monitor_api_key_var.get().strip(),
         )
 
+    def _on_translation_url_focus_in(self, _event=None):
+        self._url_focus_in_value = (self.url_var.get() or "").strip()
+
+    def _on_monitor_url_focus_in(self, _event=None):
+        self._monitor_url_focus_in_value = (self.monitor_url_var.get() or "").strip()
+
     def _on_translation_url_commit(self, _event=None):
-        return _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        return _commit_endpoint_url_entry(self, monitor=False)
 
     def _on_monitor_url_commit(self, _event=None):
-        return _validate_endpoint_url_field(self, monitor=True, notify=True, restore_var=True)
+        return _commit_endpoint_url_entry(self, monitor=True)
 
     def _save_llm_preferences(self):
         """Persist last-used translation/monitor settings. API keys are intentionally excluded."""
@@ -8539,6 +8581,7 @@ class App(BaseTk):
         ttk.Label(conn,text="API URL").grid(row=1,column=0,sticky="w",pady=(6,0))
         url_entry=ttk.Entry(conn,textvariable=self.url_var)
         url_entry.grid(row=1,column=1,sticky="ew",padx=6,pady=(6,0))
+        url_entry.bind("<FocusIn>",self._on_translation_url_focus_in)
         url_entry.bind("<FocusOut>",self._on_translation_url_commit)
         url_entry.bind("<Return>",self._on_translation_url_commit)
         ttk.Button(conn,text=i18n.t('u5.refresh_connection'),command=self.refresh_models).grid(row=2,column=0,columnspan=2,sticky="ew",pady=(6,0))
@@ -9906,7 +9949,7 @@ class App(BaseTk):
         selected_indices = sorted(set(int(x) for x in selected_indices if 0 <= int(x) < len(self.queue_items)))
         if not selected_indices:
             messagebox.showinfo(APP_NAME, i18n.t('u1.select_translation_items_period')); return
-        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=False)
         if not ok:
             return
         if not _llm_ready:
@@ -10997,7 +11040,7 @@ class App(BaseTk):
     def _begin_llm_preflight(self, context, callback):
         if self.llm_preflight_thread is not None:
             messagebox.showinfo(APP_NAME,i18n.t('u5.connection_check_busy')); return False
-        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=False)
         if not ok:
             return False
         provider=self.provider_var.get(); url=safe_url or core.default_url_for_provider(provider)

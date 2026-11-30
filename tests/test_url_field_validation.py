@@ -912,6 +912,8 @@ def test_unmodified_focus_and_start_rejection_preserve_legacy_url_and_edits_rest
     assert ws_after_a["monitor"]["url"] == legacy_mon_url
 
     # (b) 同じ状態で翻訳開始・事前確認 -> 拒否で止まる・欄の値もメモリも元のまま・自動保存も元のまま
+    state.queue_items = [{"input": str(tmp_path / "ModA"), "output": str(tmp_path / "out" / "ModA")}]
+    state.chinese_queue_items = [{"input": str(tmp_path / "ModZH"), "output": str(tmp_path / "out_zh" / "ModZH")}]
     last_before = state._last_valid_url
     main.App._start_normal_selected(state, [0], _llm_ready=False)
     main.App._start_normal_selected(state, [0], _llm_ready=True)
