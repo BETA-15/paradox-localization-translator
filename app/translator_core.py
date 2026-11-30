@@ -925,16 +925,20 @@ _REDACT_GENERAL_NAMES = r"(?:authorization|proxy-authorization|api[-_]key)"
 _REDACT_KEY_HEADER_NAMES = r"(?:x-api-key|x-goog-api-key)"
 _REDACT_SCHEME = r"(?:Bearer[ \t]+|Basic[ \t]+)"
 _REDACT_VALUE = r"""[^\s'"`,;)}\]>]+"""
+# 伏せ済みの値（`[REDACTED]`、`Bearer [REDACTED]`）は二度伏せない。
+_REDACT_NOT_DONE = r"(?!(?:(?:Bearer|Basic)[ \t]+)?\[REDACTED\])"
 _REDACT_QUOTED_HEADER_RE = re.compile(
     r"""(?i)((?<![\w/\\.-])["']?(?:""" + _REDACT_KEY_HEADER_NAMES + "|" + _REDACT_GENERAL_NAMES
     + r""")["']?[ \t]*[:=][ \t]*["'])""" + _REDACT_SCHEME + r"""?([^"'\r\n]+)(["'])"""
 )
 _REDACT_PLAIN_HEADER_RE = re.compile(
     r"(?im)(?:"
-    r"(\b" + _REDACT_KEY_HEADER_NAMES + r"[ \t]*[:=][ \t]*)(?!\[REDACTED\])" + _REDACT_SCHEME + "?"
-    r"|((?:^[ \t]*|[\"'])" + _REDACT_GENERAL_NAMES + r"[\"']?[ \t]*[:=][ \t]*)(?!\[REDACTED\])" + _REDACT_SCHEME + "?(?=[!-~])"
-    r"|((?<![\w/\\.-])" + _REDACT_GENERAL_NAMES + r"=)(?!\[REDACTED\])" + _REDACT_SCHEME + "?(?=[!-~])"
-    r"|(\b" + _REDACT_GENERAL_NAMES + r"[ \t]*[:=][ \t]*)" + _REDACT_SCHEME + r"(?!\[REDACTED\])"
+    r"(\b" + _REDACT_KEY_HEADER_NAMES + r"[ \t]*[:=][ \t]*)" + _REDACT_NOT_DONE + _REDACT_SCHEME + "?"
+    r"|((?:^[ \t]*|[\"'])" + _REDACT_GENERAL_NAMES + r"[\"']?[ \t]*[:=][ \t]*)" + _REDACT_NOT_DONE + _REDACT_SCHEME + "?(?=[!-~])"
+    r"|((?<![\w/\\.-])" + _REDACT_GENERAL_NAMES + r"=)" + _REDACT_NOT_DONE + _REDACT_SCHEME + "?(?=[!-~])"
+    r"|(\b" + _REDACT_GENERAL_NAMES + r"[ \t]*[:=][ \t]*)" + _REDACT_NOT_DONE + _REDACT_SCHEME
+    # 行の途中でも、値が鍵らしい形（16 字以上で数字・-・_ を含む）なら伏せる。
+    + r"|((?<![\w/\\.-])" + _REDACT_GENERAL_NAMES + r"[ \t]*[:=][ \t]*)(?=[A-Za-z0-9._~+/=-]{16})(?=[A-Za-z.~+/=]*[0-9_-])"
     r")" + _REDACT_VALUE
 )
 _REDACT_BEARER_RE = re.compile(
