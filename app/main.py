@@ -1162,6 +1162,98 @@ def _mark_runtime_clean_exit():
         record_error("runtime marker clean exit", exc)
 
 
+def _parse_queue_index(value, default: int = -1) -> int:
+    """Parse a persisted queue index while preserving 0 and falling back on None/invalid values."""
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+_PERSISTED_SECRET_EXACT_KEYS = frozenset({
+    "api_key",
+    "apikey",
+    "authorization",
+    "x-api-key",
+    "x-goog-api-key",
+    "secret",
+    "password",
+    "token",
+    "access_token",
+    "refresh_token",
+    "auth_token",
+    "bearer_token",
+})
+_PERSISTED_SECRET_KEY_SUFFIXES = ("_api_key", "_secret", "_password", "_token")
+
+
+def _is_secret_key_name(key) -> bool:
+    if not isinstance(key, str):
+        return False
+    low = key.strip().lower()
+    if not low:
+        return False
+    if low in _PERSISTED_SECRET_EXACT_KEYS:
+        return True
+    if "api_key" in low or "apikey" in low:
+        return True
+    return low.endswith(_PERSISTED_SECRET_KEY_SUFFIXES)
+
+
+def _strip_persisted_secrets(obj):
+    """Return (sanitized_copy, changed) with secret-named dict keys removed recursively."""
+    if isinstance(obj, dict):
+        out = {}
+        changed = False
+        for k, v in obj.items():
+            if _is_secret_key_name(k):
+                changed = True
+                continue
+            cleaned, sub_changed = _strip_persisted_secrets(v)
+            out[k] = cleaned
+            if sub_changed:
+                changed = True
+        return out, changed
+    if isinstance(obj, list):
+        out_list = []
+        changed = False
+        for item in obj:
+            cleaned, sub_changed = _strip_persisted_secrets(item)
+            out_list.append(cleaned)
+            if sub_changed:
+                changed = True
+        return out_list, changed
+    return obj, False
+
+
+def _sanitize_persisted_secrets(obj):
+    cleaned, _ = _strip_persisted_secrets(obj)
+    return cleaned
+
+
+def _scrub_persisted_session_secrets(paths=None) -> int:
+    """Remove legacy persisted secrets from session/resume files without writing clean files."""
+    targets = tuple(paths) if paths is not None else (SESSION_PATH, RESUME_STATE_PATH)
+    scrubbed = 0
+    for path in targets:
+        try:
+            p = Path(path)
+            if not p.exists():
+                continue
+            data = core.load_json(p, None)
+            if not isinstance(data, dict):
+                continue
+            cleaned, changed = _strip_persisted_secrets(data)
+            if changed:
+                core.save_json(p, cleaned)
+                scrubbed += 1
+        except Exception as exc:
+            record_error("session secret scrub", exc, str(path))
+    return scrubbed
+
+
 def _automatic_output_root() -> Path:
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     return OUTPUT_ROOT
@@ -1175,6 +1267,7 @@ class App(BaseTk):
         BACKUP_ROOT.mkdir(parents=True, exist_ok=True)
         _collect_native_crash_reports()
         _mark_runtime_started()
+        _scrub_persisted_session_secrets()
         self._fatal_log_handle = None
         try:
             fatal_path = ERROR_LOG_ROOT / f"fatal_{datetime.now().strftime('%Y%m%d')}.log"
@@ -6135,15 +6228,14 @@ class App(BaseTk):
                     zf.write(lp, str(Path("logs")/rel))
                 if SESSION_PATH.exists():
                     try:
-                        session = core.load_json(SESSION_PATH, {})
-                        if isinstance(session, dict): session.pop("api_key", None)
+                        session = _sanitize_persisted_secrets(core.load_json(SESSION_PATH, {}))
                         zf.writestr("session_sanitized.json", json.dumps(session, ensure_ascii=False, indent=2))
                     except Exception:
                         pass
                 if RESUME_STATE_PATH.exists():
                     try:
-                        resume_state=core.load_json(RESUME_STATE_PATH,{})
-                        zf.writestr("resume_state_sanitized.json",json.dumps(resume_state,ensure_ascii=False,indent=2))
+                        resume_state = _sanitize_persisted_secrets(core.load_json(RESUME_STATE_PATH, {}))
+                        zf.writestr("resume_state_sanitized.json", json.dumps(resume_state, ensure_ascii=False, indent=2))
                     except Exception:
                         pass
             messagebox.showinfo(APP_NAME, i18n.t('u7.diagnostic_logs_collected_api_keys_and', target=target))
@@ -10016,7 +10108,7 @@ class App(BaseTk):
             self.normal_input_var.set(remap(n.get("input","")) or "")
             self.normal_output_var.set(remap(n.get("output",str(OUTPUT_ROOT))) or str(OUTPUT_ROOT))
             self.queue_items=list(n.get("queue") or [])
-            self.current_queue_index=int(n.get("queue_index",-1) or -1)
+            self.current_queue_index=_parse_queue_index(n.get("queue_index"),-1)
             for item in self.queue_items:
                 if isinstance(item,dict):
                     if stale_external_relations:
@@ -10035,7 +10127,7 @@ class App(BaseTk):
             self.chinese_input_var.set(remap(z.get("input","")) or "")
             self.chinese_output_var.set(remap(z.get("output",str(OUTPUT_ROOT/"中国語基準翻訳"))) or str(OUTPUT_ROOT/"中国語基準翻訳"))
             self.chinese_queue_items=list(z.get("queue") or [])
-            self.chinese_queue_index=int(z.get("queue_index",-1) or -1)
+            self.chinese_queue_index=_parse_queue_index(z.get("queue_index"),-1)
             for item in self.chinese_queue_items:
                 if isinstance(item,dict):
                     if stale_external_relations:
@@ -10200,6 +10292,7 @@ class App(BaseTk):
         }
         if checkpoint is not None:
             data["checkpoint"]=checkpoint
+        data=_sanitize_persisted_secrets(data)
         core.save_json(SESSION_PATH,data)
         core.save_json(RESUME_STATE_PATH,data)
         # Checkpoints may occur every batch; keep the human-readable history compact.
@@ -10294,6 +10387,7 @@ class App(BaseTk):
         try:
             data=core.load_json(RESUME_STATE_PATH,{})
             if isinstance(data,dict) and data:
+                data=_sanitize_persisted_secrets(data)
                 data["active"]=False; data["restore_on_launch"]=False
                 data["saved_at"]=datetime.now().isoformat(timespec="seconds")
                 core.save_json(RESUME_STATE_PATH,data)

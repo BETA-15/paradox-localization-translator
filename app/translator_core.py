@@ -947,6 +947,15 @@ def _is_local_llm_host(host: str) -> bool:
 
 
 _API_KEY_HEADERS = ("authorization", "x-api-key", "x-goog-api-key")
+SAFE_CHECKPOINT_RUNTIME_KEYS = (
+    "provider",
+    "model",
+    "url",
+    "preset",
+    "dual_source",
+    "batch_size",
+    "workers",
+)
 
 
 class _NoCrossOriginKeyRedirect(urllib.request.HTTPRedirectHandler):
@@ -2231,7 +2240,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                                   active_batch=cfg["batch_size"], active_workers=cfg["workers"])
                 controller.checkpoint({"current_file": str(in_path), "completed_in_file": completed_jobs,
                                        "total_in_file": len(jobs), "timestamp": time.time(),
-                                       "runtime_settings": {k:v for k,v in cfg.items() if k != "glossary"}})
+                                       "runtime_settings": {k: cfg[k] for k in SAFE_CHECKPOINT_RUNTIME_KEYS if k in cfg}})
             if controller and controller.stop_event.is_set():
                 raise StopRequested()
 
