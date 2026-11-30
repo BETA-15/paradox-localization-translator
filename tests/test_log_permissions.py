@@ -362,3 +362,117 @@ def test_legacy_migration_and_data_root_relocation_copy_logs_as_0600_without_tou
         assert stat.S_IMODE(reloc_dst_glossary.stat().st_mode) == 0o644
     finally:
         os.umask(old_umask)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions only")
+def test_copy_private_log_rejects_samefile_and_special_file_without_modifying_source(tmp_path):
+    """停止1(a): 同一実体（同パス・ハードリンク）は SameFileError、FIFO は SpecialFileError で元を壊さない。"""
+    import shutil
+
+    src = tmp_path / "source.log"
+    src.write_text("important original log\n", encoding="utf-8")
+    os.chmod(src, 0o644)
+
+    # 1. 同じパス
+    with pytest.raises(shutil.SameFileError):
+        main._copy_private_log_file(src, src)
+    assert src.read_text(encoding="utf-8") == "important original log\n"
+    assert stat.S_IMODE(src.stat().st_mode) == 0o644
+
+    # 2. ハードリンク（同一実体）
+    hardlink = tmp_path / "source_hardlink.log"
+    os.link(src, hardlink)
+    with pytest.raises(shutil.SameFileError):
+        main._copy_private_log_file(src, hardlink)
+    assert src.read_text(encoding="utf-8") == "important original log\n"
+    assert stat.S_IMODE(src.stat().st_mode) == 0o644
+
+    # 3. 特殊ファイル（FIFO）
+    fifo = tmp_path / "pipe.fifo"
+    os.mkfifo(fifo)
+    dst = tmp_path / "fifo_copy.log"
+    with pytest.raises(shutil.SpecialFileError):
+        main._copy_private_log_file(fifo, dst)
+    assert not dst.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions only")
+def test_copy_private_log_failure_leaves_existing_destination_intact_and_cleans_temp(tmp_path, monkeypatch):
+    """停止1(b): 書き込み途中で失敗しても既存コピー先の内容・権限を変えず、一時ファイルを残さない。"""
+    src = tmp_path / "src.log"
+    src.write_text("new secret log content\n", encoding="utf-8")
+    os.chmod(src, 0o644)
+
+    dst_dir = tmp_path / "dst_dir"
+    dst_dir.mkdir()
+    dst = dst_dir / "existing.log"
+    dst.write_text("original dst content\n", encoding="utf-8")
+    os.chmod(dst, 0o644)
+
+    def _fail_mid_write(fsrc, fdst, *_a, **_kw):
+        fdst.write(fsrc.read(5))
+        raise OSError("simulated disk full")
+
+    monkeypatch.setattr(main.shutil, "copyfileobj", _fail_mid_write)
+    with pytest.raises(OSError, match="simulated disk full"):
+        main._copy_private_log_file(src, dst)
+
+    assert dst.read_text(encoding="utf-8") == "original dst content\n"
+    assert stat.S_IMODE(dst.stat().st_mode) == 0o644
+    assert src.read_text(encoding="utf-8") == "new secret log content\n"
+    # 一時ファイルが残っていないこと
+    assert sorted(p.name for p in dst_dir.iterdir()) == ["existing.log"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions only")
+def test_data_root_relocation_does_not_chmod_symlink_outside_log_dir_pointing_to_log(tmp_path, monkeypatch):
+    """停止2(a): ログ外のシンボリックリンクがログ配下を指していても 0600 にしない。"""
+    old_root = tmp_path / "old_root"
+    new_root = tmp_path / "new_root"
+    log_file = old_root / main.LOG_ROOT.name / "エラー" / "inside.log"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    log_file.write_text("inside log\n", encoding="utf-8")
+    os.chmod(log_file, 0o644)
+
+    outside_link = old_root / "設定" / "link_to_log.txt"
+    outside_link.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(log_file, outside_link)
+
+    old_umask = os.umask(0o022)
+    try:
+        main._copy_data_root_tree(old_root, new_root)
+    finally:
+        os.umask(old_umask)
+
+    copied_inside = new_root / main.LOG_ROOT.name / "エラー" / "inside.log"
+    copied_outside = new_root / "設定" / "link_to_log.txt"
+    assert stat.S_IMODE(copied_inside.stat().st_mode) == 0o600
+    assert stat.S_IMODE(copied_outside.stat().st_mode) == 0o644
+
+
+def test_data_root_relocation_non_posix_skips_resolve_and_private_copy(tmp_path, monkeypatch):
+    """停止2(b): 非 POSIX 相当では resolve() も _copy_private_log_file も呼ばず従来 copytree を使う。"""
+    old_root = tmp_path / "old_win_root"
+    new_root = tmp_path / "new_win_root"
+    log_file = old_root / main.LOG_ROOT.name / "エラー" / "a.log"
+    cfg_file = old_root / "設定" / "b.json"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    log_file.write_text("log a\n", encoding="utf-8")
+    cfg_file.write_text("{}\n", encoding="utf-8")
+
+    monkeypatch.setattr(main, "_use_posix_private_mode", lambda: False)
+    monkeypatch.setattr(
+        main,
+        "_copy_private_log_file",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("_copy_private_log_file must not be called")),
+    )
+    monkeypatch.setattr(
+        Path,
+        "resolve",
+        lambda self, strict=False: (_ for _ in ()).throw(AssertionError("resolve must not be called on non-POSIX")),
+    )
+
+    main._copy_data_root_tree(old_root, new_root)
+    assert (new_root / main.LOG_ROOT.name / "エラー" / "a.log").read_text(encoding="utf-8") == "log a\n"
+    assert (new_root / "設定" / "b.json").read_text(encoding="utf-8") == "{}\n"
