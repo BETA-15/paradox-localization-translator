@@ -476,3 +476,116 @@ def test_data_root_relocation_non_posix_skips_resolve_and_private_copy(tmp_path,
     main._copy_data_root_tree(old_root, new_root)
     assert (new_root / main.LOG_ROOT.name / "エラー" / "a.log").read_text(encoding="utf-8") == "log a\n"
     assert (new_root / "設定" / "b.json").read_text(encoding="utf-8") == "{}\n"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions only")
+def test_copy_private_log_handles_255_byte_filename_and_closes_fd_on_src_open_error(tmp_path, monkeypatch):
+    """停止1: 255バイト上限名のログを保存先変更で0600コピーでき、src open失敗時に出力fdが漏れない。"""
+    import errno
+    import gc
+
+    # 1. 255 バイト長のファイル名での保存先変更が成功し 0600 になる
+    old_root = tmp_path / "old_long"
+    new_root = tmp_path / "new_long"
+    long_name = "a" * 251 + ".log"
+    assert len(long_name.encode("utf-8")) == 255
+    src_long = old_root / main.LOG_ROOT.name / "エラー" / long_name
+    src_long.parent.mkdir(parents=True, exist_ok=True)
+    src_long.write_text("long filename log\n", encoding="utf-8")
+    os.chmod(src_long, 0o644)
+
+    old_umask = os.umask(0o022)
+    try:
+        main._copy_data_root_tree(old_root, new_root)
+    finally:
+        os.umask(old_umask)
+
+    dst_long = new_root / main.LOG_ROOT.name / "エラー" / long_name
+    assert dst_long.read_text(encoding="utf-8") == "long filename log\n"
+    assert stat.S_IMODE(dst_long.stat().st_mode) == 0o600
+
+    # 2. コピー元を開けないとき出力 fd が即座に閉じられ（GC 待ちせず）、一時ファイルも残らない
+    src_unreadable = tmp_path / "unreadable.log"
+    src_unreadable.write_text("cannot read\n", encoding="utf-8")
+    dst_dir = tmp_path / "fd_dst"
+    dst_dir.mkdir()
+    dst_target = dst_dir / "target.log"
+
+    opened_handles = []
+    opened_raw_fds = []
+    orig_fdopen = os.fdopen
+    orig_path_open = Path.open
+
+    def _track_fdopen(fd, *a, **kw):
+        opened_raw_fds.append(fd)
+        fh = orig_fdopen(fd, *a, **kw)
+        opened_handles.append(fh)
+        return fh
+
+    def _fail_src_open(self, mode="r", *a, **kw):
+        if self == src_unreadable and "r" in mode:
+            raise PermissionError("simulated unreadable source")
+        return orig_path_open(self, mode, *a, **kw)
+
+    monkeypatch.setattr(main.os, "fdopen", _track_fdopen)
+    monkeypatch.setattr(Path, "open", _fail_src_open)
+
+    gc_was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        with pytest.raises(PermissionError, match="simulated unreadable source"):
+            main._copy_private_log_file(src_unreadable, dst_target)
+        assert opened_handles
+        assert all(fh.closed for fh in opened_handles)
+        for raw_fd in opened_raw_fds:
+            with pytest.raises(OSError) as fd_err:
+                os.fstat(raw_fd)
+            assert fd_err.value.errno == errno.EBADF
+        assert list(dst_dir.iterdir()) == []
+    finally:
+        if gc_was_enabled:
+            gc.enable()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions only")
+def test_native_crash_import_uses_private_copy_and_preserves_samefile_source(tmp_path, monkeypatch):
+    """停止2: macOS クラッシュ報告の取り込み先が同一実体なら SameFileError で元を空にせず、通常取り込みは 0600。"""
+    paths = _isolate_perm_paths(tmp_path, monkeypatch)
+    fake_home = tmp_path / "fake_home"
+    diag_dir = fake_home / "Library" / "Logs" / "DiagnosticReports"
+    diag_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(main.sys, "platform", "darwin")
+    monkeypatch.setattr(main.Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr(main.time, "time", lambda: 1700000000.0)
+
+    crash_body = "Date/Time: 2026-11-30\nException Type: EXC_CRASH\n"
+    src_same = diag_dir / "ParadoxLocalizationTranslator-same.ips"
+    src_same.write_text(crash_body, encoding="utf-8")
+    os.chmod(src_same, 0o644)
+
+    archive_dir = paths["error_root"] / "native_crash_reports"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    # 既存同名＋タイムスタンプ付き宛先が src_same と同一実体（ハードリンク）になる状況を再現
+    (archive_dir / src_same.name).write_text("older copy\n", encoding="utf-8")
+    same_target = archive_dir / f"{src_same.stem}_1700000000{src_same.suffix}"
+    os.link(src_same, same_target)
+
+    # 通常の別クラッシュ報告も同時に取り込む
+    src_normal = diag_dir / "ParadoxLocalizationTranslator-normal.ips"
+    src_normal.write_text(crash_body, encoding="utf-8")
+    os.chmod(src_normal, 0o644)
+
+    old_umask = os.umask(0o022)
+    try:
+        main._collect_native_crash_reports()
+    finally:
+        os.umask(old_umask)
+
+    # 同一実体の元報告が空にならずそのまま残ること、およびエラーログに SameFileError が記録されること
+    assert src_same.read_text(encoding="utf-8") == crash_body
+    error_log = paths["error_root"] / "errors_20261130.log"
+    assert "SameFileError" in error_log.read_text(encoding="utf-8")
+    # 通常の取り込み先は 0600 かつ内容一致
+    copied_normal = archive_dir / src_normal.name
+    assert copied_normal.read_text(encoding="utf-8") == crash_body
+    assert stat.S_IMODE(copied_normal.stat().st_mode) == 0o600
