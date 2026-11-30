@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import stat
 import hashlib
 import platform
 import traceback
@@ -888,41 +889,80 @@ def _write_private_text(path: Path, text: str, *, encoding: str = "utf-8"):
 
 
 def _copy_private_log_file(src, dst):
-    """Copy a log file preserving content and mtime while keeping POSIX destination mode 0o600."""
+    """Atomically copy a log file preserving content and mtime with POSIX destination mode 0o600."""
     src_path = Path(src)
     dst_path = Path(dst)
     if not _use_posix_private_mode():
         return shutil.copy2(src_path, dst_path)
+    try:
+        is_same = os.path.samefile(src_path, dst_path)
+    except OSError:
+        is_same = False
+    if is_same:
+        raise shutil.SameFileError(f"{src_path!r} and {dst_path!r} are the same file")
+    for check_path in (src_path, dst_path):
+        try:
+            st_check = os.stat(check_path)
+        except OSError:
+            continue
+        if (
+            stat.S_ISFIFO(st_check.st_mode)
+            or stat.S_ISCHR(st_check.st_mode)
+            or stat.S_ISBLK(st_check.st_mode)
+            or stat.S_ISSOCK(st_check.st_mode)
+        ):
+            raise shutil.SpecialFileError(f"`{check_path}` is a named pipe or special file")
+
     dst_path.parent.mkdir(parents=True, exist_ok=True)
-    st = src_path.stat()
-    with src_path.open("rb") as src_fh, _open_private_file(dst_path, "wb") as dst_fh:
-        shutil.copyfileobj(src_fh, dst_fh)
-    os.chmod(dst_path, 0o600)
-    os.utime(dst_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    st = os.stat(src_path)
+    tmp_path = None
+    fd = None
+    for _ in range(32):
+        candidate = dst_path.parent / f".{dst_path.name}.{uuid.uuid4().hex}.tmp"
+        try:
+            fd = os.open(os.fspath(candidate), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        tmp_path = candidate
+        break
+    if tmp_path is None or fd is None:
+        raise FileExistsError(f"Could not create unique temporary file for {dst_path}")
+    try:
+        try:
+            dst_fh = os.fdopen(fd, "wb")
+        except Exception:
+            os.close(fd)
+            raise
+        with src_path.open("rb") as src_fh, dst_fh:
+            shutil.copyfileobj(src_fh, dst_fh)
+        os.utime(tmp_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.replace(tmp_path, dst_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
     return str(dst_path)
 
 
 def _copy_data_root_tree(old_root: Path, new_root: Path):
     """Copy a data root on relocation, keeping copied files under LOG_ROOT at 0o600 on POSIX."""
+    if not _use_posix_private_mode():
+        shutil.copytree(old_root, new_root, dirs_exist_ok=True)
+        return
     old_root_path = Path(old_root)
-    old_log_root = old_root_path / LOG_ROOT.name
-    old_log_resolved = old_log_root.resolve()
-
-    def _is_under_log_tree(src_path: Path) -> bool:
-        try:
-            src_path.relative_to(old_log_root)
-            return True
-        except ValueError:
-            try:
-                src_path.resolve().relative_to(old_log_resolved)
-                return True
-            except ValueError:
-                return False
+    log_dir_name = LOG_ROOT.name
 
     def _copy_entry(src, dst):
-        src_path = Path(src)
-        if _is_under_log_tree(src_path):
-            return _copy_private_log_file(src_path, dst)
+        try:
+            rel = Path(src).relative_to(old_root_path)
+            is_log = bool(rel.parts) and rel.parts[0] == log_dir_name
+        except ValueError:
+            is_log = False
+        if is_log:
+            return _copy_private_log_file(src, dst)
         return shutil.copy2(src, dst)
 
     shutil.copytree(old_root_path, new_root, dirs_exist_ok=True, copy_function=_copy_entry)
