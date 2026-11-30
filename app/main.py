@@ -903,18 +903,19 @@ def _copy_private_log_file(src, dst):
 
 
 def _copy_data_root_tree(old_root: Path, new_root: Path):
-    """Copy a data root on relocation, keeping copied files under ログ/ at 0o600 on POSIX."""
+    """Copy a data root on relocation, keeping copied files under LOG_ROOT at 0o600 on POSIX."""
     old_root_path = Path(old_root)
-    old_root_resolved = old_root_path.resolve()
+    old_log_root = old_root_path / LOG_ROOT.name
+    old_log_resolved = old_log_root.resolve()
 
     def _is_under_log_tree(src_path: Path) -> bool:
         try:
-            rel = src_path.relative_to(old_root_path)
-            return bool(rel.parts) and rel.parts[0] == "ログ"
+            src_path.relative_to(old_log_root)
+            return True
         except ValueError:
             try:
-                rel = src_path.resolve().relative_to(old_root_resolved)
-                return bool(rel.parts) and rel.parts[0] == "ログ"
+                src_path.resolve().relative_to(old_log_resolved)
+                return True
             except ValueError:
                 return False
 
