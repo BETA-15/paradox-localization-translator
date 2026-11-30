@@ -1131,7 +1131,13 @@ def test_userinfo_scan_time_stays_linear_with_many_at_signs(unit):
     start = time.perf_counter()
     out = core.redact_sensitive_text(text)
     assert time.perf_counter() - start < 30.0
-    assert "u:p@" not in out
+    if unit == "u:p@h:1/ ":
+        assert out == "[REDACTED]@h:1/ " * (2_000_000 // len(unit))
+    elif unit == "a://b@":
+        assert out == "a://[REDACTED]@" * (2_000_000 // len(unit))
+    elif unit in ("a@", "u:p@h ", "@", "x"):
+        # 陰性対照：ポートもパスも無い `u:p@h`、メールアドレス風の並びは変えない
+        assert out == text
 
 
 _ORIGINAL_URL_USERINFO_RE = __import__("re").compile(r"""(?i)([a-z][a-z0-9+.-]*://)([^\s/@'"<>]+@)""")
@@ -1153,9 +1159,9 @@ def test_userinfo_scan_matches_original_unbounded_patterns():
     import random
 
     rng = random.Random(960)
-    alphabet = "aZ09._~%-+:/@ \t\n'\"<>é!=,[]"
-    weights = [6, 2, 3, 1, 3, 1, 2, 2, 2, 1, 8, 6, 8, 3, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
-    assert len(alphabet) == len(weights)
+    # 1 文字ずつの乱数では一致する形がほとんど出ないので、認証部を作りやすい断片をつないで作る
+    tokens = ["u", "Z9", "p", "h", ":", ":", "@", "@", "://", "/", ":80", " ", "\n", "\t", "~", "%40", ".", "-", "+",
+              "_", "1", "é", "'", '"', "<", ">", "!", "=", ",", "x.y", "a:b@", "s://"]
     fixed = [
         "mail me: a:b@host/path",
         "contact someone@example.com please",
@@ -1168,7 +1174,7 @@ def test_userinfo_scan_matches_original_unbounded_patterns():
         "u:p@h:80u2:p2@h2/ a://x@b://y@",
         "see 'u:p@h/' and <u:p@h:1>",
     ]
-    samples = fixed + ["".join(rng.choices(alphabet, weights, k=rng.randint(1, 16))) for _ in range(40_000)]
+    samples = fixed + ["".join(rng.choices(tokens, k=rng.randint(1, 12))) for _ in range(40_000)]
     changed = 0
     for sample in samples:
         expected = _original_userinfo_redaction(sample)

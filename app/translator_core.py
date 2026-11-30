@@ -986,13 +986,95 @@ def _redact_exception_values(text: str) -> str:
 _REDACT_BEARER_RE = re.compile(
     r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])([^\s'"`,;)}\]>]+)"""
 )
-# 方式名・利用者名の長さに上限を置く（区切りの無い長い行で、位置ごとに行末まで読み直さないため）。
-_REDACT_URL_USERINFO_RE = re.compile(
-    r"""(?i)([a-z][a-z0-9+.-]{0,30}://)([^\s/@'"<>]+@)"""
-)
-_REDACT_SCHEMELESS_USERINFO_RE = re.compile(
-    r"""(?<![\w.:/-])([A-Za-z0-9._~%-]{1,256}):([^\s/@'"<>]+)@([A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*))"""
-)
+# URL の認証部（`scheme://user:pass@`、方式なしの `user:pass@host:port`・`user:pass@host/…`）は、
+# 正規表現の置換ではなく下の `_redact_userinfo` で左から右へ走査して伏せる。`名前+区切り` を
+# 位置ごとに行末まで読み直す形の正規表現は、区切りの無い長い行で時間が長さの二乗になり、
+# 長さに上限を置くと長い名前を取りこぼすため。判定の規則は次の 2 つの正規表現と同じ：
+#   (?i)([a-z][a-z0-9+.-]*://)([^\s/@'"<>]+@)                              -> \1[REDACTED]@
+#   (?<![\w.:/-])([A-Za-z0-9._~%-]+):([^\s/@'"<>]+)@(HOST_TAIL)            -> [REDACTED]@\3
+_USERINFO_RUN_RE = re.compile(r"""[^\s/@'"<>]+""")
+_USERINFO_DELIMS = frozenset("/@'\"<>")
+_USERINFO_SCHEME_LETTER_RE = re.compile(r"(?i)[a-z]")
+_USERINFO_SCHEME_CHAR_RE = re.compile(r"(?i)[a-z0-9+.-]")
+_USERINFO_NAME_RUN_RE = re.compile(r"[A-Za-z0-9._~%-]+")
+_USERINFO_NAME_BLOCKED_BEFORE_RE = re.compile(r"[\w.:/-]")
+_USERINFO_TILDE_PERCENT_RE = re.compile(r"[~%]")
+_USERINFO_HOST_TAIL_RE = re.compile(r"""[A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*)""")
+
+
+def _redact_scheme_userinfo(text: str) -> str:
+    """`scheme://…@` の `…` を伏せる。`://` ごとに前（方式名）と後ろ（認証部）を一度ずつ見る。"""
+    parts = []
+    pos = 0
+    sep = text.find("://")
+    while sep >= 0:
+        nxt = sep + 3
+        run = _USERINFO_RUN_RE.match(text, nxt)
+        if run is not None and text.startswith("@", run.end()):
+            # 方式名：`://` の直前に続く方式名の文字の中に、英字が 1 つあればよい。
+            k = sep - 1
+            has_scheme = False
+            while k >= pos and _USERINFO_SCHEME_CHAR_RE.match(text, k):
+                if _USERINFO_SCHEME_LETTER_RE.match(text, k):
+                    has_scheme = True
+                    break
+                k -= 1
+            if has_scheme:
+                parts.append(text[pos:nxt])
+                parts.append("[REDACTED]")
+                pos = run.end()
+                nxt = pos + 1
+        sep = text.find("://", nxt)
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
+def _redact_schemeless_userinfo(text: str) -> str:
+    """方式なしの `user:pass@host:port`・`user:pass@host/…` の `user:pass` を伏せる。
+
+    `@` ごとに、直前の区切り（空白・`/`・`@`・引用符・`<>`、または前に処理した位置）まで戻って
+    `名前:値` の形かを見る。戻る範囲は `@` ごとに重ならないので、全体で長さに比例する。
+    """
+    parts = []
+    pos = 0
+    floor = 0
+    at = text.find("@")
+    while at >= 0:
+        nxt = at + 1
+        seg = at
+        while seg > floor and text[seg - 1] not in _USERINFO_DELIMS and not text[seg - 1].isspace():
+            seg -= 1
+        floor = nxt
+        start = -1
+        if text.find(":", seg, at - 1) >= 0:
+            for name in _USERINFO_NAME_RUN_RE.finditer(text, seg, at - 1):
+                colon = name.end()
+                if colon >= at - 1 or text[colon] != ":":
+                    continue
+                first = name.start()
+                if first == 0 or not _USERINFO_NAME_BLOCKED_BEFORE_RE.match(text, first - 1):
+                    start = first
+                    break
+                inner = _USERINFO_TILDE_PERCENT_RE.search(text, first, colon - 1)
+                if inner is not None:
+                    start = inner.end()
+                    break
+        if start >= 0:
+            tail = _USERINFO_HOST_TAIL_RE.match(text, nxt)
+            if tail is not None:
+                parts.append(text[pos:start])
+                parts.append("[REDACTED]@")
+                parts.append(tail.group())
+                pos = floor = nxt = tail.end()
+        at = text.find("@", nxt)
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
+def _redact_userinfo(text: str) -> str:
+    return _redact_schemeless_userinfo(_redact_scheme_userinfo(text))
+
+
 _REDACT_INVALID_PORT_USERINFO_RE = re.compile(
     r"""(?i)(nonnumeric port:[ \t]*['"]?)([^\s'"@]+)@"""
 )
@@ -1006,8 +1088,7 @@ def redact_sensitive_text(text: str) -> str:
     out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", out)
     out = _REDACT_PLAIN_HEADER_RE.sub(lambda m: next(g for g in m.groups() if g is not None) + "[REDACTED]", out)
     out = _REDACT_BEARER_RE.sub(r"\1[REDACTED]", out)
-    out = _REDACT_URL_USERINFO_RE.sub(r"\1[REDACTED]@", out)
-    out = _REDACT_SCHEMELESS_USERINFO_RE.sub(r"[REDACTED]@\3", out)
+    out = _redact_userinfo(out)
     out = _REDACT_INVALID_PORT_USERINFO_RE.sub(r"\1[REDACTED]@", out)
     return out
 
