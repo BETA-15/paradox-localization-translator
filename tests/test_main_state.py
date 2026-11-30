@@ -1648,6 +1648,72 @@ def test_collect_error_logs_redacts_schemeless_fragment_and_unparseable_urls(tmp
         assert json.loads(persisted.read_text(encoding="utf-8"))["settings"]["url"] == schemeless_url
 
 
+def test_collect_error_logs_url_query_uses_allowlist(tmp_path, monkeypatch):
+    """R0960 B3: 診断 ZIP の URL クエリは許可リスト方式（model・api-version のみ値保持、他は REDACTED）。"""
+    paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
+    diag_root = tmp_path / "logs" / "診断"
+    log_root = tmp_path / "logs"
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "DIAGNOSTIC_LOG_ROOT", diag_root)
+    monkeypatch.setattr(main, "LOG_ROOT", log_root)
+
+    class _FixedDateTime(main.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 30, 18, 28, 0, tzinfo=tz)
+
+    monkeypatch.setattr(main, "datetime", _FixedDateTime)
+    notices = []
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda _t, msg: notices.append(msg))
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(("showerror", msg, "")))
+
+    query_url = (
+        "https://host/v1?"
+        "api-key=sk-FAKE-TEST-1&X-Api-Key=sk-FAKE-TEST-2&access-token=sk-FAKE-TEST-3"
+        "&auth=sk-FAKE-TEST-4&custom-param=sk-FAKE-TEST-5"
+        "&model=x&api-version=2024-01-01&api_version=2024-02-01"
+    )
+    payload = {
+        "schema_version": 1,
+        "saved_at_ns": 10_000,
+        "settings": {"provider": "OpenAI", "model": "model-x", "url": query_url},
+    }
+    main.core.save_json(paths["session"], payload)
+    main.core.save_json(paths["resume"], payload)
+
+    state = SimpleNamespace(
+        ui_language="japanese",
+        provider_var=FakeVar("OpenAI"),
+        model_var=FakeVar("model-x"),
+        monitor_provider_var=FakeVar("Ollama"),
+        monitor_model_var=FakeVar(""),
+    )
+    main.App.collect_error_logs(state)
+
+    assert errors == []
+    assert notices
+    expected_zip = diag_root / "ParadoxLocalizationTranslator_diagnostics_20261130_182800.zip"
+    assert expected_zip.exists()
+    with zipfile.ZipFile(expected_zip, "r") as zf:
+        for member in ("session_sanitized.json", "resume_state_sanitized.json"):
+            text = zf.read(member).decode("utf-8")
+            assert "sk-FAKE-TEST" not in text
+            redacted_url = json.loads(text)["settings"]["url"]
+            assert redacted_url.startswith("https://host/v1?")
+            assert "api-key=REDACTED" in redacted_url
+            assert "X-Api-Key=REDACTED" in redacted_url
+            assert "access-token=REDACTED" in redacted_url
+            assert "auth=REDACTED" in redacted_url
+            assert "custom-param=REDACTED" in redacted_url
+            assert "model=x" in redacted_url
+            assert "api-version=2024-01-01" in redacted_url
+            assert "api_version=2024-02-01" in redacted_url
+
+    # 元の session.json / resume_state.json の settings.url は変更されない。
+    for persisted in (paths["session"], paths["resume"]):
+        assert json.loads(persisted.read_text(encoding="utf-8"))["settings"]["url"] == query_url
+
+
 def test_startup_scrub_removes_persisted_secrets_without_touching_clean_files(tmp_path, monkeypatch):
     """R0960 C: 起動時の掃除（実 App.__init__ 経路）で既存 session/resume の秘密を除去し、saved_at_ns・queue を保ち、無害ファイルは書込0回。"""
     paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
