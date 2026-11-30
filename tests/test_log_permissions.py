@@ -197,7 +197,7 @@ def test_non_posix_platform_uses_standard_open_without_posix_chmod(tmp_path, mon
     errors = []
     monkeypatch.setattr(main.messagebox, "showinfo", lambda _t, msg: notices.append(msg))
     monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(msg))
-    monkeypatch.setattr(main.os, "name", "nt")
+    monkeypatch.setattr(main, "_use_posix_private_mode", lambda: False)
 
     os_open_calls = []
     orig_os_open = os.open

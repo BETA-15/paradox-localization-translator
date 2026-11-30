@@ -893,6 +893,34 @@ def _merge_legacy_tree(src_root: Path, dst_root: Path) -> int:
     return copied
 
 
+def _use_posix_private_mode() -> bool:
+    return os.name == "posix"
+
+
+def _open_private_file(path: Path, mode: str, *, encoding: str | None = None):
+    """Open a log/archive file with 0o600 on creation on POSIX without altering existing permissions."""
+    target = Path(path)
+    if not _use_posix_private_mode():
+        return target.open(mode, encoding=encoding)
+    if mode in ("a", "ab"):
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    elif mode in ("w", "wb"):
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    else:
+        return target.open(mode, encoding=encoding)
+    fd = os.open(os.fspath(target), flags, 0o600)
+    try:
+        return os.fdopen(fd, mode, encoding=encoding)
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def _write_private_text(path: Path, text: str, *, encoding: str = "utf-8"):
+    with _open_private_file(path, "w", encoding=encoding) as fh:
+        fh.write(text)
+
+
 def _migrate_legacy_generated_data() -> dict:
     """Copy recognised generated data away from executable-dependent locations.
 
@@ -969,7 +997,7 @@ def _migrate_legacy_generated_data() -> dict:
         core.save_json(MIGRATION_STATE_PATH, result)
         if result["copied"]:
             SYSTEM_LOG_ROOT.mkdir(parents=True, exist_ok=True)
-            with (SYSTEM_LOG_ROOT / "storage_migration.log").open("a", encoding="utf-8") as fh:
+            with _open_private_file(SYSTEM_LOG_ROOT / "storage_migration.log", "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(result, ensure_ascii=False) + "\n")
     except Exception:
         pass
@@ -1040,7 +1068,7 @@ def record_error(context: str, exc: BaseException | None = None, detail: str = "
             lines.append(f"exception: {type(exc).__name__}: {exc}")
             lines.append("traceback:")
             lines.extend(traceback.format_exception(type(exc), exc, exc.__traceback__))
-        with _error_log_path().open("a", encoding="utf-8") as fh:
+        with _open_private_file(_error_log_path(), "a", encoding="utf-8") as fh:
             fh.write(core.redact_sensitive_text("\n".join(str(x).rstrip("\n") for x in lines) + "\n"))
     except Exception:
         pass
@@ -1124,7 +1152,8 @@ def _collect_native_crash_reports():
                 copied = archive_dir / path.name
                 if copied.exists():
                     copied = archive_dir / f"{path.stem}_{int(time.time())}{path.suffix}"
-                shutil.copy2(path, copied)
+                with path.open("rb") as src_fh, _open_private_file(copied, "wb") as dst_fh:
+                    shutil.copyfileobj(src_fh, dst_fh)
                 record_error(
                     "macOS native crash imported",
                     detail=(
@@ -1391,7 +1420,7 @@ class App(BaseTk):
         self._fatal_log_handle = None
         try:
             fatal_path = ERROR_LOG_ROOT / f"fatal_{datetime.now().strftime('%Y%m%d')}.log"
-            self._fatal_log_handle = fatal_path.open("a", encoding="utf-8")
+            self._fatal_log_handle = _open_private_file(fatal_path, "a", encoding="utf-8")
             faulthandler.enable(file=self._fatal_log_handle, all_threads=True)
         except Exception as exc:
             record_error("faulthandler enable", exc)
@@ -4042,7 +4071,7 @@ class App(BaseTk):
         try:
             JUDGEMENT_LOG_ROOT.mkdir(parents=True,exist_ok=True)
             target=JUDGEMENT_LOG_ROOT / f"translation_mod_judgement_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
-            target.write_text(text,encoding='utf-8')
+            _write_private_text(target, text, encoding='utf-8')
             messagebox.showinfo(APP_NAME,i18n.t('u6.exported_translation_mod_assessment_log', target=target, target_name=i18n.t("lang." + _current_target_lang(self))))
             return target
         except Exception as exc:
@@ -4067,9 +4096,9 @@ class App(BaseTk):
             csv_path=JUDGEMENT_LOG_ROOT / f"紐付けレポート_{stamp}.csv"
             md_path=JUDGEMENT_LOG_ROOT / f"紐付けレポート_{stamp}.md"
             # Excel で文字化けしないよう BOM 付き UTF-8 で書く。
-            csv_path.write_text(core.relation_report_csv(report),encoding="utf-8-sig")
-            md_path.write_text(core.relation_report_markdown(
-                report,target_lang=_current_target_lang(self),title=i18n.t('u6.v_link_report', app_name=APP_NAME, app_version=APP_VERSION, value=datetime.now().strftime('%Y-%m-%d %H:%M'))),encoding="utf-8")
+            _write_private_text(csv_path, core.relation_report_csv(report), encoding="utf-8-sig")
+            _write_private_text(md_path, core.relation_report_markdown(
+                report,target_lang=_current_target_lang(self),title=i18n.t('u6.v_link_report', app_name=APP_NAME, app_version=APP_VERSION, value=datetime.now().strftime('%Y-%m-%d %H:%M'))), encoding="utf-8")
         except Exception as exc:
             record_error(i18n.t('u6.link_report'), exc)
             messagebox.showerror(APP_NAME,i18n.t('u6.could_not_export_link_report', exc=exc))
@@ -4088,7 +4117,7 @@ class App(BaseTk):
                 text=self._translation_judgement_log_text()
                 JUDGEMENT_LOG_ROOT.mkdir(parents=True,exist_ok=True)
                 target=JUDGEMENT_LOG_ROOT / f"translation_mod_judgement_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
-                target.write_text(text,encoding='utf-8')
+                _write_private_text(target, text, encoding='utf-8')
                 self.events.put(('judgement_log_exported',str(target)))
             except Exception as exc:
                 self.events.put(('judgement_log_export_error',str(exc)))
@@ -6339,7 +6368,7 @@ class App(BaseTk):
                 "provider": self.provider_var.get(), "model": self.model_var.get(),
                 "monitor_provider": self.monitor_provider_var.get(), "monitor_model": self.monitor_model_var.get(),
             }
-            with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
+            with _open_private_file(target, "wb") as zip_fh, zipfile.ZipFile(zip_fh, "w", zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr("rule_ids_ja.txt", i18n_rule_ids.rule_ids_ja_text())
                 skipped_logs = []
                 for lp in _diagnostic_log_files(LOG_ROOT):
@@ -10398,7 +10427,7 @@ class App(BaseTk):
                 "queue_index":data.get("queue_index",0),
                 "queue_count":len(data.get("queue",[]) or []),
             }
-            with RESUME_HISTORY_PATH.open("a",encoding="utf-8") as fh:
+            with _open_private_file(RESUME_HISTORY_PATH, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row,ensure_ascii=False)+"\n")
         except Exception:
             pass
