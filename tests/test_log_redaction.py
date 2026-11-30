@@ -1488,3 +1488,56 @@ def test_inline_url_query_redacted_across_checkpoint_zip_and_record_error(tmp_pa
     assert main._is_safe_diagnostic_query_param("model") is True
     assert main._is_safe_diagnostic_query_param("api-version") is True
     assert main._is_safe_diagnostic_query_param("key") is False
+
+
+def test_url_span_boundaries_and_fragments_redacted_cleanly():
+    """監査6 2回目の戻し対応 (a)(b)(c): URL境界・#断片優先除去・冪等性。"""
+    # (a) 引用符とカンマで隣接する2つのURL: K1 が消え model=m と2つ目のURL・間の文字が残る
+    adjacent = "'https://a/?key=K1','https://b/?model=m'"
+    out_adjacent = core.redact_sensitive_text(adjacent)
+    assert "K1" not in out_adjacent
+    assert out_adjacent == "'https://a/?key=REDACTED','https://b/?model=m'"
+
+    # (b) 括弧・引用符・山括弧・角括弧・波括弧・末尾区切りで切れ、閉じ記号が残る
+    assert core.redact_sensitive_text("(see https://h/p?token=K2)") == "(see https://h/p?token=REDACTED)"
+    assert core.redact_sensitive_text("<https://h/p?token=K2>") == "<https://h/p?token=REDACTED>"
+    assert core.redact_sensitive_text("[https://h/p?token=K2]") == "[https://h/p?token=REDACTED]"
+    assert core.redact_sensitive_text("{https://h/p?token=K2}") == "{https://h/p?token=REDACTED}"
+    assert core.redact_sensitive_text("`https://h/p?token=K2`") == "`https://h/p?token=REDACTED`"
+    assert core.redact_sensitive_text("see https://h/p?token=K2.") == "see https://h/p?token=REDACTED."
+
+    # (c) #断片はクエリより先に確定して捨てる: #frag?key=K3 と ?key=K4#x のどちらも残らない
+    out_frag_first = core.redact_sensitive_text("https://h/p#frag?key=K3")
+    assert "K3" not in out_frag_first
+    assert "frag" not in out_frag_first
+    assert out_frag_first == "https://h/p"
+
+    out_query_first = core.redact_sensitive_text("https://h/p?key=K4#x")
+    assert "K4" not in out_query_first
+    assert "#x" not in out_query_first
+    assert out_query_first == "https://h/p?key=REDACTED"
+
+    # 冪等性: [REDACTED]@ を含む伏せ済みURLを再実行しても api-key=REDACTED&model=m が崩れない
+    combined = "err: https://user:pass@h/p?api-key=K1&model=m#frag"
+    once = core.redact_sensitive_text(combined)
+    assert once == "err: https://[REDACTED]@h/p?api-key=REDACTED&model=m"
+    assert core.redact_sensitive_text(once) == once
+
+
+def test_url_span_redaction_stays_linear_on_200kb_adversarial_inputs():
+    """監査6 2回目の戻し対応 (d): 番兵衝突風の長文字列や大量URLの 200KB 入力でも線形時間で終わる。"""
+    import time
+
+    # 1. 長い __PLTU__ 様プレフィックス + 大量の a://b?k=1（約 200KB）
+    sentinel_like = "__PLTU__" + "_" * 20_000 + " " + ("a://b?k=1 " * 18_000)
+    # 2. 大量の a://b? 反復（約 200KB）
+    many_urls = "a://b? " * 28_000
+    # 3. スキーム無効（英字なし）の大量 :// 反復（約 200KB）
+    many_invalid = ("1" * 10 + ":// ") * 14_000
+
+    for sample in (sentinel_like, many_urls, many_invalid):
+        t0 = time.perf_counter()
+        out = core.redact_sensitive_text(sample)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 2.0, f"non-linear slowdown: {elapsed:.3f}s for len={len(sample)}"
+        assert "k=1" not in out
