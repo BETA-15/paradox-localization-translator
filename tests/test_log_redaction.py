@@ -1724,3 +1724,33 @@ def test_allowlisted_query_values_require_safe_characters():
     assert core.redact_sensitive_text("u:K22@h?model=org/model-1&api_version=2024-02-01") == (
         "[REDACTED]@h?model=org/model-1&api_version=2024-02-01"
     )
+
+
+def test_unsafe_query_param_names_are_redacted_as_whole():
+    """監査6b 3回目の戻し対応 (a)(b)(c): クエリ項目名が安全文字以外を含む場合は名前ごと REDACTED にする。"""
+    import time
+
+    # (a) クエリ項目名側に後続の接続先が紛れ込んだ場合も K25〜K27 が残らない
+    out_schemeless = core.redact_sensitive_text("u:K25@h?a=1&u2:K26@h2?k=v")
+    assert "K25" not in out_schemeless and "K26" not in out_schemeless
+    assert out_schemeless == "[REDACTED]@h?a=REDACTED&REDACTED"
+    assert core.redact_sensitive_text(out_schemeless) == out_schemeless
+
+    out_scheme = core.redact_sensitive_text("https://h/p?x=1&u:K27@h2=v")
+    assert "K27" not in out_scheme
+    assert out_scheme == "https://h/p?x=REDACTED&REDACTED"
+    assert core.redact_sensitive_text(out_scheme) == out_scheme
+
+    # (b) 対照: 安全な項目名は従来どおり（非許可は 名前=REDACTED、許可名＋安全な値は保持）
+    assert core.redact_sensitive_text("https://h/p?key=K&model=gpt-4.1") == (
+        "https://h/p?key=REDACTED&model=gpt-4.1"
+    )
+    assert core.redact_sensitive_text("u:K25@h?key=K&model=gpt-4.1") == (
+        "[REDACTED]@h?key=REDACTED&model=gpt-4.1"
+    )
+
+    # (c) 200KB 長行でも線形時間
+    t0 = time.perf_counter()
+    out_long = core.redact_sensitive_text("u:K25@h?a=1&u2:K26@h2?k=v " * 8_000)
+    assert time.perf_counter() - t0 < 2.0
+    assert "K25" not in out_long and "K26" not in out_long
