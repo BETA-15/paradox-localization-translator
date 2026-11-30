@@ -1000,7 +1000,7 @@ _USERINFO_SCHEME_CHAR_RE = re.compile(r"(?i)[a-z0-9+.-]")
 _USERINFO_NAME_RUN_RE = re.compile(r"[A-Za-z0-9._~%-]+")
 _USERINFO_NAME_BLOCKED_BEFORE_RE = re.compile(r"[\w.:/-]")
 _USERINFO_TILDE_PERCENT_RE = re.compile(r"[~%]")
-_USERINFO_HOST_TAIL_RE = re.compile(r"""[A-Za-z0-9._-]+(?::\d+(?:[/?][^\s'"<>]*)?|[/?][^\s'"<>]*)""")
+_USERINFO_HOST_TAIL_RE = re.compile(r"""[A-Za-z0-9._-]+(?::\d+(?:[/?][^\s'"`<>()\[\]{}]*)?|[/?][^\s'"`<>()\[\]{}]*)""")
 
 
 def _redact_scheme_userinfo(text: str) -> str:
@@ -1065,28 +1065,16 @@ def _redact_schemeless_userinfo(text: str) -> str:
             if tail is not None:
                 parts.append(text[pos:start])
                 parts.append("[REDACTED]@")
+                tail_text = tail.group()
                 tail_end = tail.end()
-                if "?" in text[nxt:tail_end]:
-                    end = nxt
-                    while end < tail_end:
-                        ch = text[end]
-                        if ch == "[" and text.startswith("[REDACTED]", end):
-                            end += 10
-                            continue
-                        if ch in _URL_STOP_CHARS:
-                            break
-                        end += 1
-                    if "?" in text[nxt:end]:
-                        core_end = end
-                        while core_end > nxt and text[core_end - 1] in _URL_TRAILING_DELIMS:
-                            core_end -= 1
-                        parts.append(_redact_url_span(text[nxt:core_end]))
-                        pos = floor = nxt = core_end
-                    else:
-                        parts.append(tail.group())
-                        pos = floor = nxt = tail_end
+                if "?" in tail_text:
+                    core_end = tail_end
+                    while core_end > nxt and text[core_end - 1] in _URL_TRAILING_DELIMS:
+                        core_end -= 1
+                    parts.append(_redact_url_span(text[nxt:core_end]))
+                    pos = floor = nxt = core_end
                 else:
-                    parts.append(tail.group())
+                    parts.append(tail_text)
                     pos = floor = nxt = tail_end
         at = text.find("@", nxt)
     parts.append(text[pos:])
