@@ -924,7 +924,7 @@ def env_api_key_for_provider(provider: str) -> str:
 _REDACT_GENERAL_NAMES = r"(?:authorization|proxy-authorization|api[-_]key)"
 _REDACT_KEY_HEADER_NAMES = r"(?:x-api-key|x-goog-api-key)"
 _REDACT_SCHEME = r"(?:Bearer[ \t]+|Basic[ \t]+)"
-_REDACT_VALUE = r"""[^\s'"`,;)}\]>]+"""
+_REDACT_VALUE = r"""(?:[A-Za-z][A-Za-z0-9+.-]*://[^\s'"`<>]+|[^\s'"`,;)}\]>]+)"""
 # 伏せ済みの値（`[REDACTED]`、`Bearer [REDACTED]`）は二度伏せない。
 _REDACT_NOT_DONE = r"(?!(?:(?:Bearer|Basic)[ \t]+)?\[REDACTED\])"
 _REDACT_QUOTED_HEADER_RE = re.compile(
@@ -984,7 +984,7 @@ def _redact_exception_values(text: str) -> str:
 
 
 _REDACT_BEARER_RE = re.compile(
-    r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])([^\s'"`,;)}\]>]+)"""
+    r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])""" + _REDACT_VALUE
 )
 # URL の認証部（`scheme://user:pass@`、方式なしの `user:pass@host:port`・`user:pass@host/…`）は、
 # 正規表現の置換ではなく下の `_redact_userinfo` で左から右へ走査して伏せる。`名前+区切り` を
