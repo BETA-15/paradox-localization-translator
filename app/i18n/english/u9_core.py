@@ -340,4 +340,5 @@ STRINGS = {
     'u9.relation_union_gate.language': 'Comprehensive {target_name} translation union gate: coverage of effective candidate key union {percent:.1f}% → PASS',
     'u9.api_key_control_chars': 'The API key contains a line break or control character. Remove extra line breaks and set it again.',
     'u9.url_userinfo_not_allowed': 'The host part of the endpoint URL cannot include a username or password (user:pass@), a percent-encoded @ or :, spaces, or control characters. For key-based authentication, use the API key field. Servers that require Basic authentication are not supported.',
+    'u9.url_auth_not_allowed_on_save': 'Authentication credentials (user:pass@) and non-allowlisted query parameters cannot be saved in the URL field. Do not put credentials in the URL; enter them in the API key field instead. The previous valid URL has been restored.',
 }

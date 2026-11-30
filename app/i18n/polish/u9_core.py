@@ -340,4 +340,5 @@ STRINGS = {
     'u9.relation_union_gate.language': 'Próg sumy zbiorów tłumaczeń zbiorczych (język: {target_name}): pokrycie efektywnych kluczy kandydata {percent:.1f}% → PASS',
     'u9.api_key_control_chars': 'Klucz API zawiera znak nowej linii lub znak sterujący. Usuń zbędne znaki nowej linii i ustaw go ponownie.',
     'u9.url_userinfo_not_allowed': 'Część adresu URL punktu końcowego z nazwą hosta nie może zawierać nazwy użytkownika ani hasła (user:pass@), zakodowanego procentowo znaku @ lub :, spacji ani znaków sterujących. Do uwierzytelniania kluczem użyj pola klucza API. Serwery wymagające uwierzytelniania Basic nie są obsługiwane.',
+    'u9.url_auth_not_allowed_on_save': 'Danych uwierzytelniających (user:pass@) ani niedozwolonych parametrów zapytania nie można zapisać w polu URL. Nie wpisuj danych uwierzytelniających w adresie URL; podaj je w polu klucza API. Przywrócono poprzednią prawidłową wartość.',
 }

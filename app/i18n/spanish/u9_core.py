@@ -340,4 +340,5 @@ STRINGS = {
     'u9.relation_union_gate.language': 'Umbral de unión de traducciones integrales en {target_name}: cobertura de claves efectivas del candidato {percent:.1f}% → PASS',
     'u9.api_key_control_chars': 'La clave de API contiene un salto de línea o un carácter de control. Elimine los saltos de línea adicionales y vuelva a configurarla.',
     'u9.url_userinfo_not_allowed': 'La parte del host de la URL del punto de conexión no puede incluir un nombre de usuario ni una contraseña (user:pass@), un @ o : codificado con porcentaje, espacios ni caracteres de control. Para la autenticación con clave, use el campo de clave de API. No se admiten servidores que requieran autenticación Basic.',
+    'u9.url_auth_not_allowed_on_save': 'No se pueden guardar credenciales de autenticación (user:pass@) ni parámetros de consulta no permitidos en el campo URL. No incluya credenciales en la URL; introdúzcalas en el campo de clave de API. Se restauró el valor válido anterior.',
 }

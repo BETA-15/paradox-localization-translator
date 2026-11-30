@@ -340,4 +340,5 @@ STRINGS = {
     'u9.relation_union_gate.language': 'Seuil d’union des traductions globales en {target_name} : couverture de l’union des clés effectives du candidat {percent:.1f}% → PASS',
     'u9.api_key_control_chars': 'La clé API contient un saut de ligne ou un caractère de contrôle. Supprimez les sauts de ligne superflus et saisissez-la à nouveau.',
     'u9.url_userinfo_not_allowed': "La partie hôte de l'URL du point de terminaison ne peut contenir ni identifiant ou mot de passe (user:pass@), ni @ ou : encodé en pourcentage, ni espace, ni caractère de contrôle. Pour une authentification par clé, utilisez le champ clé API. Les serveurs qui exigent une authentification Basic ne sont pas pris en charge.",
+    'u9.url_auth_not_allowed_on_save': "Les identifiants d'authentification (user:pass@) et les paramètres de requête non autorisés ne peuvent pas être enregistrés dans le champ URL. N'indiquez pas vos identifiants dans l'URL ; saisissez-les dans le champ clé API. La valeur valide précédente a été rétablie.",
 }

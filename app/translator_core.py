@@ -1298,25 +1298,72 @@ def _urlopen(req: urllib.request.Request, timeout: float):
     return _DEFAULT_OPENER.open(req, timeout=timeout)
 
 
-def _base_url_for_provider(provider: str, url: str) -> str:
-    """入力されたAPI URLを正規化する（スキーム補完、末尾の/除去、Ollamaの/v1除去）。"""
-    base = (url or "").strip() or default_url_for_provider(provider)
+def _has_forbidden_url_authority(raw_url: str) -> bool:
+    """Return True when the URL authority contains userinfo, %40/%3A, whitespace, or control chars."""
+    base = (raw_url or "").strip()
+    if not base:
+        return False
     # 通信層（urllib.request.Request）は「//」の後から最初の / ? # までを接続先として切り出し、
     # % を復号してから http.client へ渡す。入力の見た目ではなく、その復号後の形で検査する。
-    authority = base.split("://", 1)[1] if "://" in base else base
-    authority = re.split(r"[/?#]", authority, maxsplit=1)[0]
+    if "://" in base:
+        after_scheme = base.split("://", 1)[1]
+    elif base.startswith("//"):
+        after_scheme = base[2:]
+    else:
+        after_scheme = base
+    authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
     try:
-        probe = urllib.parse.urlsplit(base if "://" in base else "//" + base)
+        probe = urllib.parse.urlsplit(base if ("://" in base or base.startswith("//")) else "//" + base)
     except ValueError:
         probe = None
     for netloc in (authority, probe.netloc if probe is not None else ""):
+        if not netloc:
+            continue
         decoded = urllib.parse.unquote(netloc)
         if (
             "@" in decoded
             or re.search(r"(?i)%(?:40|3a)", netloc)
             or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in decoded)
         ):
-            raise ValueError(i18n.t("u9.url_userinfo_not_allowed"))
+            return True
+    return False
+
+
+def validate_endpoint_url_for_save(url: str) -> str:
+    """Reject endpoint URLs with userinfo or non-allowlisted query params before persisting.
+
+    Reuses _has_forbidden_url_authority and is_safe_diagnostic_query_param.
+    Never exposes the rejected URL value in the raised ValueError.
+    """
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    if _contains_control_chars(raw) or _has_forbidden_url_authority(raw):
+        raise ValueError(i18n.t("u9.url_auth_not_allowed_on_save"))
+    try:
+        probe = urllib.parse.urlsplit(raw if ("://" in raw or raw.startswith("//")) else "//" + raw)
+        query = probe.query
+    except ValueError:
+        query = raw.split("?", 1)[1].split("#", 1)[0] if "?" in raw else ""
+    if query:
+        for part in re.split(r"[&;]", query):
+            if not part:
+                continue
+            for key, _val in urllib.parse.parse_qsl(part, keep_blank_values=True):
+                if not is_safe_diagnostic_query_param(key):
+                    raise ValueError(i18n.t("u9.url_auth_not_allowed_on_save"))
+    return raw
+
+
+def _base_url_for_provider(provider: str, url: str) -> str:
+    """入力されたAPI URLを正規化する（スキーム補完、末尾の/除去、Ollamaの/v1除去）。"""
+    base = (url or "").strip() or default_url_for_provider(provider)
+    if _has_forbidden_url_authority(base):
+        raise ValueError(i18n.t("u9.url_userinfo_not_allowed"))
+    try:
+        probe = urllib.parse.urlsplit(base if "://" in base else "//" + base)
+    except ValueError:
+        probe = None
     if "://" not in base:
         # 方式の無い URL は、手元・LAN内のサーバーだけ http、ほかは暗号化する https を補う。
         host = (probe.hostname if probe is not None else "") or ""

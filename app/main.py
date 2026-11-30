@@ -1465,6 +1465,72 @@ def _sanitize_persisted_secrets(obj, *, redact_urls: bool = False):
     return cleaned
 
 
+def _initial_valid_endpoint_url(raw_url: str, provider: str) -> str:
+    raw = (raw_url or "").strip()
+    if raw:
+        try:
+            return core.validate_endpoint_url_for_save(raw)
+        except ValueError:
+            pass
+    return core.default_url_for_provider(provider)
+
+
+def _fallback_valid_endpoint_url(app, *, monitor: bool = False) -> str:
+    last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
+    prov_var = getattr(app, "monitor_provider_var", None) if monitor else getattr(app, "provider_var", None)
+    provider = prov_var.get() if prov_var is not None else "Ollama"
+    candidates = [getattr(app, last_attr, None)]
+    prefs = getattr(app, "app_preferences", None)
+    if isinstance(prefs, dict):
+        sec = prefs.get("monitor_llm" if monitor else "translation_llm")
+        if isinstance(sec, dict):
+            candidates.append(sec.get("url"))
+    if not monitor:
+        start_st = getattr(app, "translation_start_settings", None)
+        if isinstance(start_st, dict):
+            candidates.append(start_st.get("url"))
+    for cand in candidates:
+        if isinstance(cand, str) and cand.strip():
+            try:
+                return core.validate_endpoint_url_for_save(cand)
+            except ValueError:
+                continue
+    return core.default_url_for_provider(provider)
+
+
+def _validate_endpoint_url_field(app, *, monitor: bool = False, notify: bool = False, restore_var: bool = True) -> tuple[str, bool]:
+    var = getattr(app, "monitor_url_var", None) if monitor else getattr(app, "url_var", None)
+    last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
+    raw = ""
+    if var is not None:
+        try:
+            raw = (var.get() or "").strip()
+        except Exception:
+            raw = ""
+    fallback = _fallback_valid_endpoint_url(app, monitor=monitor)
+    try:
+        valid = core.validate_endpoint_url_for_save(raw)
+    except ValueError as exc:
+        if restore_var and var is not None:
+            try:
+                var.set(fallback)
+            except Exception:
+                pass
+        try:
+            setattr(app, last_attr, fallback)
+        except Exception:
+            pass
+        if notify:
+            messagebox.showerror(APP_NAME, str(exc))
+        return fallback, False
+    if valid:
+        try:
+            setattr(app, last_attr, valid)
+        except Exception:
+            pass
+    return valid, True
+
+
 def _scrub_persisted_session_secrets(paths=None) -> int:
     """Remove legacy persisted secrets from session/resume files without writing clean files."""
     targets = tuple(paths) if paths is not None else (SESSION_PATH, RESUME_STATE_PATH)
@@ -1603,6 +1669,7 @@ class App(BaseTk):
         self.api_key_var = tk.StringVar(value="")
         self._api_key_provider = self.provider_var.get(); self._api_keys_by_provider = {}
         self.url_var = tk.StringVar(value=last_translation.get("url") or core.default_url_for_provider(last_translation.get("provider", "Ollama")))
+        self._last_valid_url = _initial_valid_endpoint_url(self.url_var.get(), self.provider_var.get())
         self.model_var = tk.StringVar(value=last_translation.get("model") or core.DEFAULT_MODEL)
         self.preset_var = tk.StringVar(value="CK3")
         saved_target=str((self.app_preferences or {}).get("target_lang") or core.DEFAULT_TARGET_LANG) if isinstance(getattr(self,"app_preferences",None),dict) else core.DEFAULT_TARGET_LANG
@@ -1691,6 +1758,7 @@ class App(BaseTk):
         self.monitor_check_translation_mods_var = tk.BooleanVar(value=True)
         self.monitor_provider_var = tk.StringVar(value=last_monitor.get("provider", "Ollama"))
         self.monitor_url_var = tk.StringVar(value=last_monitor.get("url") or core.default_url_for_provider(last_monitor.get("provider", "Ollama")))
+        self._last_valid_monitor_url = _initial_valid_endpoint_url(self.monitor_url_var.get(), self.monitor_provider_var.get())
         self.monitor_api_key_var = tk.StringVar(value="")
         self._monitor_api_key_provider = self.monitor_provider_var.get(); self._monitor_api_keys_by_provider = {}
         self.monitor_model_var = tk.StringVar(value=last_monitor.get("model", ""))
@@ -2668,6 +2736,9 @@ class App(BaseTk):
         if any(_item_target_lang(self.chinese_queue_items[index]) not in core.CHINESE_BASIS_TARGETS
                for index in selected_indices):
             messagebox.showinfo(APP_NAME, i18n.t("u2.supported_targets_reason")); return
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        if not ok:
+            return
         if not _llm_ready:
             indices=tuple(selected_indices)
             self._begin_llm_preflight("中国語基準翻訳",
@@ -2682,7 +2753,7 @@ class App(BaseTk):
         self.chinese_progress["value"]=0; self.chinese_progress_var.set(i18n.t("u2.preparing")); self.llm_operation="中国語基準翻訳"
         self.chinese_controller=core.TranslationController(progress_callback=lambda x:self.events.put(("chinese_progress",x)))
         self.chinese_start_btn.config(state="disabled"); self.chinese_pause_btn.config(state="normal", text=i18n.t("u2.pause")); self.chinese_stop_btn.config(state="normal")
-        settings={"provider":self.provider_var.get(),"url":self.url_var.get().strip(),"model":self.model_var.get().strip(),"api_key":self.api_key_var.get().strip(),"preset":self.preset_var.get(),"batch":max(1,self.batch_var.get()),"workers":max(1,self.workers_var.get()),"glossary":self.glossary_path_var.get().strip() or None,"autoqa":self.chinese_autoqa_var.get(),"extra_rules":_global_extra_rules(self),"normalize_spacing":_normalize_spacing_enabled(self)}
+        settings={"provider":self.provider_var.get(),"url":safe_url,"model":self.model_var.get().strip(),"api_key":self.api_key_var.get().strip(),"preset":self.preset_var.get(),"batch":max(1,self.batch_var.get()),"workers":max(1,self.workers_var.get()),"glossary":self.glossary_path_var.get().strip() or None,"autoqa":self.chinese_autoqa_var.get(),"extra_rules":_global_extra_rules(self),"normalize_spacing":_normalize_spacing_enabled(self)}
         snapshot=[(app_state.ensure_queue_item_id(self.chinese_queue_items[i]), dict(self.chinese_queue_items[i])) for i in selected_indices]
         def worker():
             try:
@@ -3643,7 +3714,9 @@ class App(BaseTk):
         self.monitor_provider_combo.bind("<<ComboboxSelected>>", lambda e:self.on_monitor_provider_change())
         ttk.Button(cfg, text=i18n.t('u6.reload_models'), command=self.refresh_monitor_models).grid(row=3, column=2, pady=(5,0))
         ttk.Label(cfg, text="URL").grid(row=4, column=0, sticky="w", pady=(5,0))
-        ttk.Entry(cfg, textvariable=self.monitor_url_var).grid(row=4, column=1, columnspan=2, sticky="ew", padx=6, pady=(5,0))
+        mon_url_entry = ttk.Entry(cfg, textvariable=self.monitor_url_var)
+        mon_url_entry.grid(row=4, column=1, columnspan=2, sticky="ew", padx=6, pady=(5,0))
+        mon_url_entry.bind("<FocusOut>", lambda _e: _validate_endpoint_url_field(self, monitor=True, notify=True, restore_var=True))
         ttk.Label(cfg, text=i18n.t('u6.model')).grid(row=5, column=0, sticky="w", pady=(5,0))
         self.monitor_model_combo = ttk.Combobox(cfg, textvariable=self.monitor_model_var, state="normal")
         self.monitor_model_combo.grid(row=5, column=1, columnspan=2, sticky="ew", padx=6, pady=(5,0))
@@ -3756,7 +3829,9 @@ class App(BaseTk):
         cmb=ttk.Combobox(moncfg,textvariable=self.monitor_provider_var,values=["Ollama","LM Studio","OpenAI","Anthropic","Gemini","OpenAI Compatible"],state="readonly",width=12)
         cmb.grid(row=0,column=1,padx=(5,8),sticky="ew"); cmb.bind("<<ComboboxSelected>>",lambda e:self.on_monitor_provider_change())
         ttk.Label(moncfg,text="URL").grid(row=1,column=0,sticky="w", pady=(6,0))
-        ttk.Entry(moncfg,textvariable=self.monitor_url_var,width=26).grid(row=1,column=1,columnspan=2,sticky="ew",padx=(5,8), pady=(6,0))
+        status_mon_url_entry = ttk.Entry(moncfg,textvariable=self.monitor_url_var,width=26)
+        status_mon_url_entry.grid(row=1,column=1,columnspan=2,sticky="ew",padx=(5,8), pady=(6,0))
+        status_mon_url_entry.bind("<FocusOut>", lambda _e: _validate_endpoint_url_field(self, monitor=True, notify=True, restore_var=True))
         ttk.Label(moncfg,text=i18n.t('u6.model')).grid(row=2,column=0,sticky="w", pady=(6,0))
         self.status_monitor_model_combo=ttk.Combobox(moncfg,textvariable=self.monitor_model_var,state="normal",width=24)
         self.status_monitor_model_combo.grid(row=2,column=1,columnspan=2,sticky="ew",padx=(5,8), pady=(6,0))
@@ -6175,7 +6250,9 @@ class App(BaseTk):
             if old is not None: self._monitor_api_keys_by_provider[old]=self.monitor_api_key_var.get().strip()
             self.monitor_api_key_var.set(self._monitor_api_keys_by_provider.get(provider, ""))
             self._monitor_api_key_provider=provider
-        self.monitor_url_var.set(core.default_url_for_provider(provider))
+        default_mon_url = core.default_url_for_provider(provider)
+        self.monitor_url_var.set(default_mon_url)
+        self._last_valid_monitor_url = default_mon_url
         self.monitor_model_var.set("")
         self.monitor_connection_var.set(i18n.t('u6.monitor_llm_not_checked'))
         self._save_llm_preferences()
@@ -6202,15 +6279,19 @@ class App(BaseTk):
             self.monitor_api_key_var.get().strip(),
         )
 
-    def _save_llm_preferences(self):
+    def _save_llm_preferences(self, *, notify: bool = False):
         """Persist last-used translation/monitor settings. API keys are intentionally excluded."""
         try:
+            safe_url, ok_trans = _validate_endpoint_url_field(self, monitor=False, notify=notify, restore_var=True)
+            safe_mon_url, ok_mon = _validate_endpoint_url_field(self, monitor=True, notify=notify, restore_var=True)
+            if notify and not (ok_trans and ok_mon):
+                return False
             data = dict(self.app_preferences) if isinstance(self.app_preferences, dict) else {}
             data.update({
                 "version": 2,
                 "translation_llm": {
                     "provider": self.provider_var.get(),
-                    "url": self.url_var.get().strip(),
+                    "url": safe_url,
                     "model": self.model_var.get().strip(),
                     # バッチ/並列も前回値を復元する。中国語基準翻訳も同じ翻訳設定を共有する。
                     "batch": max(1, self.batch_var.get()),
@@ -6221,7 +6302,7 @@ class App(BaseTk):
                 },
                 "monitor_llm": {
                     "provider": self.monitor_provider_var.get(),
-                    "url": self.monitor_url_var.get().strip(),
+                    "url": safe_mon_url,
                     "model": self.monitor_model_var.get().strip(),
                 },
                 "window_close": {
@@ -6234,15 +6315,21 @@ class App(BaseTk):
             self.app_preferences = data
             if threading.current_thread() is threading.main_thread() and hasattr(self,"notebook"):
                 self._save_workspace_state("settings_changed")
+            return True
         except Exception as e:
             record_error(i18n.t('u5.save_llm_settings'), e)
+            return False
 
     def apply_monitor_settings(self, silent=False):
         """Apply monitor/research LLM settings. Current in-flight request is not interrupted."""
         provider=self.monitor_provider_var.get()
-        url=self.monitor_url_var.get().strip() or core.default_url_for_provider(provider)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=True, notify=not silent, restore_var=True)
+        if not ok:
+            return False
+        url=safe_url or core.default_url_for_provider(provider)
         model=self.monitor_model_var.get().strip()
         self.monitor_url_var.set(url)
+        self._last_valid_monitor_url = url
         if not model:
             if not silent:
                 messagebox.showinfo(APP_NAME,i18n.t('u6.select_a_research_llm_model'))
@@ -6256,18 +6343,21 @@ class App(BaseTk):
 
     def apply_translation_settings_everywhere(self, silent=False):
         """Persist UI translation settings and apply to active queue; QA/diff always read these UI values."""
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=not silent, restore_var=True)
+        if not ok:
+            return False
         self._save_llm_preferences()
         if _translation_in_progress(self):
             # Reuse the active-job runtime switching logic without a duplicate dialog.
             try:
                 glossary_path=self.glossary_path_var.get().strip()
                 self.controller.update_runtime_settings(
-                    provider=self.provider_var.get(), url=self.url_var.get().strip(), model=self.model_var.get().strip(),
+                    provider=self.provider_var.get(), url=safe_url, model=self.model_var.get().strip(),
                     api_key=self.api_key_var.get().strip(), preset=self.preset_var.get(),
                     batch_size=max(1,self.batch_var.get()), workers=max(1,self.workers_var.get()),
                     glossary_path=glossary_path, dual_source=self.dual_var.get())
                 self.translation_start_settings={**getattr(self,"translation_start_settings",{}),
-                    "provider":self.provider_var.get(),"url":self.url_var.get().strip(),"model":self.model_var.get().strip(),
+                    "provider":self.provider_var.get(),"url":safe_url,"model":self.model_var.get().strip(),
                     "api_key":self.api_key_var.get().strip(),"preset":self.preset_var.get(),
                     "batch":max(1,self.batch_var.get()),"workers":max(1,self.workers_var.get()),
                     "glossary":glossary_path or None,"dual":self.dual_var.get()}
@@ -8337,7 +8427,9 @@ class App(BaseTk):
         pc=ttk.Combobox(conn,textvariable=self.provider_var,values=["Ollama","LM Studio","OpenAI","Anthropic","Gemini","OpenAI Compatible"],state="readonly",width=14)
         pc.grid(row=0,column=1,padx=6,sticky="ew"); pc.bind("<<ComboboxSelected>>",lambda e:self.on_provider_change())
         ttk.Label(conn,text="API URL").grid(row=1,column=0,sticky="w",pady=(6,0))
-        ttk.Entry(conn,textvariable=self.url_var).grid(row=1,column=1,sticky="ew",padx=6,pady=(6,0))
+        url_entry=ttk.Entry(conn,textvariable=self.url_var)
+        url_entry.grid(row=1,column=1,sticky="ew",padx=6,pady=(6,0))
+        url_entry.bind("<FocusOut>",lambda _e:_validate_endpoint_url_field(self,monitor=False,notify=True,restore_var=True))
         ttk.Button(conn,text=i18n.t('u5.refresh_connection'),command=self.refresh_models).grid(row=2,column=0,columnspan=2,sticky="ew",pady=(6,0))
         WrappingLabel(conn,textvariable=self.connection_var).grid(row=3,column=0,columnspan=2,sticky="ew",pady=(7,0))
         ttk.Label(conn,text=i18n.t('u5.model')).grid(row=4,column=0,sticky="w",pady=(6,0))
@@ -8451,7 +8543,9 @@ class App(BaseTk):
 
     def on_provider_change(self):
         self._swap_api_key_for_provider()
-        self.url_var.set(core.default_url_for_provider(self.provider_var.get()))
+        default_url=core.default_url_for_provider(self.provider_var.get())
+        self.url_var.set(default_url)
+        self._last_valid_url=default_url
         self.model_var.set("")
         self.refresh_models()
 
@@ -8560,19 +8654,35 @@ class App(BaseTk):
                 self.profile_tree.insert("","end",iid=name,values=(name,p.get("label",""),p.get("provider",""),p.get("model",""),p.get("batch",40),p.get("workers",1)))
 
     def save_current_profile(self):
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        if not ok:
+            return False
         name=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_name'))
-        if not name: return
+        if not name: return False
         label=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_purpose'),initialvalue=self.model_profiles.get(name,{}).get("label","")) or ""
-        self.model_profiles[name]={"label":label,"provider":self.provider_var.get(),"url":self.url_var.get(),"model":self.model_var.get(),"batch":self.batch_var.get(),"workers":self.workers_var.get(),"preset":self.preset_var.get()}
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        if not ok:
+            return False
+        self.model_profiles[name]={"label":label,"provider":self.provider_var.get(),"url":safe_url,"model":self.model_var.get(),"batch":self.batch_var.get(),"workers":self.workers_var.get(),"preset":self.preset_var.get()}
         core.save_json(PROFILES_PATH,self.model_profiles); self.profile_var.set(name); self.refresh_profiles_ui()
+        return True
 
     def _apply_profile(self,name):
         p=self.model_profiles.get(name)
-        if not p: return
-        self.provider_var.set(p.get("provider","Ollama")); self.url_var.set(p.get("url",core.default_url_for_provider(self.provider_var.get())))
+        if not p: return False
+        prov=p.get("provider","Ollama")
+        raw_url=p.get("url",core.default_url_for_provider(prov))
+        try:
+            valid_url=core.validate_endpoint_url_for_save(raw_url)
+        except ValueError as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+            return False
+        self.provider_var.set(prov); self.url_var.set(valid_url)
+        self._last_valid_url=valid_url or core.default_url_for_provider(prov)
         self.model_var.set(p.get("model","")); self.batch_var.set(p.get("batch",40)); self.workers_var.set(p.get("workers",1)); self.preset_var.set(p.get("preset","CK3")); self.profile_var.set(name)
         self._swap_api_key_for_provider()
         self.refresh_models()
+        return True
 
     def apply_selected_profile(self): self._apply_profile(self.profile_var.get())
 
@@ -9685,6 +9795,9 @@ class App(BaseTk):
         selected_indices = sorted(set(int(x) for x in selected_indices if 0 <= int(x) < len(self.queue_items)))
         if not selected_indices:
             messagebox.showinfo(APP_NAME, i18n.t('u1.select_translation_items_period')); return
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        if not ok:
+            return
         if not _llm_ready:
             preset_var=getattr(self,"preset_var",None)
             stop,warnings=_target_language_problems([self.queue_items[i] for i in selected_indices], diff_requested,
@@ -9705,12 +9818,12 @@ class App(BaseTk):
         self.llm_operation = i18n.t('u1.translation')
         self.controller=core.TranslationController(progress_callback=lambda x:self.events.put(("progress",x)), checkpoint_callback=self._checkpoint)
         self.controller.update_runtime_settings(
-            provider=self.provider_var.get(), url=self.url_var.get().strip(), model=self.model_var.get().strip(),
+            provider=self.provider_var.get(), url=safe_url, model=self.model_var.get().strip(),
             api_key=self.api_key_var.get().strip(), preset=self.preset_var.get(),
             batch_size=max(1,self.batch_var.get()), workers=max(1,self.workers_var.get()),
             glossary_path=self.glossary_path_var.get().strip() or None, dual_source=False)
         self.translation_start_settings={
-            "provider":self.provider_var.get(), "url":self.url_var.get().strip(), "model":self.model_var.get().strip(),
+            "provider":self.provider_var.get(), "url":safe_url, "model":self.model_var.get().strip(),
             "api_key":self.api_key_var.get().strip(), "preset":self.preset_var.get(),
             "batch":max(1,self.batch_var.get()), "workers":max(1,self.workers_var.get()),
             "glossary":self.glossary_path_var.get().strip() or None, "dual":False,
@@ -10263,7 +10376,7 @@ class App(BaseTk):
             },
             "models":{
                 "provider":self._workspace_scalar(self.provider_var,"Ollama"),
-                "url":self._workspace_scalar(self.url_var,""),
+                "url":_validate_endpoint_url_field(self, monitor=False, notify=False, restore_var=False)[0],
                 "model":self._workspace_scalar(self.model_var,""),
                 "preset":self._workspace_scalar(self.preset_var,"CK3"),
                 "target_lang":self._workspace_scalar(self.target_lang_var,core.DEFAULT_TARGET_LANG),
@@ -10284,7 +10397,7 @@ class App(BaseTk):
                 "use_llm":bool(self._workspace_scalar(self.monitor_use_llm_var,True)),
                 "check_translation_mods":bool(self._workspace_scalar(self.monitor_check_translation_mods_var,True)),
                 "provider":self._workspace_scalar(self.monitor_provider_var,"Ollama"),
-                "url":self._workspace_scalar(self.monitor_url_var,""),
+                "url":_validate_endpoint_url_field(self, monitor=True, notify=False, restore_var=False)[0],
                 "model":self._workspace_scalar(self.monitor_model_var,""),
             },
             "translation_status":{
@@ -10389,6 +10502,12 @@ class App(BaseTk):
 
             m=data.get("models") or {}
             self.provider_var.set(m.get("provider",self.provider_var.get())); self.url_var.set(m.get("url",self.url_var.get())); self.model_var.set(m.get("model",self.model_var.get()))
+            try:
+                _valid_restored_url = core.validate_endpoint_url_for_save(self.url_var.get())
+                if _valid_restored_url:
+                    self._last_valid_url = _valid_restored_url
+            except ValueError:
+                pass
             self.preset_var.set(m.get("preset",self.preset_var.get())); self.batch_var.set(max(1,int(m.get("batch",self.batch_var.get()) or 40))); self.workers_var.set(max(1,int(m.get("workers",self.workers_var.get()) or 1)))
             self.extra_rules_var.set(m.get("extra_rules", self.extra_rules_var.get()))
             self.normalize_spacing_var.set(bool(m.get("normalize_spacing",_normalize_spacing_enabled(self))))
@@ -10401,6 +10520,12 @@ class App(BaseTk):
             self.monitor_path_var.set(self.monitor_target_paths[0] if self.monitor_target_paths else "")
             self.monitor_interval_var.set(max(3,int(mon.get("interval",self.monitor_interval_var.get()) or 15))); self.monitor_use_llm_var.set(bool(mon.get("use_llm",self.monitor_use_llm_var.get())))
             self.monitor_check_translation_mods_var.set(bool(mon.get("check_translation_mods",self.monitor_check_translation_mods_var.get()))); self.monitor_provider_var.set(mon.get("provider",self.monitor_provider_var.get())); self.monitor_url_var.set(mon.get("url",self.monitor_url_var.get())); self.monitor_model_var.set(mon.get("model",self.monitor_model_var.get()))
+            try:
+                _valid_restored_mon = core.validate_endpoint_url_for_save(self.monitor_url_var.get())
+                if _valid_restored_mon:
+                    self._last_valid_monitor_url = _valid_restored_mon
+            except ValueError:
+                pass
             if self.monitor_target_paths: self.monitor_target_summary_var.set(i18n.t('u7.monitored_locations_previous_state_restored', count=len(self.monitor_target_paths)))
 
             st=data.get("translation_status") or {}
@@ -10486,11 +10611,16 @@ class App(BaseTk):
         # Worker checkpoints must not read Tk variables directly.
         if threading.current_thread() is not threading.main_thread():
             st=dict(getattr(self,"translation_start_settings",{}) or {})
-            return {"extra_rules":_session_extra_rules(self),"provider":st.get("provider",""),"url":st.get("url",""),"model":st.get("model",""),"preset":st.get("preset","CK3"),
+            try:
+                safe_url=core.validate_endpoint_url_for_save(st.get("url",""))
+            except ValueError:
+                safe_url=_fallback_valid_endpoint_url(self, monitor=False)
+            return {"extra_rules":_session_extra_rules(self),"provider":st.get("provider",""),"url":safe_url,"model":st.get("model",""),"preset":st.get("preset","CK3"),
                     "batch":st.get("batch",40),"workers":st.get("workers",1),"repair":st.get("repair",True),
                     "normalize_spacing":st.get("normalize_spacing", True),
                     "dual":st.get("dual",False),"autoqa":st.get("autoqa",True),"glossary":st.get("glossary") or str(DEFAULT_GLOSSARY)}
-        return {"provider":self.provider_var.get(),"url":self.url_var.get(),"model":self.model_var.get(),"preset":self.preset_var.get(),
+        safe_url, _ = _validate_endpoint_url_field(self, monitor=False, notify=False, restore_var=False)
+        return {"provider":self.provider_var.get(),"url":safe_url,"model":self.model_var.get(),"preset":self.preset_var.get(),
                 "batch":self.batch_var.get(),"workers":self.workers_var.get(),"repair":self.repair_var.get(),
                 "extra_rules":_session_extra_rules(self),
                 "normalize_spacing":_normalize_spacing_enabled(self),
@@ -10541,6 +10671,12 @@ class App(BaseTk):
         }
         if checkpoint is not None:
             data["checkpoint"]=checkpoint
+        settings_obj=data.get("settings")
+        if isinstance(settings_obj, dict) and isinstance(settings_obj.get("url"), str):
+            try:
+                settings_obj["url"]=core.validate_endpoint_url_for_save(settings_obj["url"])
+            except ValueError:
+                settings_obj["url"]=_fallback_valid_endpoint_url(self, monitor=False)
         data=_sanitize_persisted_secrets(data)
         core.save_json(SESSION_PATH,data)
         core.save_json(RESUME_STATE_PATH,data)
@@ -10554,9 +10690,14 @@ class App(BaseTk):
         # 手動保存は次回起動時の強制復元対象にはしない。終了時保存だけ明示的にTrueを渡す。
         if restore_on_launch is None:
             restore_on_launch=bool(active)
+        if not active and not restore_on_launch:
+            _, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+            if not ok:
+                return False
         self._write_session_file(active=active,restore_on_launch=restore_on_launch)
         if not active:
             self.progress_text.set(i18n.t('p0.session_saved', RESUME_STATE_PATH=RESUME_STATE_PATH))
+        return True
 
     def _checkpoint(self,payload):
         self._write_session_file(active=True,restore_on_launch=True,checkpoint=payload)
@@ -10609,6 +10750,12 @@ class App(BaseTk):
         self.current_queue_index=max(0,int(data.get("queue_index",0) or 0))
         s=data.get("settings",{})
         self.provider_var.set(s.get("provider",self.provider_var.get())); self.url_var.set(s.get("url",self.url_var.get())); self.model_var.set(s.get("model",self.model_var.get())); self.preset_var.set(s.get("preset",self.preset_var.get()))
+        try:
+            _valid_session_url = core.validate_endpoint_url_for_save(self.url_var.get())
+            if _valid_session_url:
+                self._last_valid_url = _valid_session_url
+        except ValueError:
+            pass
         self.extra_rules_var.set(s.get("extra_rules", self.extra_rules_var.get()))
         self.normalize_spacing_var.set(bool(s.get("normalize_spacing", True)))
         self.batch_var.set(s.get("batch",40)); self.workers_var.set(s.get("workers",1)); self.repair_var.set(s.get("repair",True)); self.dual_var.set(s.get("dual",False)); self.autoqa_var.set(s.get("autoqa",True)); self.glossary_path_var.set(s.get("glossary",str(DEFAULT_GLOSSARY)))
@@ -10743,7 +10890,10 @@ class App(BaseTk):
     def _begin_llm_preflight(self, context, callback):
         if self.llm_preflight_thread is not None:
             messagebox.showinfo(APP_NAME,i18n.t('u5.connection_check_busy')); return False
-        provider=self.provider_var.get(); url=self.url_var.get().strip() or core.default_url_for_provider(provider)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        if not ok:
+            return False
+        provider=self.provider_var.get(); url=safe_url or core.default_url_for_provider(provider)
         self._llm_preflight_request={"context":context,"callback":callback,"provider":provider,"url":url,
                                      "model":self.model_var.get().strip(),"api_key":self.api_key_var.get().strip()}
         self._launch_llm_preflight(); return True

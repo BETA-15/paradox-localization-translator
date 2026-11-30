@@ -340,4 +340,5 @@ STRINGS = {
     'u9.relation_union_gate.language': '종합 {target_name} 번역 합집합 기준: 후보 유효 키 합집합 일치율 {percent:.1f}% → PASS',
     'u9.api_key_control_chars': 'API 키에 줄바꿈이나 제어 문자가 포함되어 있습니다. 불필요한 줄바꿈을 제거하고 다시 설정해 주세요.',
     'u9.url_userinfo_not_allowed': '연결 URL의 호스트 부분에는 사용자 이름·비밀번호(user:pass@), % 로 인코딩한 @ 또는 :, 공백, 제어 문자를 넣을 수 없습니다. 키 인증은 API 키 입력란에 설정해 주세요. Basic 인증이 필요한 서버는 지원하지 않습니다.',
+    'u9.url_auth_not_allowed_on_save': 'URL 입력란에는 인증 정보(user:pass@)나 허용되지 않은 쿼리 매개변수를 저장할 수 없습니다. 인증 정보는 URL에 넣지 말고 API 키 입력란에 설정해 주세요. 이전의 유효한 값으로 되돌렸습니다.',
 }

@@ -364,6 +364,7 @@ SNAPSHOTS.extend([
     ["u9.relation_union_gate.language", "総合日本語訳集合ゲート: 候補有効キー和集合率 70.0% → PASS", {"target_name": "日本語", "percent": 70.0}],
     ["u9.api_key_control_chars", "API キーに改行や制御文字が含まれています。余分な改行を取り除いて設定し直してください。", {}],
     ["u9.url_userinfo_not_allowed", "接続先 URL のホスト部分に、ユーザー名・パスワード（user:pass@）、% で書いた @ や :、空白、制御文字は入れられません。キーによる認証は API キー欄に設定してください。Basic 認証が必要なサーバーには対応していません。", {}],
+    ["u9.url_auth_not_allowed_on_save", "URL 欄に認証情報（user:pass@）や許可されていないクエリパラメータは保存できません。認証情報は URL に入れず、API キー欄へ設定してください。直前の有効な値に戻しました。", {}],
 ])
 
 

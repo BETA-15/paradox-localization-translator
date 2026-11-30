@@ -340,4 +340,5 @@ STRINGS = {
     'u9.relation_union_gate.language': 'Kapsamlı {target_name} çeviri birleşim eşiği: aday etkin anahtar birleşimi kapsaması %{percent:.1f} → PASS',
     'u9.api_key_control_chars': 'API anahtarı satır sonu veya kontrol karakteri içeriyor. Fazla satır sonlarını kaldırıp yeniden ayarlayın.',
     'u9.url_userinfo_not_allowed': "Uç nokta URL'sinin ana makine bölümü kullanıcı adı veya parola (user:pass@), yüzde kodlamalı @ veya :, boşluk ya da kontrol karakteri içeremez. Anahtarla kimlik doğrulama için API anahtarı alanını kullanın. Basic kimlik doğrulaması gerektiren sunucular desteklenmez.",
+    'u9.url_auth_not_allowed_on_save': 'Kimlik doğrulama bilgileri (user:pass@) ve izin verilmeyen sorgu parametreleri URL alanına kaydedilemez. Kimlik bilgilerini URL içine yazmayın; API anahtarı alanına girin. Önceki geçerli değer geri yüklendi.',
 }

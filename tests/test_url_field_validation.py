@@ -99,6 +99,7 @@ def _build_state(tmp_path: Path, prev_url: str, prev_mon_url: str):
         close_action_var=_FakeVar("終了前に確認"),
         normal_input_var=_FakeVar(""),
         normal_output_var=_FakeVar(str(tmp_path / "out")),
+        chinese_target_lang_var=_FakeVar("japanese"),
         chinese_input_var=_FakeVar(""),
         chinese_output_var=_FakeVar(str(tmp_path / "out_zh")),
         review_src_var=_FakeVar(""),
@@ -124,6 +125,8 @@ def _build_state(tmp_path: Path, prev_url: str, prev_mon_url: str):
         current_queue_index=-1,
         chinese_queue_items=[],
         chinese_queue_index=-1,
+        _closing=False,
+        notebook=SimpleNamespace(index=lambda *_a: 0, select=lambda *_a: "", tab=lambda *_a: ""),
         worker=None,
         controller=None,
         llm_preflight_thread=None,
@@ -166,9 +169,11 @@ def test_core_validate_endpoint_url_for_save_rules():
         for bad_url in (
             "https://u:K30@api.example.invalid/v1",
             "u:K30@api.example.invalid/v1",
+            "//u:K30@api.example.invalid/v1",
             "http://u%3AK30%40api.example.invalid/v1",
             "https://api.example.invalid/v1?key=K31",
             "https://api.example.invalid/v1?model=x&token=K31",
+            "https://api.example.invalid/v1?model=x;key=K31",
             "api.example.invalid/v1?api_key=K31",
             "https://api.example.invalid/v1?K31",
         ):
