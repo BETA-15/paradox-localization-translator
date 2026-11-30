@@ -278,21 +278,21 @@ def test_all_five_persistence_paths_reject_bad_url_and_keep_previous_valid_value
     main.App.save_session(state, active=False)
     main.App._checkpoint(state, {"current_file": "a.yml"})
 
-    # 6. 翻訳開始・事前確認（通常・中国語）
+    # 6. 翻訳開始・事前確認（通常・中国語）: 拒否して止め、欄は書き換えず、どのファイルにも不正値を書かない
     state.url_var.set(bad_url)
     state.queue_items = [{"input": str(tmp_path / "ModA"), "output": str(tmp_path / "out" / "ModA")}]
     started = []
     monkeypatch.setattr(main.threading, "Thread", lambda *a, **kw: started.append((a, kw)) or SimpleNamespace(start=lambda: None))
+    err_before = len(shown_errors)
     main.App._start_normal_selected(state, [0], _llm_ready=False)
-    assert state.url_var.get() == prev_url
     assert started == []
-    state.url_var.set(bad_url)
+    assert len(shown_errors) > err_before and secret_token not in shown_errors[-1]
+    assert state.url_var.get() == bad_url
     main.App._start_normal_selected(state, [0], _llm_ready=True)
-    assert state.url_var.get() == prev_url
     assert started == []
-    state.url_var.set(bad_url)
+    assert state.url_var.get() == bad_url
     assert main.App._begin_llm_preflight(state, "ctx", lambda: None) is False
-    assert state.url_var.get() == prev_url
+    assert state.url_var.get() == bad_url
 
     # すべての書き込み履歴および最終ファイルに拒否値が一度も書かれていないこと
     for written_path, dumped in write_history:
@@ -856,3 +856,92 @@ def test_newly_created_files_and_unsaved_edits_never_write_rejected_url(
     assert json.loads(paths["prefs"].read_text(encoding="utf-8"))["translation_llm"]["url"] == core.default_url_for_provider("OpenAI")
     assert json.loads(paths["session"].read_text(encoding="utf-8"))["settings"]["url"] == core.default_url_for_provider("OpenAI")
     assert json.loads(paths["resume"].read_text(encoding="utf-8"))["settings"]["url"] == core.default_url_for_provider("OpenAI")
+
+
+def test_unmodified_focus_and_start_rejection_preserve_legacy_url_and_edits_restore_focus_in(
+    tmp_path, monkeypatch
+):
+    """R0985 4回目戻し (a)(b)(c): 未編集 FocusOut・開始/事前確認拒否で欄もディスクも変えず、別不正値編集は FocusIn 値へ戻す。"""
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    legacy_url = "https://u:K70@legacy-focus.example.invalid/v1?key=K70Q"
+    legacy_mon_url = "https://u:K71@legacy-mon-focus.example.invalid/v1?key=K71Q"
+    other_bad_url = "https://u:K72@other-bad.example.invalid/v1"
+    other_bad_mon_url = "https://other-bad-mon.example.invalid/v1?token=K73"
+
+    core.save_json(paths["workspace"], {
+        "schema_version": 3,
+        "saved_at_ns": 100,
+        "models": {"provider": "OpenAI", "url": legacy_url, "model": "m-old"},
+        "monitor": {"provider": "OpenAI", "url": legacy_mon_url, "model": "mon-old"},
+    })
+
+    state = _build_state(tmp_path, "http://localhost:11434", "http://localhost:11434")
+    state.monitor_path_var = _FakeVar("")
+    state.monitor_target_summary_var = _FakeVar("")
+    state.mod_status_search_var = _FakeVar("")
+    state.chinese_target_display_var = _FakeVar("日本語")
+    state._select_chinese_target_language = lambda: None
+    state._refresh_chinese_queue_tree = lambda: None
+    state._set_target_lang = lambda *_a, **_kw: None
+    state.after_idle = lambda *_a, **_kw: None
+    state.chinese_worker = None
+    state.queue_items = [{"input": str(tmp_path / "ModA"), "output": str(tmp_path / "out" / "ModA")}]
+    state.chinese_queue_items = [{"input": str(tmp_path / "ModZH"), "output": str(tmp_path / "out_zh" / "ModZH")}]
+
+    errors = []
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(msg))
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
+    started = []
+    monkeypatch.setattr(main.threading, "Thread", lambda *a, **kw: started.append((a, kw)) or SimpleNamespace(start=lambda: None))
+
+    main.App._restore_workspace_state(state)
+    assert state.url_var.get() == legacy_url
+    assert state.monitor_url_var.get() == legacy_mon_url
+
+    # (a) 欄に入って何もせず離れる（FocusIn -> FocusOut/Return）-> 検査せず欄・自動保存とも元のまま
+    main.App._on_translation_url_focus_in(state)
+    main.App._on_translation_url_commit(state)
+    main.App._on_monitor_url_focus_in(state)
+    main.App._on_monitor_url_commit(state)
+    assert errors == []
+    assert state.url_var.get() == legacy_url
+    assert state.monitor_url_var.get() == legacy_mon_url
+    main.App._workspace_autosave_tick(state)
+    ws_after_a = json.loads(paths["workspace"].read_text(encoding="utf-8"))
+    assert ws_after_a["models"]["url"] == legacy_url
+    assert ws_after_a["monitor"]["url"] == legacy_mon_url
+
+    # (b) 同じ状態で翻訳開始・事前確認 -> 拒否で止まる・欄の値もメモリも元のまま・自動保存も元のまま
+    last_before = state._last_valid_url
+    main.App._start_normal_selected(state, [0], _llm_ready=False)
+    main.App._start_normal_selected(state, [0], _llm_ready=True)
+    main.App._start_chinese_selected(state, [0], _llm_ready=True)
+    assert main.App._begin_llm_preflight(state, "ctx", lambda: None) is False
+    assert started == []
+    assert len(errors) >= 4
+    assert all("K70" not in msg for msg in errors)
+    assert state.url_var.get() == legacy_url
+    assert state._last_valid_url == last_before
+    main.App._workspace_autosave_tick(state)
+    ws_after_b = json.loads(paths["workspace"].read_text(encoding="utf-8"))
+    assert ws_after_b["models"]["url"] == legacy_url
+
+    # (c) 既存の不正値の欄に入って別の不正値に編集 -> 拒否 -> 欄は FocusIn 時の既存不正値に戻る -> 自動保存でディスク不変
+    main.App._on_translation_url_focus_in(state)
+    state.url_var.set(other_bad_url)
+    assert main.App._on_translation_url_commit(state)[1] is False
+    assert state.url_var.get() == legacy_url
+    assert "K72" not in errors[-1]
+
+    main.App._on_monitor_url_focus_in(state)
+    state.monitor_url_var.set(other_bad_mon_url)
+    assert main.App._on_monitor_url_commit(state)[1] is False
+    assert state.monitor_url_var.get() == legacy_mon_url
+    assert "K73" not in errors[-1]
+
+    main.App._workspace_autosave_tick(state)
+    ws_text = paths["workspace"].read_text(encoding="utf-8")
+    assert "K72" not in ws_text and "K73" not in ws_text
+    ws_after_c = json.loads(ws_text)
+    assert ws_after_c["models"]["url"] == legacy_url
+    assert ws_after_c["monitor"]["url"] == legacy_mon_url
