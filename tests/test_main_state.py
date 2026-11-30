@@ -1571,6 +1571,83 @@ def test_collect_error_logs_sanitizes_nested_secrets_in_session_and_resume_zip(t
             assert rt["model"] == "model-x"
 
 
+def test_collect_error_logs_redacts_schemeless_fragment_and_unparseable_urls(tmp_path, monkeypatch):
+    """R0960 B2: 診断 ZIP の URL 欄でスキーム省略・fragment・解析不能を伏せ、ホストとパスを残す。"""
+    paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
+    diag_root = tmp_path / "logs" / "診断"
+    log_root = tmp_path / "logs"
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "DIAGNOSTIC_LOG_ROOT", diag_root)
+    monkeypatch.setattr(main, "LOG_ROOT", log_root)
+
+    class _FixedDateTime(main.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 30, 18, 25, 0, tzinfo=tz)
+
+    monkeypatch.setattr(main, "datetime", _FixedDateTime)
+    notices = []
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda _t, msg: notices.append(msg))
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(("showerror", msg, "")))
+
+    schemeless_url = "user:pw@host/v1?key=sk-FAKE-TEST&model=x"
+    fragment_url = "https://user:pw@host:8443/v1?key=sk-FAKE-TEST&model=x#access_token=sk-FAKE-TEST-FRAG"
+    unparseable_ipv6 = "https://user:pw@[::1:bad/v1?key=sk-FAKE-TEST"
+    unparseable_port = "http://user:pw@host:badport/v1?key=sk-FAKE-TEST"
+    payload = {
+        "schema_version": 1,
+        "saved_at_ns": 10_000,
+        "settings": {"provider": "OpenAI", "model": "model-x", "url": schemeless_url},
+        "checkpoint": {
+            "current_file": "events_l_english.yml",
+            "endpoint_url": fragment_url,
+            "base_url": unparseable_ipv6,
+            "proxy_url": unparseable_port,
+        },
+    }
+    main.core.save_json(paths["session"], payload)
+    main.core.save_json(paths["resume"], payload)
+
+    state = SimpleNamespace(
+        ui_language="japanese",
+        provider_var=FakeVar("OpenAI"),
+        model_var=FakeVar("model-x"),
+        monitor_provider_var=FakeVar("Ollama"),
+        monitor_model_var=FakeVar(""),
+    )
+    main.App.collect_error_logs(state)
+
+    assert errors == []
+    assert notices
+    expected_zip = diag_root / "ParadoxLocalizationTranslator_diagnostics_20261130_182500.zip"
+    assert expected_zip.exists()
+    with zipfile.ZipFile(expected_zip, "r") as zf:
+        for member in ("session_sanitized.json", "resume_state_sanitized.json"):
+            text = zf.read(member).decode("utf-8")
+            assert "sk-FAKE-TEST" not in text
+            assert "pw" not in text
+            assert "access_token" not in text
+            parsed = json.loads(text)
+            # (a) スキーム省略：ホスト・パス・非秘密クエリを残し、userinfo と秘密クエリを除去/伏せ字
+            assert parsed["settings"]["url"].startswith("host/v1?")
+            assert "model=x" in parsed["settings"]["url"]
+            assert "@" not in parsed["settings"]["url"]
+            # (b) fragment 付き：スキーム・ホスト・ポート・パス・非秘密クエリを残し、userinfo と fragment を落とす
+            assert parsed["checkpoint"]["endpoint_url"].startswith("https://host:8443/v1?")
+            assert "model=x" in parsed["checkpoint"]["endpoint_url"]
+            assert "#" not in parsed["checkpoint"]["endpoint_url"]
+            assert "@" not in parsed["checkpoint"]["endpoint_url"]
+            # (c) 解析不能：元の値を出さず固定の伏せ字文字列にする
+            assert parsed["checkpoint"]["base_url"] == "[REDACTED_URL]"
+            assert parsed["checkpoint"]["proxy_url"] == "[REDACTED_URL]"
+            # URL 以外の通常文字列は変えない
+            assert parsed["checkpoint"]["current_file"] == "events_l_english.yml"
+
+    # 元の session.json / resume_state.json の settings.url は変更されない。
+    for persisted in (paths["session"], paths["resume"]):
+        assert json.loads(persisted.read_text(encoding="utf-8"))["settings"]["url"] == schemeless_url
+
+
 def test_startup_scrub_removes_persisted_secrets_without_touching_clean_files(tmp_path, monkeypatch):
     """R0960 C: 起動時の掃除（実 App.__init__ 経路）で既存 session/resume の秘密を除去し、saved_at_ns・queue を保ち、無害ファイルは書込0回。"""
     paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
