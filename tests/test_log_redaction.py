@@ -1182,3 +1182,172 @@ def test_userinfo_scan_matches_original_unbounded_patterns():
         changed += expected != sample
     # 試験が空振りでないこと（伏せる例も変えない例も十分に含む）
     assert 500 < changed < len(samples) - 500
+
+
+def test_checkpoint_file_error_redacts_secrets_and_keeps_plain_error(tmp_path, monkeypatch):
+    """Fable 監査6 (a)(c): checkpoint の例外文が保存前に伏せられ、秘密でない例外文は読める形で残る。"""
+    import socket
+
+    _isolate_log_paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("unexpected network socket")),
+    )
+
+    mod_dir = tmp_path / "ModCheckpoint" / "localization" / "english"
+    out_dir = tmp_path / "out_checkpoint"
+    mod_dir.mkdir(parents=True, exist_ok=True)
+    file_secret = mod_dir / "01_secret_l_english.yml"
+    file_plain = mod_dir / "02_plain_l_english.yml"
+    file_secret.write_text('l_english:\n k1:0 "Hello"\n', encoding="utf-8-sig")
+    file_plain.write_text('l_english:\n k2:0 "World"\n', encoding="utf-8-sig")
+
+    secret_exc_msg = (
+        "Request failed for https://user:pass@api.example.invalid/v1 "
+        "with Authorization: Bearer sk-test-DUMMY"
+    )
+    plain_exc_msg = "HTTP 504 gateway timeout on localization file"
+
+    def _failing_process_file(in_path, *_a, **_kw):
+        if Path(in_path).name == file_secret.name:
+            raise RuntimeError(secret_exc_msg)
+        raise RuntimeError(plain_exc_msg)
+
+    monkeypatch.setattr(core, "process_file", _failing_process_file)
+
+    state = SimpleNamespace(
+        workspace_revision=1,
+        queue_items=[{"input": str(tmp_path / "ModCheckpoint"), "output": str(out_dir)}],
+        current_queue_index=0,
+        _settings_dict=lambda: {"provider": "OpenAI", "model": "model-x", "url": "https://api.example.invalid/v1"},
+        _write_session_file=lambda **kw: main.App._write_session_file(state, **kw),
+    )
+
+    captured_checkpoints = []
+    captured_progress = []
+    persisted_snapshots = []
+
+    def _on_checkpoint(payload):
+        captured_checkpoints.append(dict(payload))
+        main.App._checkpoint(state, payload)
+        persisted_snapshots.append(
+            (
+                main.SESSION_PATH.read_text(encoding="utf-8"),
+                main.RESUME_STATE_PATH.read_text(encoding="utf-8"),
+            )
+        )
+
+    controller = core.TranslationController(
+        progress_callback=lambda p: captured_progress.append(dict(p)),
+        checkpoint_callback=_on_checkpoint,
+    )
+
+    core.run_translation(
+        tmp_path / "ModCheckpoint",
+        out_dir,
+        "https://api.example.invalid/v1",
+        "model-x",
+        "japanese",
+        workers=1,
+        batch_size=5,
+        auto_qa=False,
+        provider="OpenAI",
+        api_key="sk-test-DUMMY",
+        cache_path=tmp_path / "cache.json",
+        controller=controller,
+    )
+
+    assert len(captured_checkpoints) == 2
+    assert len(persisted_snapshots) == 2
+
+    # (a) 文中に Bearer / URL 認証を含む例外: checkpoint・session.json・resume_state.json に生値が残らない
+    secret_cp = captured_checkpoints[0]
+    secret_session_text, secret_resume_text = persisted_snapshots[0]
+    for text in (secret_cp["file_error"], secret_session_text, secret_resume_text):
+        assert "sk-test-DUMMY" not in text
+        assert "user:pass" not in text
+        assert "pass@" not in text
+    assert "[REDACTED]" in secret_cp["file_error"]
+    assert "api.example.invalid/v1" in secret_cp["file_error"]
+
+    # 画面通知（controller.notify）と同じ伏せ済み文が使われていること
+    file_error_events = [p for p in captured_progress if p.get("kind") == "file_error"]
+    assert len(file_error_events) == 2
+    assert secret_cp["file_error"] == file_error_events[0]["message"]
+
+    # (c) 対照: 秘密でない例外文は読める形で残る
+    plain_cp = captured_checkpoints[1]
+    plain_session_text, plain_resume_text = persisted_snapshots[1]
+    assert plain_cp["file_error"] == plain_exc_msg
+    assert json.loads(plain_session_text)["checkpoint"]["file_error"] == plain_exc_msg
+    assert json.loads(plain_resume_text)["checkpoint"]["file_error"] == plain_exc_msg
+
+
+def test_diagnostic_zip_redacts_all_string_values_in_legacy_session_and_resume(tmp_path, monkeypatch):
+    """Fable 監査6 (b)(c): 旧形式の session/resume（生値入り）の診断 ZIP で全文字列値を伏せ、非秘密文は残す。"""
+    import socket
+
+    paths = _isolate_log_paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("unexpected network socket")),
+    )
+
+    plain_exc_msg = "HTTP 504 gateway timeout on localization file"
+    legacy_payload = {
+        "schema_version": 1,
+        "saved_at_ns": 10_000,
+        "settings": {
+            "provider": "OpenAI",
+            "model": "model-x",
+            "url": "https://user:pass@api.example.invalid/v1?key=sk-test-DUMMY&model=x",
+        },
+        "queue": [
+            {
+                "input": "ModLegacy",
+                "last_error": "Proxy error via user:pass@proxy.example.invalid:8080/v1 with x-api-key: sk-test-DUMMY",
+                "plain_error": plain_exc_msg,
+            }
+        ],
+        "checkpoint": {
+            "current_file": "events_l_english.yml",
+            "file_error": (
+                "Request failed for https://user:pass@api.example.invalid/v1 "
+                "with Authorization: Bearer sk-test-DUMMY"
+            ),
+            "plain_error": plain_exc_msg,
+        },
+        "custom_notes": [
+            "ValueError: Invalid header value b'sk-test-DUMMY'",
+            "ordinary note without secrets",
+        ],
+    }
+    core.save_json(main.SESSION_PATH, legacy_payload)
+    core.save_json(main.RESUME_STATE_PATH, legacy_payload)
+    orig_session_text = main.SESSION_PATH.read_text(encoding="utf-8")
+    orig_resume_text = main.RESUME_STATE_PATH.read_text(encoding="utf-8")
+
+    diag_zip = _collect_diag_zip(paths, monkeypatch)
+    with zipfile.ZipFile(diag_zip, "r") as zf:
+        for member in ("session_sanitized.json", "resume_state_sanitized.json"):
+            text = zf.read(member).decode("utf-8")
+            assert "sk-test-DUMMY" not in text
+            assert "user:pass" not in text
+            assert "pass@" not in text
+            parsed = json.loads(text)
+            # 既知欄・未知欄・リスト要素すべて伏せ済み
+            assert "[REDACTED]" in parsed["checkpoint"]["file_error"]
+            assert "api.example.invalid/v1" in parsed["checkpoint"]["file_error"]
+            assert "[REDACTED]" in parsed["queue"][0]["last_error"]
+            assert "[REDACTED]" in parsed["custom_notes"][0]
+            # 対照: 秘密でない例外文・通常メモは読める形で残る
+            assert parsed["checkpoint"]["plain_error"] == plain_exc_msg
+            assert parsed["queue"][0]["plain_error"] == plain_exc_msg
+            assert parsed["custom_notes"][1] == "ordinary note without secrets"
+            assert parsed["settings"]["url"] == "https://api.example.invalid/v1?key=REDACTED&model=x"
+
+    # 元の session.json / resume_state.json は書き換えない
+    assert main.SESSION_PATH.read_text(encoding="utf-8") == orig_session_text
+    assert main.RESUME_STATE_PATH.read_text(encoding="utf-8") == orig_resume_text
