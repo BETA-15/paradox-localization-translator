@@ -590,3 +590,145 @@ def test_legacy_resume_decline_and_profile_bulk_resave_preserve_legacy_urls(tmp_
     profs_after_del = json.loads(paths["profiles"].read_text(encoding="utf-8"))
     assert profs_after_del["legacy_prof"]["url"] == legacy_prof_url
     assert "other_prof" not in profs_after_del
+
+
+def test_legacy_profile_save_as_new_name_is_rejected_while_resaving_same_name_keeps_it(
+    tmp_path, monkeypatch
+):
+    """R0985 2回目戻し (a): 旧プロフィール A を適用→別名 B 保存は拒否、A 再保存は A のまま。"""
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    prev_url = "https://prev.example.invalid/v1"
+    legacy_a_url = "https://u:K50@legacy-a.example.invalid/v1?key=K50Q"
+
+    core.save_json(paths["profiles"], {
+        "A": {
+            "label": "legacy A",
+            "provider": "OpenAI",
+            "url": legacy_a_url,
+            "model": "m-a",
+            "batch": 40,
+            "workers": 1,
+            "preset": "CK3",
+        }
+    })
+    state = _build_state(tmp_path, prev_url, prev_url)
+    state.model_profiles = core.load_json(paths["profiles"], {})
+    state._swap_api_key_for_provider = lambda: None
+    state.refresh_models = lambda: None
+    main._remember_loaded_profile_urls(state)
+
+    errors = []
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(msg))
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
+
+    # 旧プロフィール A を適用
+    assert main.App._apply_profile(state, "A") is True
+    assert state.url_var.get() == legacy_a_url
+
+    # 別名 B で保存すると拒否され、B に K50 が書かれない
+    answers = iter(["B", "copy of A"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *_a, **_kw: next(answers))
+    assert main.App.save_current_profile(state) is False
+    assert errors and "K50" not in errors[-1]
+    profs_after_b = json.loads(paths["profiles"].read_text(encoding="utf-8"))
+    assert "B" not in profs_after_b
+    assert profs_after_b["A"]["url"] == legacy_a_url
+
+    # A 適用後の自動保存・設定保存でも translation 欄へ K50 を漏らさない
+    assert main.App._apply_profile(state, "A") is True
+    main.App._workspace_autosave_tick(state)
+    assert "K50" not in paths["workspace"].read_text(encoding="utf-8")
+
+    # 同じ名前 A への再保存は A のまま保たれる
+    assert main.App._apply_profile(state, "A") is True
+    answers_a = iter(["A", "legacy A updated label"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *_a, **_kw: next(answers_a))
+    assert main.App.save_current_profile(state) is True
+    profs_after_a = json.loads(paths["profiles"].read_text(encoding="utf-8"))
+    assert profs_after_a["A"]["url"] == legacy_a_url
+    assert profs_after_a["A"]["label"] == "legacy A updated label"
+
+
+def test_data_root_switch_without_copy_does_not_leak_legacy_urls_to_new_root(
+    tmp_path, monkeypatch
+):
+    """R0985 2回目戻し (b): 保存先 X で旧値読込→コピー辞退で Y へ切替→Y に K が書かれず X は不変。"""
+    orig_root = main.DATA_ROOT
+    root_x = tmp_path / "root_x"
+    root_y = tmp_path / "root_y"
+    root_x.mkdir(parents=True, exist_ok=True)
+    root_y.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("unexpected network socket")),
+    )
+    monkeypatch.setattr(main, "_save_data_root_preference", lambda *_a, **_kw: None)
+    monkeypatch.setattr(main, "_organize_existing_logs", lambda *_a, **_kw: None)
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
+    monkeypatch.setattr(main.messagebox, "showerror", lambda *_a, **_kw: None)
+
+    legacy_url = "https://u:K51@rootx.example.invalid/v1?key=K51Q"
+    legacy_mon_url = "https://u:K52@rootx-mon.example.invalid/v1?key=K52Q"
+
+    try:
+        main._configure_data_root(root_x)
+        x_prefs = main.APP_PREFS_PATH
+        x_ws = main.WORKSPACE_STATE_PATH
+        core.save_json(x_prefs, {
+            "version": 2,
+            "translation_llm": {"provider": "OpenAI", "url": legacy_url, "model": "m"},
+            "monitor_llm": {"provider": "OpenAI", "url": legacy_mon_url, "model": "mon"},
+        })
+        core.save_json(x_ws, {
+            "schema_version": 3,
+            "saved_at_ns": 100,
+            "models": {"provider": "OpenAI", "url": legacy_url, "model": "m"},
+            "monitor": {"provider": "OpenAI", "url": legacy_mon_url, "model": "mon"},
+        })
+        x_prefs_before = x_prefs.read_text(encoding="utf-8")
+        x_ws_before = x_ws.read_text(encoding="utf-8")
+
+        state = _build_state(root_x, "http://localhost:11434", "http://localhost:11434")
+        state.app_preferences = core.load_json(x_prefs, {})
+        state.data_root_var = _FakeVar(str(root_x))
+        state.monitor_path_var = _FakeVar("")
+        state.monitor_target_summary_var = _FakeVar("")
+        state.mod_status_search_var = _FakeVar("")
+        state.chinese_target_display_var = _FakeVar("日本語")
+        state._select_chinese_target_language = lambda: None
+        state._refresh_chinese_queue_tree = lambda: None
+        state._set_target_lang = lambda *_a, **_kw: None
+        state.after_idle = lambda *_a, **_kw: None
+        state._restore_shared_mod_state_cache = lambda: None
+        state._restore_cached_mod_status = lambda: None
+        state._restore_diagnostic_state = lambda: None
+        state._refresh_backup_restore_entries = lambda: None
+
+        # X で不正な既存値を読み込む
+        main.App._restore_workspace_state(state)
+        assert state.url_var.get() == legacy_url
+        assert state.monitor_url_var.get() == legacy_mon_url
+
+        # コピーを辞退して保存先 Y へ切替
+        main.App._apply_data_root_change(state, str(root_x), str(root_y), False, "", [])
+        assert main.DATA_ROOT.resolve() == root_y.resolve()
+
+        # Y で自動保存・設定保存・セッション保存を実行
+        main.App._workspace_autosave_tick(state)
+        main.App._save_llm_preferences(state)
+        main.App._write_session_file(state, active=False, restore_on_launch=False)
+
+        # Y のどのファイルにも K51・K52 が書かれていないこと
+        y_files = list(root_y.rglob("*.json"))
+        assert y_files
+        for f in y_files:
+            content = f.read_text(encoding="utf-8")
+            assert "K51" not in content and "K52" not in content, f
+
+        # X のファイルは一切変わらないこと
+        assert x_prefs.read_text(encoding="utf-8") == x_prefs_before
+        assert x_ws.read_text(encoding="utf-8") == x_ws_before
+    finally:
+        main._configure_data_root(orig_root)
