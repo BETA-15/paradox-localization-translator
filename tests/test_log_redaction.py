@@ -778,3 +778,156 @@ def test_legacy_header_value_exceptions_hidden_in_zip_and_report_resave(tmp_path
     assert len(saved["attempts"]) == 2
     assert saved["attempts"][0]["file_errors"][1]["message"] == "Invalid header value [REDACTED]"
     assert saved["attempts"][0]["file_errors"][0]["file"] == "events_l_english.yml"
+
+
+_HV_KEYS = {
+    "plain": b"sk-ant-FAKE-HV2-A\nX",
+    "single": b"sk-ant-FAKE-HV2-A'FAKE-HV2-B\nX",
+    "double": b'sk-ant-FAKE-HV2-A"FAKE-HV2-B\rX',
+    "both": b"sk-ant-FAKE-HV2-A'FAKE-HV2-B\"FAKE-HV2-C\nX",
+    "backslash_end": b"sk-ant-FAKE-HV2-A\nFAKE-HV2-B\\",
+    "backslash_quote": b"sk-ant-FAKE-HV2-A\\'FAKE-HV2-B\\\"FAKE-HV2-C\n",
+}
+_HV_WRAPS = {
+    "raw": lambda msg: msg,
+    "json": lambda msg: json.dumps({"message": msg, "file": "a.yml"}, ensure_ascii=False),
+    "json_in_json": lambda msg: json.dumps({"line": json.dumps({"message": msg})}, ensure_ascii=False),
+    "py_repr": lambda msg: repr({"message": msg}),
+    "repr_in_json": lambda msg: json.dumps({"detail": repr(ValueError(msg))}, ensure_ascii=False),
+}
+
+
+@pytest.mark.parametrize("wrap", sorted(_HV_WRAPS))
+@pytest.mark.parametrize("key", sorted(_HV_KEYS))
+@pytest.mark.parametrize("as_bytes", [True, False])
+def test_exception_value_hidden_at_any_quoting_depth(key, wrap, as_bytes):
+    """値にエスケープされた引用符があっても、構造化ログのどの入れ子でも偽キーの断片が残らない。"""
+    value = _HV_KEYS[key] if as_bytes else _HV_KEYS[key].decode("ascii")
+    line = _HV_WRAPS[wrap]("Invalid header value %r" % (value,))
+    assert "FAKE-HV2" in line
+    once = core.redact_sensitive_text(line)
+    assert "FAKE-HV2" not in once
+    assert "Invalid header value [REDACTED]" in once
+    assert core.redact_sensitive_text(once) == once
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        # 境界がはっきりしている形は、同じ行の後続を残す（過剰に消さない対照）
+        ("Invalid header value b'sk-FAKE-HV2-A\\nX' / tail 'kept'", "Invalid header value [REDACTED] / tail 'kept'"),
+        (
+            '{"message": "Invalid header value b\'sk-FAKE-HV2-A\\\\nX\'", "file": "a.yml"}',
+            '{"message": "Invalid header value [REDACTED]", "file": "a.yml"}',
+        ),
+        (
+            '{"message": "Invalid header value b\\"sk-FAKE-HV2-A\'q\\\\nX\\"", "file": "a.yml"}',
+            '{"message": "Invalid header value [REDACTED]", "file": "a.yml"}',
+        ),
+        (
+            "Invalid header value b'sk-FAKE-HV2-A\\nX' / Invalid header value b'sk-FAKE-HV2-B\\nX' end",
+            "Invalid header value [REDACTED] / Invalid header value [REDACTED] end",
+        ),
+        # 境界が判断できない形（引用符の前の \ の数が開きと違う）は、論理行末まで伏せる
+        ("Invalid header value b'sk-FAKE-HV2-A\\'FAKE-HV2-B' tail\nnext 'line'", "Invalid header value [REDACTED]\nnext 'line'"),
+        (
+            '{"message": "Invalid header value b\\"sk-FAKE-HV2-A\\\\\\"FAKE-HV2-B\\"", "file": "a.yml"}\r\nnext',
+            '{"message": "Invalid header value [REDACTED]\r\nnext',
+        ),
+        # 論理行末は \r\n・\r・\n のどれでも同じ（閉じ引用符あり・なし）
+        ("Invalid header value b'sk-FAKE-HV2-A\\nX'\r\nnext 'line'\r\n", "Invalid header value [REDACTED]\r\nnext 'line'\r\n"),
+        ("Invalid header value b'sk-FAKE-HV2-A\\nX'\rnext 'line'\r", "Invalid header value [REDACTED]\rnext 'line'\r"),
+        ("Invalid header value b'sk-FAKE-HV2-A\r\nnext 'line'\r\n", "Invalid header value [REDACTED]\r\nnext 'line'\r\n"),
+        ("Invalid header value b'sk-FAKE-HV2-A\rnext 'line'\r", "Invalid header value [REDACTED]\rnext 'line'\r"),
+        ("Invalid header value b'sk-FAKE-HV2-A\nnext 'line'\n", "Invalid header value [REDACTED]\nnext 'line'\n"),
+        ("Invalid header value b'sk-FAKE-HV2-A\r", "Invalid header value [REDACTED]\r"),
+        ("Invalid header value 'sk-FAKE-HV2-A", "Invalid header value [REDACTED]"),
+        # 陰性対照：引用された値が続かない文と次の行は変えない
+        ("Invalid header value was reported\r\n'next line stays'\r\n", "Invalid header value was reported\r\n'next line stays'\r\n"),
+        ("Invalid header value\r'next line stays'", "Invalid header value\r'next line stays'"),
+        ("翻訳文 k1 'Hello'\r\nMod: C:\\Mods\\it's\\loc\r\n", "翻訳文 k1 'Hello'\r\nMod: C:\\Mods\\it's\\loc\r\n"),
+    ],
+)
+def test_exception_value_boundaries_and_logical_line_ends(text, expected):
+    assert core.redact_sensitive_text(text) == expected
+
+
+@pytest.mark.parametrize("eol", ["\r\n", "\r", "\n"])
+def test_legacy_exception_values_hidden_in_zip_and_report_for_any_line_ending(tmp_path, monkeypatch, eol):
+    """CRLF・CR だけの旧ログ（閉じ引用符あり・なし、エスケープ引用入り）でも ZIP 同梱と report 再保存で偽キーが残らない。"""
+    paths = _isolate_log_paths(tmp_path, monkeypatch)
+    both = "Invalid header value %r" % (_HV_KEYS["both"],)
+    lines = [
+        "old line 'ok'",
+        "ValueError: Invalid header value b'sk-ant-FAKE-HV2-CLOSED\\nX'",
+        "after closed 'stays'",
+        "ValueError: Invalid header value b'sk-ant-FAKE-HV2-OPEN",
+        "after open 'stays'",
+        "ValueError: " + both,
+        json.dumps({"message": both, "file": "a.yml"}, ensure_ascii=False),
+        "last line 'ok'",
+    ]
+    legacy_log = paths["error_root"] / "errors_20261129.log"
+    legacy_bytes = (eol.join(lines) + eol).encode("utf-8")
+    legacy_log.write_bytes(legacy_bytes)
+
+    diag_zip = _collect_diag_zip(paths, monkeypatch)
+    with zipfile.ZipFile(diag_zip, "r") as zf:
+        members = {name: zf.read(name).decode("utf-8") for name in zf.namelist()}
+    for name, content in members.items():
+        assert "FAKE-HV2" not in content, name
+    zipped = members["logs/エラー/errors_20261129.log"].split(eol)
+    assert len(zipped) == len(lines) + 1
+    assert zipped[0] == lines[0] and zipped[2] == lines[2] and zipped[4] == lines[4] and zipped[7] == lines[7]
+    assert zipped[1] == "ValueError: Invalid header value [REDACTED]"
+    assert zipped[3] == "ValueError: Invalid header value [REDACTED]"
+    assert legacy_log.read_bytes() == legacy_bytes
+
+    src_dir = tmp_path / "ModHV2" / "localization" / "english"
+    out_dir = tmp_path / "out_hv2"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "events_l_english.yml").write_text('l_english:\n k1:0 "Hello"\n', encoding="utf-8-sig")
+    messages = [
+        both,
+        f"Invalid header value b'sk-ant-FAKE-HV2-OPEN{eol}next 'stays'",
+        f"Invalid header value b'sk-ant-FAKE-HV2-CLOSED\\nX'{eol}next 'stays'",
+        json.dumps({"message": both}),
+    ]
+    legacy_errors = [{"file": "events_l_english.yml", "error_type": "ValueError", "message": m} for m in messages]
+    legacy_report = out_dir / "translation_error_report.json"
+    core.save_json(
+        legacy_report,
+        {
+            "generated_at": "2026-11-29T10:00:00+0900",
+            "input": str(tmp_path / "ModHV2"),
+            "output": str(out_dir),
+            "interrupted": False,
+            "encoding_recoveries": [],
+            "file_errors": legacy_errors,
+            "llm_failures": [],
+            "attempts": [{"generated_at": "2026-11-28T10:00:00+0900", "file_errors": legacy_errors, "llm_failures": []}],
+        },
+    )
+    assert "FAKE-HV2" in legacy_report.read_text(encoding="utf-8")
+    monkeypatch.setattr(core, "translate_batch", lambda _u, _m, jobs, *_a, **_kw: ["こんにちは" for _ in jobs])
+    result = core.run_translation(
+        tmp_path / "ModHV2",
+        out_dir,
+        "https://api.example.invalid/v1",
+        "model-x",
+        "japanese",
+        workers=1,
+        batch_size=5,
+        auto_qa=False,
+        provider="OpenAI",
+        api_key="sk-FAKE-OK",
+        cache_path=tmp_path / "cache_hv2.json",
+    )
+    assert Path(result["error_report"]) == legacy_report
+    saved_text = legacy_report.read_text(encoding="utf-8")
+    assert "FAKE-HV2" not in saved_text
+    saved = json.loads(saved_text)["attempts"][0]["file_errors"]
+    assert saved[0]["message"] == "Invalid header value [REDACTED]"
+    assert saved[1]["message"] == f"Invalid header value [REDACTED]{eol}next 'stays'"
+    assert saved[2]["message"] == f"Invalid header value [REDACTED]{eol}next 'stays'"
