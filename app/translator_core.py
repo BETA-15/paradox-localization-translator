@@ -990,9 +990,10 @@ _REDACT_BEARER_RE = re.compile(
 # 正規表現の置換ではなく下の `_redact_userinfo` で左から右へ走査して伏せる。`名前+区切り` を
 # 位置ごとに行末まで読み直す形の正規表現は、区切りの無い長い行で時間が長さの二乗になり、
 # 長さに上限を置くと長い名前を取りこぼすため。判定の規則は次の 2 つの正規表現と同じ：
-#   (?i)([a-z][a-z0-9+.-]*://)([^\s/@'"<>]+@)                              -> \1[REDACTED]@
+#   (?i)([a-z][a-z0-9+.-]*://)([^\s/?#@'"<>]+@)                            -> \1[REDACTED]@
 #   (?<![\w.:/-])([A-Za-z0-9._~%-]+):([^\s/@'"<>]+)@(HOST_TAIL)            -> [REDACTED]@\3
 _USERINFO_RUN_RE = re.compile(r"""[^\s/@'"<>]+""")
+_USERINFO_SCHEME_RUN_RE = re.compile(r"""[^\s/?#@'"<>]+""")
 _USERINFO_DELIMS = frozenset("/@'\"<>")
 _USERINFO_SCHEME_LETTER_RE = re.compile(r"(?i)[a-z]")
 _USERINFO_SCHEME_CHAR_RE = re.compile(r"(?i)[a-z0-9+.-]")
@@ -1009,7 +1010,7 @@ def _redact_scheme_userinfo(text: str) -> str:
     sep = text.find("://")
     while sep >= 0:
         nxt = sep + 3
-        run = _USERINFO_RUN_RE.match(text, nxt)
+        run = _USERINFO_SCHEME_RUN_RE.match(text, nxt)
         if run is not None and text.startswith("@", run.end()):
             # 方式名：`://` の直前に続く方式名の文字の中に、英字が 1 つあればよい。
             k = sep - 1
