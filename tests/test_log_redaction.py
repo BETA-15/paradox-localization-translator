@@ -430,3 +430,193 @@ def test_portless_userinfo_url_never_leaks_password(tmp_path, monkeypatch):
             content = zf.read(name).decode("utf-8", errors="replace")
             for pw in ("FAKE-URL-PW1", "FAKE-URL-PW2", "FAKE-URL-PW3"):
                 assert pw not in content
+
+
+def _write_log(path: Path, data: bytes) -> bytes:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    return data
+
+
+def test_diagnostic_zip_decodes_or_skips_logs_per_file(tmp_path, monkeypatch):
+    """停止1: UTF-16/BOM は復号して伏せ、NUL・不正バイト・巨大・読めないログは中身を入れず理由付きで見送る。"""
+    import os
+
+    paths = _isolate_log_paths(tmp_path, monkeypatch)
+    err = paths["error_root"]
+    assert getattr(main, "DIAGNOSTIC_LOG_MAX_BYTES", None) == 5 * 1024 * 1024
+    monkeypatch.setattr(main, "DIAGNOSTIC_LOG_MAX_BYTES", 400, raising=False)
+
+    originals = {}
+    # 陰性対照：普通の UTF-8 ログはそのまま入る
+    originals["plain.log"] = _write_log(err / "plain.log", "plain line ok\n翻訳文 k1 Hello\n".encode("utf-8"))
+    originals["bom8.log"] = _write_log(
+        err / "bom8.log", b"\xef\xbb\xbf" + "bom8 line ok\nx-api-key: sk-FAKE-BOM8\n".encode("utf-8")
+    )
+    for name, bom, enc in (("u16le.log", b"\xff\xfe", "utf-16-le"), ("u16be.log", b"\xfe\xff", "utf-16-be")):
+        originals[name] = _write_log(
+            err / name, bom + f"u16 line ok\nAuthorization: Bearer sk-FAKE-U16-{enc}\n".encode(enc)
+        )
+    originals["nul.log"] = _write_log(err / "nul.log", b"nul line\x00\x01 x-api-key: sk-FAKE-NUL\n")
+    # BOM 無しの UTF-16 は NUL を含むバイナリとして見送る
+    originals["u16nobom.log"] = _write_log(err / "u16nobom.log", "x-api-key: sk-FAKE-NOBOM\n".encode("utf-16-le"))
+    originals["badutf.log"] = _write_log(err / "badutf.log", b"bad \xe3\x28 x-api-key: sk-FAKE-BADUTF\n")
+    originals["big.log"] = _write_log(err / "big.log", b"x-api-key: sk-FAKE-BIG\n" + b"a" * 400)
+    originals["native_crash_reports/app.ips"] = _write_log(
+        err / "native_crash_reports" / "app.ips",
+        b'{"app_name":"ParadoxLocalizationTranslator"}\nips line ok\nAuthorization: Bearer sk-FAKE-IPS\n',
+    )
+    locked = err / "locked.log"
+    _write_log(locked, b"x-api-key: sk-FAKE-LOCKED\n")
+    os.chmod(locked, 0)
+    try:
+        if os.access(locked, os.R_OK):
+            pytest.skip("読めないファイルを作れない環境（root など）")
+        diag_zip = _collect_diag_zip(paths, monkeypatch)
+    finally:
+        os.chmod(locked, 0o600)
+
+    fakes = ("BOM8", "U16-utf-16-le", "U16-utf-16-be", "NUL", "NOBOM", "BADUTF", "BIG", "IPS", "LOCKED")
+    with zipfile.ZipFile(diag_zip, "r") as zf:
+        names = set(zf.namelist())
+        members = {name: zf.read(name) for name in names}
+    for name, data in members.items():
+        assert b"\x00" not in data, name
+        assert "\ufffd" not in data.decode("utf-8"), name
+        for fake in fakes:
+            secret = f"sk-FAKE-{fake}"
+            for enc in ("utf-8", "utf-16-le", "utf-16-be"):
+                assert secret.encode(enc) not in data, (name, secret, enc)
+
+    base = "logs/エラー/"
+    assert members[base + "plain.log"].decode("utf-8") == "plain line ok\n翻訳文 k1 Hello\n"
+    assert members[base + "bom8.log"].decode("utf-8") == "bom8 line ok\nx-api-key: [REDACTED]\n"
+    for name in ("u16le.log", "u16be.log"):
+        assert members[base + name].decode("utf-8") == "u16 line ok\nAuthorization: [REDACTED]\n"
+    ips_text = members[base + "native_crash_reports/app.ips"].decode("utf-8")
+    assert "ips line ok" in ips_text and "Authorization: [REDACTED]" in ips_text
+
+    skipped = json.loads(members["diagnostics.json"].decode("utf-8"))["skipped_logs"]
+    assert sorted((item["path"], item["reason"]) for item in skipped) == [
+        (base + "badutf.log", "undecodable"),
+        (base + "big.log", "too_large"),
+        (base + "locked.log", "unreadable"),
+        (base + "nul.log", "binary"),
+        (base + "u16nobom.log", "binary"),
+    ]
+    for path, _reason in ((item["path"], item["reason"]) for item in skipped):
+        assert path not in names
+
+    # 元のログは書き換えない
+    for name, data in originals.items():
+        assert (err / name).read_bytes() == data
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "http://user%3AFAKE-ENC-PW%40host/v1",
+        "http://user%3aFAKE-ENC-PW%40host:8080/v1",
+        "http://FAKE-ENC-PW%40host/v1",
+        "user%3AFAKE-ENC-PW%40host/v1",
+        "http://user:FAKE-ENC-PW@host/v1",
+        "http://host%3A8080/v1",
+        "http://ho st:8080/v1",
+        "http://ho\tst:8080/v1",
+        "http://ho%0Ast:8080/v1",
+        "http://ho%20st:8080/v1",
+        "http://ho\x7fst:8080/v1",
+    ],
+)
+def test_base_url_rejects_authority_as_transport_decodes_it(bad_url, monkeypatch):
+    """停止2: urllib の Request が復号して使うホスト表現で判定し、%40・%3A・空白・制御文字を固定文で拒否する。"""
+    import socket
+
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("unexpected network socket")),
+    )
+    expected = core.i18n.t("u9.url_userinfo_not_allowed")
+    for call in (
+        lambda: core._base_url_for_provider("OpenAI", bad_url),
+        lambda: core.list_models("OpenAI", bad_url, timeout=2, api_key="sk-FAKE-OK"),
+    ):
+        with pytest.raises(ValueError) as exc_info:
+            call()
+        assert str(exc_info.value) == expected
+        assert "FAKE-ENC-PW" not in str(exc_info.value)
+
+
+def test_base_url_keeps_ordinary_urls():
+    """停止2の陰性対照: 普通の接続先はそのまま通り、通信層のホストにも '@' が現れない。"""
+    import urllib.request
+
+    for provider, url, expected in (
+        ("Ollama", "http://localhost:11434", "http://localhost:11434"),
+        ("Ollama", "localhost:11434/v1", "http://localhost:11434"),
+        ("OpenAI", "https://api.openai.com/v1", "https://api.openai.com/v1"),
+        ("OpenAI", "http://127.0.0.1:1234/v1", "http://127.0.0.1:1234/v1"),
+        ("OpenAI", "http://[::1]:1234/v1", "http://[::1]:1234/v1"),
+        ("OpenAI", "https://api.example.invalid/v1/a%40b%3Ac", "https://api.example.invalid/v1/a%40b%3Ac"),
+    ):
+        base = core._base_url_for_provider(provider, url)
+        assert base == expected
+        assert "@" not in urllib.request.Request(base).host
+
+
+def test_url_userinfo_message_explains_basic_auth_is_unsupported():
+    message = core.i18n.t_lang("japanese", "u9.url_userinfo_not_allowed")
+    assert "API キー欄" in message
+    assert "Basic 認証" in message and "対応していません" in message
+
+
+@pytest.mark.parametrize(
+    "harmless",
+    [
+        "authorization の設定を確認してください",
+        "Authorization ヘッダーの説明: 値は API キー欄から作られます",
+        "Authorization: 設定画面を確認してください",
+        "API_KEY: 未設定です",
+        "the authorization: header was rejected by the server",
+        "see api-key: settings screen",
+        "C:/Mods/authorization=mod/localization/english/events_l_english.yml",
+        "/Users/someone/Mods/api_key=notes/readme.txt",
+        ' k1:0 "The authorization: sealed by the king"',
+        "x-api-key:\nnext line stays",
+        "x-goog-api-key=\nnext line stays",
+        "Authorization:\n翻訳文 k1 Hello",
+        "api_key=\nnext line stays",
+        "'Authorization': \n'next line stays'",
+        "nonnumeric port:\nfoo@bar",
+    ],
+)
+def test_redaction_keeps_harmless_text_and_stays_within_line(harmless):
+    """伏せ字の過剰: 説明文・Mod パス・翻訳文・値が空のヘッダー行の次行は変えない。"""
+    assert core.redact_sensitive_text(harmless) == harmless
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("Authorization: Bearer sk-FAKE-R1", "Authorization: [REDACTED]"),
+        ("detail Authorization: Bearer sk-FAKE-R2 tail", "detail Authorization: [REDACTED] tail"),
+        ("detail Authorization: Basic FAKEBASIC0123 tail", "detail Authorization: [REDACTED] tail"),
+        ("Authorization: sk-FAKE-R3", "Authorization: [REDACTED]"),
+        ("  api_key: sk-FAKE-R4", "  api_key: [REDACTED]"),
+        ("Error (api_key=sk-FAKE-R5)", "Error (api_key=[REDACTED])"),
+        ("GET /v1?api_key=sk-FAKE-R6", "GET /v1?api_key=[REDACTED]"),
+        ("{'Authorization': 'Bearer sk-FAKE-R7'}", "{'Authorization': '[REDACTED]'}"),
+        ('{"api-key": "sk-FAKE-R8"}', '{"api-key": "[REDACTED]"}'),
+        ("{'Proxy-Authorization': sk-FAKE-R9}", "{'Proxy-Authorization': [REDACTED]}"),
+        ("sent x-api-key: sk-FAKE-R10 ok", "sent x-api-key: [REDACTED] ok"),
+        ("sent x-goog-api-key=sk-FAKE-R11 ok", "sent x-goog-api-key=[REDACTED] ok"),
+        ("Invalid header value b'Bearer sk-FAKE-R12\\nT'", "Invalid header value b'Bearer [REDACTED]'"),
+        ("https://alice:FAKE-R13@api.example.invalid/v1", "https://[REDACTED]@api.example.invalid/v1"),
+        ("nonnumeric port: 'FAKE-R14@host'", "nonnumeric port: '[REDACTED]@host'"),
+        ("x-api-key:\nx-api-key: sk-FAKE-R15", "x-api-key:\nx-api-key: [REDACTED]"),
+    ],
+)
+def test_redaction_still_hides_header_shaped_secrets(text, expected):
+    """伏せ字の過剰の対照: ヘッダーの形・Bearer・URL userinfo・nonnumeric port は従来どおり伏せる。"""
+    assert core.redact_sensitive_text(text) == expected
