@@ -620,3 +620,42 @@ def test_redaction_keeps_harmless_text_and_stays_within_line(harmless):
 def test_redaction_still_hides_header_shaped_secrets(text, expected):
     """伏せ字の過剰の対照: ヘッダーの形・Bearer・URL userinfo・nonnumeric port は従来どおり伏せる。"""
     assert core.redact_sensitive_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Authorization: Bearer sk-FAKE-I1",
+        "detail Authorization: Basic FAKEBASIC0123 tail",
+        "x-api-key: Bearer sk-FAKE-I2",
+        "Invalid header value b'Bearer sk-FAKE-I3\\nT' / api_key=sk-FAKE-I4",
+        "{'Authorization': 'Bearer sk-FAKE-I5'}",
+        "ERROR Authorization: Bearer [REDACTED]",
+        "Authorization: Bearer [REDACTED]",
+        "x-api-key: Bearer [REDACTED]",
+        "ERROR api_key=Bearer [REDACTED]",
+    ],
+)
+def test_redaction_is_idempotent(text):
+    """record_error で伏せたログを診断 ZIP でもう一度伏せても、伏せ字が崩れない。"""
+    once = core.redact_sensitive_text(text)
+    assert "sk-FAKE" not in once and "FAKEBASIC" not in once
+    assert "[REDACTED]]" not in once
+    assert core.redact_sensitive_text(once) == once
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("ERROR Authorization: sk-FAKE-0123456789abcdef tail", "ERROR Authorization: [REDACTED] tail"),
+        ("2026-11-30 20:30:00 api_key: sk-FAKE-0123456789abcdef", "2026-11-30 20:30:00 api_key: [REDACTED]"),
+        ("detail: api-key = FAKEAIza0123456789_abcdefg", "detail: api-key = [REDACTED]"),
+        # 陰性対照：行の途中でも、短い語や記号・数字の無い語は鍵らしくないので変えない
+        ("the authorization: header was rejected", "the authorization: header was rejected"),
+        ("the authorization: internationalization", "the authorization: internationalization"),
+        ("see api-key: settings screen", "see api-key: settings screen"),
+    ],
+)
+def test_redaction_hides_token_like_values_after_general_names_mid_line(text, expected):
+    """行の途中の `Name: value` でも、値が鍵らしい形（16 字以上で数字・-・_ を含む）なら伏せる。"""
+    assert core.redact_sensitive_text(text) == expected
