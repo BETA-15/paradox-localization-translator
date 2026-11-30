@@ -1351,3 +1351,140 @@ def test_diagnostic_zip_redacts_all_string_values_in_legacy_session_and_resume(t
     # 元の session.json / resume_state.json は書き換えない
     assert main.SESSION_PATH.read_text(encoding="utf-8") == orig_session_text
     assert main.RESUME_STATE_PATH.read_text(encoding="utf-8") == orig_resume_text
+
+
+def test_inline_url_query_redacted_across_checkpoint_zip_and_record_error(tmp_path, monkeypatch):
+    """監査6 戻し対応: 文中URLのクエリ値は許可リスト(model/api_version)以外を REDACTED にし、checkpoint・診断ZIP・record_error で一貫させる。"""
+    import socket
+
+    paths = _isolate_log_paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        socket,
+        "create_connection",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("unexpected network socket")),
+    )
+
+    plain_msg = "plain text key=keep-me & not a url"
+    inline_query_exc = (
+        "request failed: https://h/v1?key=sk-test-DUMMY&api-key=sk-test-DUMMY-2"
+        "&model=x&api-version=2024-01-01#access_token=sk-test-DUMMY-FRAG"
+    )
+
+    # 1. checkpoint 両ファイル（session.json / resume_state.json）
+    mod_dir = tmp_path / "ModInlineQuery" / "localization" / "english"
+    out_dir = tmp_path / "out_inline_query"
+    mod_dir.mkdir(parents=True, exist_ok=True)
+    file_query = mod_dir / "01_query_l_english.yml"
+    file_plain = mod_dir / "02_plain_l_english.yml"
+    file_query.write_text('l_english:\n k1:0 "Hello"\n', encoding="utf-8-sig")
+    file_plain.write_text('l_english:\n k2:0 "World"\n', encoding="utf-8-sig")
+
+    def _failing_process_file(in_path, *_a, **_kw):
+        if Path(in_path).name == file_query.name:
+            raise RuntimeError(inline_query_exc)
+        raise RuntimeError(plain_msg)
+
+    monkeypatch.setattr(core, "process_file", _failing_process_file)
+
+    state = SimpleNamespace(
+        workspace_revision=1,
+        queue_items=[{"input": str(tmp_path / "ModInlineQuery"), "output": str(out_dir)}],
+        current_queue_index=0,
+        _settings_dict=lambda: {"provider": "OpenAI", "model": "model-x", "url": "https://api.example.invalid/v1"},
+        _write_session_file=lambda **kw: main.App._write_session_file(state, **kw),
+    )
+
+    persisted_snapshots = []
+
+    def _on_checkpoint(payload):
+        main.App._checkpoint(state, payload)
+        persisted_snapshots.append(
+            (
+                main.SESSION_PATH.read_text(encoding="utf-8"),
+                main.RESUME_STATE_PATH.read_text(encoding="utf-8"),
+            )
+        )
+
+    controller = core.TranslationController(checkpoint_callback=_on_checkpoint)
+    core.run_translation(
+        tmp_path / "ModInlineQuery",
+        out_dir,
+        "https://api.example.invalid/v1",
+        "model-x",
+        "japanese",
+        workers=1,
+        batch_size=5,
+        auto_qa=False,
+        provider="OpenAI",
+        api_key="sk-test-DUMMY",
+        cache_path=tmp_path / "cache.json",
+        controller=controller,
+    )
+
+    assert len(persisted_snapshots) == 2
+    for snap_text in persisted_snapshots[0]:
+        assert "sk-test-DUMMY" not in snap_text
+        cp_err = json.loads(snap_text)["checkpoint"]["file_error"]
+        assert "key=REDACTED" in cp_err
+        assert "api-key=REDACTED" in cp_err
+        assert "model=x" in cp_err
+        assert "api-version=2024-01-01" in cp_err
+        assert "access_token" not in cp_err
+    for snap_text in persisted_snapshots[1]:
+        assert json.loads(snap_text)["checkpoint"]["file_error"] == plain_msg
+
+    # 2. record_error ログ
+    main.record_error(
+        "inline query test",
+        detail=(
+            "request failed (https://h/v1?token=sk-test-DUMMY&api_version=2024-02-01&model=gpt-test)\n"
+            + plain_msg
+        ),
+    )
+    err_log = (paths["error_root"] / "errors_20261130.log").read_text(encoding="utf-8")
+    assert "sk-test-DUMMY" not in err_log
+    assert "token=REDACTED" in err_log
+    assert "api_version=2024-02-01" in err_log
+    assert "model=gpt-test)" in err_log
+    assert plain_msg in err_log
+
+    # 3. 旧形式の session.json / resume_state.json から作った診断 ZIP
+    legacy_payload = {
+        "schema_version": 1,
+        "saved_at_ns": 20_000,
+        "checkpoint": {
+            "file_error": (
+                "request failed: https://h/v1?key=sk-test-DUMMY&api-key=sk-test-DUMMY-2"
+                "&model=x&api_version=2024-02-01"
+            ),
+            "plain_note": plain_msg,
+        },
+        "custom_note": "See https://h/v1?model=x authorization: note about auth",
+    }
+    core.save_json(main.SESSION_PATH, legacy_payload)
+    core.save_json(main.RESUME_STATE_PATH, legacy_payload)
+
+    diag_zip = _collect_diag_zip(paths, monkeypatch)
+    with zipfile.ZipFile(diag_zip, "r") as zf:
+        for member in ("session_sanitized.json", "resume_state_sanitized.json"):
+            text = zf.read(member).decode("utf-8")
+            assert "sk-test-DUMMY" not in text
+            parsed = json.loads(text)
+            cp_err = parsed["checkpoint"]["file_error"]
+            assert "key=REDACTED" in cp_err
+            assert "api-key=REDACTED" in cp_err
+            assert "model=x" in cp_err
+            assert "api_version=2024-02-01" in cp_err
+            assert parsed["checkpoint"]["plain_note"] == plain_msg
+            # URL 後ろの無害な行途中テキストは壊さない
+            assert parsed["custom_note"] == "See https://h/v1?model=x authorization: note about auth"
+
+    # 4. 冪等性と許可リスト一元化
+    once = core.redact_sensitive_text(inline_query_exc)
+    assert core.redact_sensitive_text(once) == once
+    assert core.redact_sensitive_text(plain_msg) == plain_msg
+    assert hasattr(core, "SAFE_DIAGNOSTIC_URL_QUERY_KEYS")
+    assert hasattr(core, "is_safe_diagnostic_query_param")
+    assert main._is_safe_diagnostic_query_param("model") is True
+    assert main._is_safe_diagnostic_query_param("api-version") is True
+    assert main._is_safe_diagnostic_query_param("key") is False
