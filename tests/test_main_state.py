@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import queue
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1434,3 +1435,245 @@ def test_session_fallback_respects_saved_at_ns_and_declining_prevents_reoffer(tm
     assert len(no_calls) == 1
     assert main.App._load_resume_candidate(state) == ({}, None)
     assert errors == []
+
+
+def test_process_file_checkpoint_excludes_api_key_and_term_meta(tmp_path, monkeypatch):
+    """R0960 A: process_file の checkpoint と保存される session/resume に API キーや term_meta が残らない。"""
+    paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.time, "time_ns", lambda: 5_000_000_000)
+
+    src = tmp_path / "ModSecret" / "events_l_english.yml"
+    out = tmp_path / "output" / "events_l_japanese.yml"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    src.write_text('l_english:\n k1:0 "Hail the King"\n', encoding="utf-8-sig")
+
+    state = _session_stub(tmp_path, running=True)
+    state.queue_items = [{"input": str(src), "output": str(out), "status": main.status_value("translating")}]
+    state.translation_start_settings = {
+        "provider": "OpenAI", "url": "https://api.example.invalid/v1", "model": "model-x",
+        "preset": "CK3", "batch": 10, "workers": 1, "repair": True,
+        "normalize_spacing": True, "dual": False, "autoqa": False, "extra_rules": "",
+    }
+    captured = []
+
+    def on_checkpoint(payload):
+        captured.append(payload)
+        main.App._checkpoint(state, payload)
+
+    controller = main.core.TranslationController(checkpoint_callback=on_checkpoint)
+    controller.update_runtime_settings(
+        provider="OpenAI", url="https://api.example.invalid/v1", model="model-x",
+        api_key="sk-FAKE-TEST", preset="CK3", batch_size=10, workers=1, dual_source=False,
+    )
+    monkeypatch.setattr(main.core, "translate_batch", lambda _u, _m, jobs, *_a, **_kw: ["王万歳" for _ in jobs])
+
+    main.core.process_file(
+        src, out, "https://api.example.invalid/v1", "model-x", "japanese", {}, 1, False, 10,
+        controller=controller, glossary={"King": "王"}, preset="CK3", dual_source=False,
+        cache_file=None, provider="OpenAI", api_key="sk-FAKE-TEST",
+        term_meta={"King": {"kind": "proper"}},
+    )
+
+    assert captured
+    runtime = captured[-1]["runtime_settings"]
+    assert set(runtime) == {"provider", "model", "url", "preset", "dual_source", "batch_size", "workers"}
+    assert "api_key" not in runtime
+    assert "term_meta" not in runtime
+    assert "glossary" not in runtime
+    assert "sk-FAKE-TEST" not in json.dumps(captured[-1], ensure_ascii=False)
+    for persisted in (paths["session"], paths["resume"]):
+        raw = persisted.read_text(encoding="utf-8")
+        assert "sk-FAKE-TEST" not in raw
+        assert '"api_key"' not in raw
+        assert '"term_meta"' not in raw
+    assert errors == []
+
+
+def test_collect_error_logs_sanitizes_nested_secrets_in_session_and_resume_zip(tmp_path, monkeypatch):
+    """R0960 B: 診断 ZIP の session_sanitized.json と resume_state_sanitized.json から入れ子の秘密を除去する。"""
+    paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
+    diag_root = tmp_path / "logs" / "診断"
+    log_root = tmp_path / "logs"
+    monkeypatch.setattr(main, "DATA_ROOT", tmp_path)
+    monkeypatch.setattr(main, "DIAGNOSTIC_LOG_ROOT", diag_root)
+    monkeypatch.setattr(main, "LOG_ROOT", log_root)
+
+    class _FixedDateTime(main.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 30, 18, 0, 0, tzinfo=tz)
+
+    monkeypatch.setattr(main, "datetime", _FixedDateTime)
+    notices = []
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda _t, msg: notices.append(msg))
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(("showerror", msg, "")))
+
+    dirty_payload = {
+        "schema_version": 1,
+        "saved_at_ns": 10_000,
+        "api_key": "sk-FAKE-TEST-TOP",
+        "settings": {"provider": "OpenAI", "model": "model-x"},
+        "checkpoint": {
+            "current_file": "events_l_english.yml",
+            "runtime_settings": {
+                "provider": "OpenAI",
+                "model": "model-x",
+                "api_key": "sk-FAKE-TEST",
+                "authorization": "Bearer sk-FAKE-TEST-AUTH",
+            },
+        },
+    }
+    main.core.save_json(paths["session"], dirty_payload)
+    main.core.save_json(paths["resume"], dirty_payload)
+
+    state = SimpleNamespace(
+        ui_language="japanese",
+        provider_var=FakeVar("OpenAI"),
+        model_var=FakeVar("model-x"),
+        monitor_provider_var=FakeVar("Ollama"),
+        monitor_model_var=FakeVar(""),
+    )
+    main.App.collect_error_logs(state)
+
+    assert errors == []
+    assert notices
+    expected_zip = diag_root / "ParadoxLocalizationTranslator_diagnostics_20261130_180000.zip"
+    assert expected_zip.exists()
+    with zipfile.ZipFile(expected_zip, "r") as zf:
+        for member in ("session_sanitized.json", "resume_state_sanitized.json"):
+            text = zf.read(member).decode("utf-8")
+            assert "sk-FAKE-TEST" not in text
+            parsed = json.loads(text)
+            assert "api_key" not in parsed
+            rt = parsed["checkpoint"]["runtime_settings"]
+            assert "api_key" not in rt
+            assert "authorization" not in rt
+            assert rt["model"] == "model-x"
+
+
+def test_startup_scrub_removes_persisted_secrets_without_touching_clean_files(tmp_path, monkeypatch):
+    """R0960 C: 起動時の掃除（実 App.__init__ 経路）で既存 session/resume の秘密を除去し、saved_at_ns・queue を保ち、無害ファイルは書込0回。"""
+    paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.time, "time_ns", lambda: 20_000)
+
+    class _FixedDateTime(main.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 30, 18, 0, 0, tzinfo=tz)
+
+    monkeypatch.setattr(main, "datetime", _FixedDateTime)
+    monkeypatch.setattr(main, "APP_HOME", tmp_path / "設定")
+    monkeypatch.setattr(main, "CACHE_ROOT", tmp_path / "キャッシュ")
+    monkeypatch.setattr(main, "BACKUP_ROOT", tmp_path / "バックアップ")
+    monkeypatch.setattr(main, "ERROR_LOG_ROOT", tmp_path / "logs" / "エラー")
+    (tmp_path / "logs" / "エラー").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(main, "_collect_native_crash_reports", lambda: None)
+    monkeypatch.setattr(main, "_mark_runtime_started", lambda: None)
+    monkeypatch.setattr(main.faulthandler, "enable", lambda **_kw: None)
+
+    class _StopAfterStartup(Exception):
+        pass
+
+    class _DummyStartupApp(main.App):
+        def title(self, *_a, **_kw):
+            raise _StopAfterStartup()
+
+    monkeypatch.setattr(main.BaseTk, "__init__", lambda self: None)
+
+    def _run_startup_init():
+        dummy = _DummyStartupApp.__new__(_DummyStartupApp)
+        try:
+            main.App.__init__(dummy)
+        except _StopAfterStartup:
+            pass
+        finally:
+            handle = getattr(dummy, "_fatal_log_handle", None)
+            if handle is not None:
+                handle.close()
+
+    dirty = {
+        "schema_version": 1,
+        "saved_at_ns": 12_345,
+        "active": True,
+        "restore_on_launch": True,
+        "queue": [{"input": str(tmp_path / "ModA"), "status": main.status_value("interrupted_resumable")}],
+        "checkpoint": {
+            "runtime_settings": {"provider": "OpenAI", "model": "model-x", "api_key": "sk-FAKE-TEST"},
+        },
+    }
+    main.core.save_json(paths["session"], dirty)
+    main.core.save_json(paths["resume"], dirty)
+
+    _run_startup_init()
+    for persisted in (paths["session"], paths["resume"]):
+        raw = persisted.read_text(encoding="utf-8")
+        assert "sk-FAKE-TEST" not in raw
+        loaded = json.loads(raw)
+        assert loaded["saved_at_ns"] == 12_345
+        assert loaded["queue"] == dirty["queue"]
+        assert loaded["checkpoint"]["runtime_settings"] == {"provider": "OpenAI", "model": "model-x"}
+
+    # 秘密が無い状態では再起動しても書き込み 0 回。
+    writes = []
+    orig_save = main.core.save_json
+    monkeypatch.setattr(main.core, "save_json", lambda path, data: (writes.append(path), orig_save(path, data)))
+    _run_startup_init()
+    assert writes == []
+
+    # 保存直前の二重防御（_write_session_file と _disable_resume_offer）。
+    state = _session_stub(tmp_path, running=False)
+    state.queue_items = list(dirty["queue"])
+    main.App._write_session_file(
+        state, active=True, restore_on_launch=True,
+        checkpoint={"runtime_settings": {"api_key": "sk-FAKE-TEST", "model": "model-y"}},
+    )
+    for persisted in (paths["session"], paths["resume"]):
+        assert "sk-FAKE-TEST" not in persisted.read_text(encoding="utf-8")
+
+    orig_save(paths["resume"], dirty)
+    main.App._disable_resume_offer(state)
+    disabled_raw = paths["resume"].read_text(encoding="utf-8")
+    assert "sk-FAKE-TEST" not in disabled_raw
+    assert json.loads(disabled_raw)["active"] is False
+    assert errors == []
+
+
+def test_workspace_restore_preserves_zero_queue_index_and_defaults_missing_to_minus_one(tmp_path, monkeypatch):
+    """R0960 D: workspace 復元で通常・中国語キューの位置 0 は 0 のまま戻り、None・欠損は -1 になる。"""
+    paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
+
+    # 1. queue_index == 0 が通常・中国語とも 0 のまま復元される。
+    main.core.save_json(paths["workspace"], {
+        "schema_version": 3,
+        "app_version": main.APP_VERSION,
+        "data_root": str(tmp_path),
+        "normal_translation": {"queue": [], "queue_index": 0},
+        "chinese_translation": {"queue": [], "queue_index": 0},
+    })
+    restarted = _session_stub(tmp_path, running=False)
+    restarted.current_queue_index = -1
+    restarted.chinese_queue_index = -1
+    main.App._restore_workspace_state(restarted)
+    assert errors == []
+    assert restarted.current_queue_index == 0
+    assert restarted.chinese_queue_index == 0
+
+    # 2. None および欠損は -1 になる。
+    for normal_section, chinese_section in (
+        ({"queue": [], "queue_index": None}, {"queue": [], "queue_index": None}),
+        ({"queue": []}, {"queue": []}),
+    ):
+        main.core.save_json(paths["workspace"], {
+            "schema_version": 3,
+            "app_version": main.APP_VERSION,
+            "data_root": str(tmp_path),
+            "normal_translation": normal_section,
+            "chinese_translation": chinese_section,
+        })
+        restarted = _session_stub(tmp_path, running=False)
+        restarted.current_queue_index = 2
+        restarted.chinese_queue_index = 2
+        main.App._restore_workspace_state(restarted)
+        assert errors == []
+        assert restarted.current_queue_index == -1
+        assert restarted.chinese_queue_index == -1
