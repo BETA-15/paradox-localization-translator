@@ -1092,6 +1092,7 @@ SAFE_DIAGNOSTIC_URL_QUERY_KEYS = frozenset({
     "model",
     "api_version",
 })
+_SAFE_DIAGNOSTIC_QUERY_VALUE_RE = re.compile(r"^[A-Za-z0-9._~%+/:-]*$")
 _URL_STOP_CHARS = frozenset("'\"" + "`<>()[]{}")
 _URL_TRAILING_DELIMS = frozenset(",;.")
 
@@ -1126,7 +1127,7 @@ def _redact_url_span(url_core: str) -> str:
             redacted_items.append("")
         elif "=" in item:
             k, v = item.split("=", 1)
-            if is_safe_diagnostic_query_param(urllib.parse.unquote_plus(k)):
+            if is_safe_diagnostic_query_param(urllib.parse.unquote_plus(k)) and _SAFE_DIAGNOSTIC_QUERY_VALUE_RE.fullmatch(v):
                 redacted_items.append(f"{k}={v}")
             else:
                 redacted_items.append(f"{k}=REDACTED")
