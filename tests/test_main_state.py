@@ -1801,6 +1801,58 @@ def test_startup_scrub_removes_persisted_secrets_without_touching_clean_files(tm
     assert errors == []
 
 
+def test_startup_scrub_and_session_save_preserve_harmless_hyphenated_keys(tmp_path, monkeypatch):
+    """R0960 C2: 通常保存と起動時掃除は max-token のような無害なハイフン入りキーを残し書き換えない。"""
+    paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
+    monkeypatch.setattr(main.time, "time_ns", lambda: 25_000)
+
+    clean_with_hyphen = {
+        "schema_version": 1,
+        "saved_at_ns": 25_000,
+        "active": False,
+        "restore_on_launch": False,
+        "checkpoint": {"limits": {"max-token": 4096}},
+    }
+    main.core.save_json(paths["session"], clean_with_hyphen)
+    main.core.save_json(paths["resume"], clean_with_hyphen)
+
+    # 起動時掃除で無害なハイフン入りキーだけなら書き換え 0 回、値もそのまま残る。
+    writes = []
+    orig_save = main.core.save_json
+    monkeypatch.setattr(main.core, "save_json", lambda path, data: (writes.append(path), orig_save(path, data)))
+    assert main._scrub_persisted_session_secrets() == 0
+    assert writes == []
+    for persisted in (paths["session"], paths["resume"]):
+        loaded = json.loads(persisted.read_text(encoding="utf-8"))
+        assert loaded["checkpoint"]["limits"]["max-token"] == 4096
+
+    # 通常保存でも api_key・x-api-key は除去しつつ max-token は残る。
+    monkeypatch.setattr(main.core, "save_json", orig_save)
+    state = _session_stub(tmp_path, running=False)
+    main.App._write_session_file(
+        state,
+        active=True,
+        restore_on_launch=True,
+        checkpoint={
+            "limits": {"max-token": 4096},
+            "runtime_settings": {
+                "api_key": "sk-FAKE-TEST",
+                "x-api-key": "sk-FAKE-TEST-2",
+                "model": "model-z",
+            },
+        },
+    )
+    for persisted in (paths["session"], paths["resume"]):
+        raw = persisted.read_text(encoding="utf-8")
+        assert "sk-FAKE-TEST" not in raw
+        loaded = json.loads(raw)
+        assert loaded["checkpoint"]["limits"]["max-token"] == 4096
+        assert "api_key" not in loaded["checkpoint"]["runtime_settings"]
+        assert "x-api-key" not in loaded["checkpoint"]["runtime_settings"]
+        assert loaded["checkpoint"]["runtime_settings"]["model"] == "model-z"
+    assert errors == []
+
+
 def test_workspace_restore_preserves_zero_queue_index_and_defaults_missing_to_minus_one(tmp_path, monkeypatch):
     """R0960 D: workspace 復元で通常・中国語キューの位置 0 は 0 のまま戻り、None・欠損は -1 になる。"""
     paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
