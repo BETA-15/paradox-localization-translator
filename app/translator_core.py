@@ -986,7 +986,7 @@ def _redact_exception_values(text: str) -> str:
 _REDACT_BEARER_RE = re.compile(
     r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])""" + _REDACT_VALUE
 )
-# URL の認証部（`scheme://user:pass@`、方式なしの `user:pass@host:port`・`user:pass@host/…`）は、
+# URL の認証部（`scheme://user:pass@`、方式なしの `user:pass@host:port`・`user:pass@host/…`・`user:pass@host?…`）は、
 # 正規表現の置換ではなく下の `_redact_userinfo` で左から右へ走査して伏せる。`名前+区切り` を
 # 位置ごとに行末まで読み直す形の正規表現は、区切りの無い長い行で時間が長さの二乗になり、
 # 長さに上限を置くと長い名前を取りこぼすため。判定の規則は次の 2 つの正規表現と同じ：
@@ -1000,7 +1000,7 @@ _USERINFO_SCHEME_CHAR_RE = re.compile(r"(?i)[a-z0-9+.-]")
 _USERINFO_NAME_RUN_RE = re.compile(r"[A-Za-z0-9._~%-]+")
 _USERINFO_NAME_BLOCKED_BEFORE_RE = re.compile(r"[\w.:/-]")
 _USERINFO_TILDE_PERCENT_RE = re.compile(r"[~%]")
-_USERINFO_HOST_TAIL_RE = re.compile(r"""[A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*)""")
+_USERINFO_HOST_TAIL_RE = re.compile(r"""[A-Za-z0-9._-]+(?::\d+(?:[/?][^\s'"<>]*)?|[/?][^\s'"<>]*)""")
 
 
 def _redact_scheme_userinfo(text: str) -> str:
@@ -1065,8 +1065,29 @@ def _redact_schemeless_userinfo(text: str) -> str:
             if tail is not None:
                 parts.append(text[pos:start])
                 parts.append("[REDACTED]@")
-                parts.append(tail.group())
-                pos = floor = nxt = tail.end()
+                tail_end = tail.end()
+                if "?" in text[nxt:tail_end]:
+                    end = nxt
+                    while end < tail_end:
+                        ch = text[end]
+                        if ch == "[" and text.startswith("[REDACTED]", end):
+                            end += 10
+                            continue
+                        if ch in _URL_STOP_CHARS:
+                            break
+                        end += 1
+                    if "?" in text[nxt:end]:
+                        core_end = end
+                        while core_end > nxt and text[core_end - 1] in _URL_TRAILING_DELIMS:
+                            core_end -= 1
+                        parts.append(_redact_url_span(text[nxt:core_end]))
+                        pos = floor = nxt = core_end
+                    else:
+                        parts.append(tail.group())
+                        pos = floor = nxt = tail_end
+                else:
+                    parts.append(tail.group())
+                    pos = floor = nxt = tail_end
         at = text.find("@", nxt)
     parts.append(text[pos:])
     return "".join(parts)
