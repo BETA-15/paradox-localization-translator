@@ -1204,6 +1204,17 @@ _SECRET_URL_QUERY_KEYS = frozenset({
     "sig",
     "signature",
 })
+_URL_FIELD_EXACT_KEYS = frozenset({
+    "url",
+    "base_url",
+    "api_url",
+    "endpoint",
+    "endpoint_url",
+    "monitor_url",
+    "proxy",
+    "proxy_url",
+})
+_REDACTED_URL_PLACEHOLDER = "[REDACTED_URL]"
 
 
 def _is_secret_key_name(key) -> bool:
@@ -1219,6 +1230,15 @@ def _is_secret_key_name(key) -> bool:
     return low.endswith(_PERSISTED_SECRET_KEY_SUFFIXES)
 
 
+def _is_url_field_key(key) -> bool:
+    if not isinstance(key, str):
+        return False
+    low = key.strip().lower()
+    if not low:
+        return False
+    return low in _URL_FIELD_EXACT_KEYS or low.endswith("_url")
+
+
 def _is_secret_query_param(name: str) -> bool:
     if not isinstance(name, str):
         return False
@@ -1228,45 +1248,49 @@ def _is_secret_query_param(name: str) -> bool:
     return _is_secret_key_name(low) or low in _SECRET_URL_QUERY_KEYS or low.endswith("_key")
 
 
-def _redact_url_secrets(text: str) -> tuple[str, bool]:
-    """Redact userinfo and secret query parameter values when text is a URL string."""
+def _redact_url_secrets(text: str, *, force_url: bool = False) -> tuple[str, bool]:
+    """Keep only scheme, host[:port], path, and redacted query for diagnostic URLs.
+
+    Drops userinfo and fragment completely; returns a fixed placeholder when a URL value
+    cannot be parsed safely. Plain non-URL strings (when force_url is False) stay unchanged.
+    """
     if not isinstance(text, str):
         return text, False
     raw = text.strip()
-    if not raw or "://" not in raw or any(ch.isspace() for ch in raw):
+    if not raw:
         return text, False
+    has_scheme = "://" in raw
+    if not force_url and (not has_scheme or any(ch.isspace() for ch in raw)):
+        return text, False
+    if any(ch.isspace() for ch in raw) or "\\" in raw:
+        return _REDACTED_URL_PLACEHOLDER, True
     try:
-        parsed = urlsplit(raw)
+        parsed = urlsplit(raw if has_scheme else "//" + raw)
+        hostname = parsed.hostname
+        _ = parsed.port
     except ValueError:
-        return text, False
-    if not parsed.scheme or not parsed.netloc:
-        return text, False
+        return _REDACTED_URL_PLACEHOLDER, True
+    if (has_scheme and not parsed.scheme) or not parsed.netloc or not hostname:
+        return _REDACTED_URL_PLACEHOLDER, True
 
-    changed = False
-    netloc = parsed.netloc
-    if "@" in netloc:
-        host_part = netloc.rsplit("@", 1)[1]
-        netloc = f"REDACTED@{host_part}"
-        changed = True
+    host_part = parsed.netloc.rsplit("@", 1)[1] if "@" in parsed.netloc else parsed.netloc
+    if not host_part:
+        return _REDACTED_URL_PLACEHOLDER, True
 
     query = parsed.query
     if query:
         pairs = parse_qsl(query, keep_blank_values=True)
-        redacted_pairs = []
-        query_changed = False
-        for k, v in pairs:
-            if _is_secret_query_param(k):
-                redacted_pairs.append((k, "REDACTED"))
-                query_changed = True
-            else:
-                redacted_pairs.append((k, v))
-        if query_changed:
-            query = urlencode(redacted_pairs, doseq=True)
-            changed = True
+        redacted_pairs = [
+            (k, "REDACTED") if _is_secret_query_param(k) else (k, v)
+            for k, v in pairs
+        ]
+        query = urlencode(redacted_pairs, doseq=True)
 
-    if not changed:
-        return text, False
-    return urlunsplit((parsed.scheme, netloc, parsed.path, query, parsed.fragment)), True
+    if has_scheme:
+        rebuilt = urlunsplit((parsed.scheme, host_part, parsed.path, query, ""))
+    else:
+        rebuilt = f"{host_part}{parsed.path}" + (f"?{query}" if query else "")
+    return rebuilt, (rebuilt != text)
 
 
 def _strip_persisted_secrets(obj, *, redact_urls: bool = False):
@@ -1278,7 +1302,10 @@ def _strip_persisted_secrets(obj, *, redact_urls: bool = False):
             if _is_secret_key_name(k):
                 changed = True
                 continue
-            cleaned, sub_changed = _strip_persisted_secrets(v, redact_urls=redact_urls)
+            if redact_urls and _is_url_field_key(k) and isinstance(v, str):
+                cleaned, sub_changed = _redact_url_secrets(v, force_url=True)
+            else:
+                cleaned, sub_changed = _strip_persisted_secrets(v, redact_urls=redact_urls)
             out[k] = cleaned
             if sub_changed:
                 changed = True
@@ -1293,7 +1320,7 @@ def _strip_persisted_secrets(obj, *, redact_urls: bool = False):
                 changed = True
         return out_list, changed
     if redact_urls and isinstance(obj, str):
-        return _redact_url_secrets(obj)
+        return _redact_url_secrets(obj, force_url=False)
     return obj, False
 
 
