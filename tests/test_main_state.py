@@ -1438,7 +1438,7 @@ def test_session_fallback_respects_saved_at_ns_and_declining_prevents_reoffer(tm
 
 
 def test_process_file_checkpoint_excludes_api_key_and_term_meta(tmp_path, monkeypatch):
-    """R0960 A: process_file の checkpoint と保存される session/resume に API キーや term_meta が残らない。"""
+    """R0960 A: process_file の checkpoint と保存される session/resume に API キー・url・term_meta が残らない。"""
     paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
     monkeypatch.setattr(main.time, "time_ns", lambda: 5_000_000_000)
 
@@ -1447,10 +1447,11 @@ def test_process_file_checkpoint_excludes_api_key_and_term_meta(tmp_path, monkey
     src.parent.mkdir(parents=True, exist_ok=True)
     src.write_text('l_english:\n k1:0 "Hail the King"\n', encoding="utf-8-sig")
 
+    secret_url = "https://user:pw@host/v1?key=sk-FAKE-TEST&model=x"
     state = _session_stub(tmp_path, running=True)
     state.queue_items = [{"input": str(src), "output": str(out), "status": main.status_value("translating")}]
     state.translation_start_settings = {
-        "provider": "OpenAI", "url": "https://api.example.invalid/v1", "model": "model-x",
+        "provider": "OpenAI", "url": secret_url, "model": "model-x",
         "preset": "CK3", "batch": 10, "workers": 1, "repair": True,
         "normalize_spacing": True, "dual": False, "autoqa": False, "extra_rules": "",
     }
@@ -1462,13 +1463,13 @@ def test_process_file_checkpoint_excludes_api_key_and_term_meta(tmp_path, monkey
 
     controller = main.core.TranslationController(checkpoint_callback=on_checkpoint)
     controller.update_runtime_settings(
-        provider="OpenAI", url="https://api.example.invalid/v1", model="model-x",
+        provider="OpenAI", url=secret_url, model="model-x",
         api_key="sk-FAKE-TEST", preset="CK3", batch_size=10, workers=1, dual_source=False,
     )
     monkeypatch.setattr(main.core, "translate_batch", lambda _u, _m, jobs, *_a, **_kw: ["王万歳" for _ in jobs])
 
     main.core.process_file(
-        src, out, "https://api.example.invalid/v1", "model-x", "japanese", {}, 1, False, 10,
+        src, out, secret_url, "model-x", "japanese", {}, 1, False, 10,
         controller=controller, glossary={"King": "王"}, preset="CK3", dual_source=False,
         cache_file=None, provider="OpenAI", api_key="sk-FAKE-TEST",
         term_meta={"King": {"kind": "proper"}},
@@ -1476,21 +1477,29 @@ def test_process_file_checkpoint_excludes_api_key_and_term_meta(tmp_path, monkey
 
     assert captured
     runtime = captured[-1]["runtime_settings"]
-    assert set(runtime) == {"provider", "model", "url", "preset", "dual_source", "batch_size", "workers"}
+    assert set(runtime) == {"provider", "model", "preset", "dual_source", "batch_size", "workers"}
+    assert "url" not in runtime
     assert "api_key" not in runtime
     assert "term_meta" not in runtime
     assert "glossary" not in runtime
-    assert "sk-FAKE-TEST" not in json.dumps(captured[-1], ensure_ascii=False)
+    checkpoint_dump = json.dumps(captured[-1], ensure_ascii=False)
+    assert "sk-FAKE-TEST" not in checkpoint_dump
+    assert "pw" not in checkpoint_dump
     for persisted in (paths["session"], paths["resume"]):
-        raw = persisted.read_text(encoding="utf-8")
-        assert "sk-FAKE-TEST" not in raw
-        assert '"api_key"' not in raw
-        assert '"term_meta"' not in raw
+        loaded = json.loads(persisted.read_text(encoding="utf-8"))
+        persisted_cp = json.dumps(loaded["checkpoint"], ensure_ascii=False)
+        assert "url" not in loaded["checkpoint"]["runtime_settings"]
+        assert "sk-FAKE-TEST" not in persisted_cp
+        assert "pw" not in persisted_cp
+        assert '"api_key"' not in persisted_cp
+        assert '"term_meta"' not in persisted_cp
+        # 上位の settings.url は利用者の設定としてそのまま保持される。
+        assert loaded["settings"]["url"] == secret_url
     assert errors == []
 
 
 def test_collect_error_logs_sanitizes_nested_secrets_in_session_and_resume_zip(tmp_path, monkeypatch):
-    """R0960 B: 診断 ZIP の session_sanitized.json と resume_state_sanitized.json から入れ子の秘密を除去する。"""
+    """R0960 B: 診断 ZIP の session_sanitized.json と resume_state_sanitized.json から入れ子の秘密と URL 認証情報を除去する。"""
     paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
     diag_root = tmp_path / "logs" / "診断"
     log_root = tmp_path / "logs"
@@ -1508,13 +1517,18 @@ def test_collect_error_logs_sanitizes_nested_secrets_in_session_and_resume_zip(t
     monkeypatch.setattr(main.messagebox, "showinfo", lambda _t, msg: notices.append(msg))
     monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(("showerror", msg, "")))
 
+    secret_url = "https://user:pw@host/v1?key=sk-FAKE-TEST&model=x"
+    nested_url = "https://alice:pw2@api.example.invalid/v1?access_token=sk-FAKE-TEST-TOK&model=x"
+    plain_note = "plain text key=keep-me & not a url"
     dirty_payload = {
         "schema_version": 1,
         "saved_at_ns": 10_000,
         "api_key": "sk-FAKE-TEST-TOP",
-        "settings": {"provider": "OpenAI", "model": "model-x"},
+        "settings": {"provider": "OpenAI", "model": "model-x", "url": secret_url},
         "checkpoint": {
             "current_file": "events_l_english.yml",
+            "note": plain_note,
+            "endpoint_url": nested_url,
             "runtime_settings": {
                 "provider": "OpenAI",
                 "model": "model-x",
@@ -1543,8 +1557,13 @@ def test_collect_error_logs_sanitizes_nested_secrets_in_session_and_resume_zip(t
         for member in ("session_sanitized.json", "resume_state_sanitized.json"):
             text = zf.read(member).decode("utf-8")
             assert "sk-FAKE-TEST" not in text
+            assert "pw" not in text
             parsed = json.loads(text)
             assert "api_key" not in parsed
+            assert "model=x" in parsed["settings"]["url"]
+            assert "model=x" in parsed["checkpoint"]["endpoint_url"]
+            assert parsed["checkpoint"]["current_file"] == "events_l_english.yml"
+            assert parsed["checkpoint"]["note"] == plain_note
             rt = parsed["checkpoint"]["runtime_settings"]
             assert "api_key" not in rt
             assert "authorization" not in rt
@@ -1677,3 +1696,39 @@ def test_workspace_restore_preserves_zero_queue_index_and_defaults_missing_to_mi
         assert errors == []
         assert restarted.current_queue_index == -1
         assert restarted.chinese_queue_index == -1
+
+
+def test_workspace_restore_rejects_invalid_queue_index_values_and_continues(tmp_path, monkeypatch):
+    """R0960 D2: _parse_queue_index は bool 以外の int と整数文字列のみ受け付け、不正値でも後の復元処理が続く。"""
+    paths, errors = _isolate_session_paths(tmp_path, monkeypatch)
+
+    # 境界値：0→0、"3"→3、1.5→-1、1e309→-1、-5→-1、bool/不正文字列→-1
+    assert main._parse_queue_index(0) == 0
+    assert main._parse_queue_index("3") == 3
+    assert main._parse_queue_index(1.5) == -1
+    assert main._parse_queue_index(1e309) == -1
+    assert main._parse_queue_index(-5) == -1
+    assert main._parse_queue_index("-5") == -1
+    assert main._parse_queue_index("1.5") == -1
+    assert main._parse_queue_index("bad") == -1
+    assert main._parse_queue_index(True) == -1
+    assert main._parse_queue_index(False) == -1
+
+    # 実 _restore_workspace_state 経路：不正値があっても止まらず、後続の中国語キュー位置やモデル設定まで復元される。
+    for bad_index in (1.5, 1e309, -5, "bad"):
+        main.core.save_json(paths["workspace"], {
+            "schema_version": 3,
+            "app_version": main.APP_VERSION,
+            "data_root": str(tmp_path),
+            "normal_translation": {"queue": [], "queue_index": bad_index},
+            "chinese_translation": {"queue": [], "queue_index": "3"},
+            "models": {"model": "restored-after-bad-index"},
+        })
+        restarted = _session_stub(tmp_path, running=False)
+        restarted.current_queue_index = 9
+        restarted.chinese_queue_index = -1
+        main.App._restore_workspace_state(restarted)
+        assert errors == []
+        assert restarted.current_queue_index == -1
+        assert restarted.chinese_queue_index == 3
+        assert restarted.model_var.get() == "restored-after-bad-index"
