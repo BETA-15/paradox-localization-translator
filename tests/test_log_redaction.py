@@ -145,9 +145,10 @@ def test_control_char_api_key_preflight_and_translation_never_leak_secret(tmp_pa
         "japanese",
         workers=1,
         batch_size=5,
+        auto_qa=False,
         provider="OpenAI",
         api_key=bad_trans_key,
-        cache_file=tmp_path / "cache.json",
+        cache_path=tmp_path / "cache.json",
     )
     report_path = Path(result["error_report"])
     assert report_path.exists()
@@ -289,9 +290,10 @@ def test_portless_userinfo_url_never_leaks_password(tmp_path, monkeypatch):
         "japanese",
         workers=1,
         batch_size=5,
+        auto_qa=False,
         provider="OpenAI",
         api_key="sk-FAKE-OK",
-        cache_file=tmp_path / "cache_url.json",
+        cache_path=tmp_path / "cache_url.json",
     )
     report_text = Path(result["error_report"]).read_text(encoding="utf-8")
     assert "FAKE-URL-PW3" not in report_text

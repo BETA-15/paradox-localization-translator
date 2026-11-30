@@ -338,4 +338,6 @@ STRINGS = {
     'u9.missing_output.turkish': 'Keine passende Ausgabedatei für Türkisch',
     'u9.legacy_base_unavailable.language': 'Basisspielschlüssel nicht verfügbar; kein Abzug für die Korrekturausnahme der Basisspielübersetzung ({target_name})',
     'u9.relation_union_gate.language': 'Vereinigungsschwelle für Gesamtübersetzungen ({target_name}): Abdeckung effektiver Kandidatenschlüssel {percent:.1f}% → PASS',
+    'u9.api_key_control_chars': 'Der API-Schlüssel enthält einen Zeilenumbruch oder ein Steuerzeichen. Entfernen Sie zusätzliche Zeilenumbrüche und geben Sie ihn erneut ein.',
+    'u9.url_userinfo_not_allowed': 'Die Endpunkt-URL darf keinen Benutzernamen und kein Passwort (user:pass@) enthalten. Tragen Sie Zugangsdaten stattdessen im Feld für den API-Schlüssel ein.',
 }

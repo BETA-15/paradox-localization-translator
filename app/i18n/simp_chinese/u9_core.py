@@ -338,4 +338,6 @@ STRINGS = {
     "u9.missing_output.turkish": "没有对应的土耳其语输出文件",
     'u9.legacy_base_unavailable.language': '无法获取游戏本体键，因此不对本体{target_name}翻译修正例外扣分',
     'u9.relation_union_gate.language': '综合{target_name}翻译并集门槛：候选有效键并集覆盖率 {percent:.1f}% → PASS',
+    'u9.api_key_control_chars': 'API 密钥中包含换行符或控制字符。请删除多余的换行符后重新设置。',
+    'u9.url_userinfo_not_allowed': '连接 URL 中不能包含用户名或密码（user:pass@）。请在 API 密钥栏中填写凭据。',
 }

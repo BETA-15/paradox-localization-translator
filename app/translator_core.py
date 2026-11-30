@@ -918,9 +918,48 @@ def env_api_key_for_provider(provider: str) -> str:
     return ""
 
 
+_REDACT_QUOTED_HEADER_RE = re.compile(
+    r"""(?i)(["']?(?:x-api-key|x-goog-api-key|authorization|proxy-authorization|api[-_]key)["']?\s*[:=]\s*["'])(?:Bearer[ \t]+|Basic[ \t]+)?([^"'\r\n]+)(["'])"""
+)
+_REDACT_PLAIN_HEADER_RE = re.compile(
+    r"""(?i)(\b(?:x-api-key|x-goog-api-key|authorization|proxy-authorization|api[-_]key)\s*[:=]\s*)(?!\[REDACTED\])(?:Bearer[ \t]+|Basic[ \t]+)?([^\s'"`,;)}\]>]+)"""
+)
+_REDACT_BEARER_RE = re.compile(
+    r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])([^\s'"`,;)}\]>]+)"""
+)
+_REDACT_URL_USERINFO_RE = re.compile(
+    r"""(?i)([a-z][a-z0-9+.-]*://)([^\s/@'"<>]+@)"""
+)
+_REDACT_SCHEMELESS_USERINFO_RE = re.compile(
+    r"""(?<![\w.:/-])([A-Za-z0-9._~%-]+):([^\s/@'"<>]+)@([A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*))"""
+)
+_REDACT_INVALID_PORT_USERINFO_RE = re.compile(
+    r"""(?i)(nonnumeric port:\s*['"]?)([^\s'"@]+)@"""
+)
+
+
+def redact_sensitive_text(text: str) -> str:
+    """Redact Bearer tokens, API-key header values, and URL userinfo from log/error text."""
+    if not isinstance(text, str) or not text:
+        return text
+    out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", text)
+    out = _REDACT_PLAIN_HEADER_RE.sub(r"\1[REDACTED]", out)
+    out = _REDACT_BEARER_RE.sub(r"\1[REDACTED]", out)
+    out = _REDACT_URL_USERINFO_RE.sub(r"\1[REDACTED]@", out)
+    out = _REDACT_SCHEMELESS_USERINFO_RE.sub(r"[REDACTED]@\3", out)
+    out = _REDACT_INVALID_PORT_USERINFO_RE.sub(r"\1[REDACTED]@", out)
+    return out
+
+
+def _contains_control_chars(value: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value)
+
+
 def _headers_for_provider(provider: str, api_key: str = "") -> dict:
     p = normalize_provider(provider)
     key = (api_key or env_api_key_for_provider(provider)).strip()
+    if p in {"openai", "openai_compat", "anthropic", "gemini"} and key and _contains_control_chars(key):
+        raise ValueError(i18n.t("u9.api_key_control_chars"))
     headers = {"Content-Type": "application/json"}
     if p in {"openai", "openai_compat"} and key:
         headers["Authorization"] = f"Bearer {key}"
@@ -996,9 +1035,17 @@ def _urlopen(req: urllib.request.Request, timeout: float):
 def _base_url_for_provider(provider: str, url: str) -> str:
     """入力されたAPI URLを正規化する（スキーム補完、末尾の/除去、Ollamaの/v1除去）。"""
     base = (url or "").strip() or default_url_for_provider(provider)
+    authority = base.split("://", 1)[1] if "://" in base else base
+    authority = re.split(r"[/?#]", authority, maxsplit=1)[0]
+    try:
+        probe = urllib.parse.urlsplit(base if "://" in base else "//" + base)
+    except ValueError:
+        probe = None
+    if "@" in (probe.netloc if probe is not None else authority):
+        raise ValueError(i18n.t("u9.url_userinfo_not_allowed"))
     if "://" not in base:
         # 方式の無い URL は、手元・LAN内のサーバーだけ http、ほかは暗号化する https を補う。
-        host = urllib.parse.urlsplit("//" + base).hostname or ""
+        host = (probe.hostname if probe is not None else "") or ""
         base = ("http://" if _is_local_llm_host(host) else "https://") + base
     base = base.rstrip('/')
     if normalize_provider(provider) == "ollama":
@@ -2209,7 +2256,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             except StopRequested:
                 return b, None, "__STOP__"
             except Exception as e:
-                return b, None, str(e)
+                return b, None, redact_sensitive_text(str(e))
 
         if len(group) == 1:
             work_results = [run_one(group[0])]
@@ -2377,13 +2424,14 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     def collect_file_error(path: Path, stage: str, exc: Exception, action_id: str = "skip_continue"):
         action = file_error_actions[action_id]
         skipped = action_id == "skip_continue"
+        safe_msg = redact_sensitive_text(str(exc))
         row = {
             "file": str(path), "stage": stage, "error_type": type(exc).__name__,
-            "message": str(exc), "message_parts": [ui_status.message_part("u9.exception_detail", detail=str(exc))], "action": action, "action_id": action_id, "skipped": skipped,
+            "message": safe_msg, "message_parts": [ui_status.message_part("u9.exception_detail", detail=safe_msg)], "action": action, "action_id": action_id, "skipped": skipped,
             "retryable": skipped,
         }
         file_errors.append(row)
-        print(i18n.t('u9.file_error', stage=stage, action=action, path=path, error_type=type(exc).__name__, error=exc))
+        print(i18n.t('u9.file_error', stage=stage, action=action, path=path, error_type=type(exc).__name__, error=safe_msg))
         if controller:
             controller.notify(kind="file_error", **row)
 

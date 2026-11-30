@@ -1011,7 +1011,7 @@ def record_error(context: str, exc: BaseException | None = None, detail: str = "
             lines.append("traceback:")
             lines.extend(traceback.format_exception(type(exc), exc, exc.__traceback__))
         with _error_log_path().open("a", encoding="utf-8") as fh:
-            fh.write("\n".join(str(x).rstrip("\n") for x in lines) + "\n")
+            fh.write(core.redact_sensitive_text("\n".join(str(x).rstrip("\n") for x in lines) + "\n"))
     except Exception:
         pass
 
@@ -6315,7 +6315,16 @@ class App(BaseTk):
                 for lp in _diagnostic_log_files(LOG_ROOT):
                     try: rel=lp.relative_to(LOG_ROOT)
                     except Exception: rel=Path(lp.parent.name)/lp.name
-                    zf.write(lp, str(Path("logs")/rel))
+                    arcname = str(Path("logs")/rel)
+                    raw_bytes = lp.read_bytes()
+                    if b"\x00" in raw_bytes:
+                        zf.writestr(arcname, raw_bytes)
+                    else:
+                        try:
+                            log_text = raw_bytes.decode("utf-8")
+                        except UnicodeDecodeError:
+                            log_text = raw_bytes.decode("utf-8", errors="replace")
+                        zf.writestr(arcname, core.redact_sensitive_text(log_text))
                 if SESSION_PATH.exists():
                     try:
                         session = _sanitize_persisted_secrets(core.load_json(SESSION_PATH, {}), redact_urls=True)

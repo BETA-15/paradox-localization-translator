@@ -362,6 +362,8 @@ def restore_ui_language():
 SNAPSHOTS.extend([
     ["u9.legacy_base_unavailable.language", "ゲーム本体キーを取得できないため、本体日本語訳修正例外の減点なし", {"target_name": "日本語"}],
     ["u9.relation_union_gate.language", "総合日本語訳集合ゲート: 候補有効キー和集合率 70.0% → PASS", {"target_name": "日本語", "percent": 70.0}],
+    ["u9.api_key_control_chars", "API キーに改行や制御文字が含まれています。余分な改行を取り除いて設定し直してください。", {}],
+    ["u9.url_userinfo_not_allowed", "接続先 URL にユーザー名やパスワード（user:pass@）を含めることはできません。認証情報は API キー欄に設定してください。", {}],
 ])
 
 

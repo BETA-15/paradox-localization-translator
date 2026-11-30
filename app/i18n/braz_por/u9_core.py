@@ -338,4 +338,6 @@ STRINGS = {
     "u9.missing_output.turkish": "Não há arquivo de saída correspondente em turco",
     'u9.legacy_base_unavailable.language': 'Não foi possível obter as chaves do jogo base; sem penalidade pela exceção de correção da tradução em {target_name}',
     'u9.relation_union_gate.language': 'Limite da união de traduções abrangentes em {target_name}: cobertura das chaves efetivas do candidato {percent:.1f}% → PASS',
+    'u9.api_key_control_chars': 'A chave de API contém uma quebra de linha ou caractere de controle. Remova as quebras de linha extras e defina-a novamente.',
+    'u9.url_userinfo_not_allowed': 'A URL do endpoint não pode incluir nome de usuário ou senha (user:pass@). Informe as credenciais no campo de chave de API.',
 }

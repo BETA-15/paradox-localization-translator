@@ -338,4 +338,6 @@ STRINGS = {
     'u9.missing_output.turkish': 'Aucun fichier de sortie correspondant en turc',
     'u9.legacy_base_unavailable.language': 'Clés du jeu de base indisponibles ; aucune pénalité pour l’exception de correction de traduction en {target_name}',
     'u9.relation_union_gate.language': 'Seuil d’union des traductions globales en {target_name} : couverture de l’union des clés effectives du candidat {percent:.1f}% → PASS',
+    'u9.api_key_control_chars': 'La clé API contient un saut de ligne ou un caractère de contrôle. Supprimez les sauts de ligne superflus et saisissez-la à nouveau.',
+    'u9.url_userinfo_not_allowed': "L'URL du point de terminaison ne peut pas contenir d'identifiant ou de mot de passe (user:pass@). Saisissez les identifiants dans le champ clé API.",
 }

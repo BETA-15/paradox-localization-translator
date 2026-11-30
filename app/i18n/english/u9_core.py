@@ -338,4 +338,6 @@ STRINGS = {
     "u9.missing_output.turkish": "No corresponding Turkish output file",
     'u9.legacy_base_unavailable.language': 'No base-game keys available; no penalty for the base-game {target_name} translation correction exception',
     'u9.relation_union_gate.language': 'Comprehensive {target_name} translation union gate: coverage of effective candidate key union {percent:.1f}% → PASS',
+    'u9.api_key_control_chars': 'The API key contains a line break or control character. Remove extra line breaks and set it again.',
+    'u9.url_userinfo_not_allowed': 'The endpoint URL cannot include a username or password (user:pass@). Enter credentials in the API key field instead.',
 }

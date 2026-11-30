@@ -338,4 +338,6 @@ STRINGS = {
     'u9.missing_output.turkish': 'Brak odpowiadającego pliku wyjściowego w wersji tureckiej',
     'u9.legacy_base_unavailable.language': 'Nie uzyskano kluczy gry podstawowej; brak kary za wyjątek korekty tłumaczenia (język: {target_name})',
     'u9.relation_union_gate.language': 'Próg sumy zbiorów tłumaczeń zbiorczych (język: {target_name}): pokrycie efektywnych kluczy kandydata {percent:.1f}% → PASS',
+    'u9.api_key_control_chars': 'Klucz API zawiera znak nowej linii lub znak sterujący. Usuń zbędne znaki nowej linii i ustaw go ponownie.',
+    'u9.url_userinfo_not_allowed': 'Adres URL punktu końcowego nie może zawierać nazwy użytkownika ani hasła (user:pass@). Wpisz dane uwierzytelniające w polu klucza API.',
 }

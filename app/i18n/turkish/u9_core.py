@@ -338,4 +338,6 @@ STRINGS = {
     'u9.missing_output.turkish': 'Karşılık gelen Türkçe çıktı dosyası yok',
     'u9.legacy_base_unavailable.language': 'Temel oyun anahtarları alınamadı; {target_name} çeviri düzeltme istisnası için puan kesintisi yok',
     'u9.relation_union_gate.language': 'Kapsamlı {target_name} çeviri birleşim eşiği: aday etkin anahtar birleşimi kapsaması %{percent:.1f} → PASS',
+    'u9.api_key_control_chars': 'API anahtarı satır sonu veya kontrol karakteri içeriyor. Fazla satır sonlarını kaldırıp yeniden ayarlayın.',
+    'u9.url_userinfo_not_allowed': "Uç nokta URL'si kullanıcı adı veya parola (user:pass@) içeremez. Kimlik bilgilerini bunun yerine API anahtarı alanına girin.",
 }
