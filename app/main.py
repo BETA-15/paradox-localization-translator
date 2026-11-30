@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import urllib.request
-from urllib.parse import urlparse, unquote
+from urllib.parse import urlparse, unquote, urlsplit, urlunsplit, parse_qsl, urlencode
 import uuid
 import shutil
 import re
@@ -1163,13 +1163,21 @@ def _mark_runtime_clean_exit():
 
 
 def _parse_queue_index(value, default: int = -1) -> int:
-    """Parse a persisted queue index while preserving 0 and falling back on None/invalid values."""
-    if value is None or isinstance(value, bool):
+    """Parse a non-negative queue index from non-bool int or integer string only."""
+    if isinstance(value, bool):
         return default
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
+    if isinstance(value, int):
+        return value if value >= 0 else default
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw or not re.fullmatch(r"[+-]?[0-9]+", raw):
+            return default
+        try:
+            parsed = int(raw, 10)
+        except (TypeError, ValueError, OverflowError):
+            return default
+        return parsed if parsed >= 0 else default
+    return default
 
 
 _PERSISTED_SECRET_EXACT_KEYS = frozenset({
@@ -1187,6 +1195,15 @@ _PERSISTED_SECRET_EXACT_KEYS = frozenset({
     "bearer_token",
 })
 _PERSISTED_SECRET_KEY_SUFFIXES = ("_api_key", "_secret", "_password", "_token")
+_SECRET_URL_QUERY_KEYS = frozenset({
+    "key",
+    "auth",
+    "pwd",
+    "pass",
+    "passwd",
+    "sig",
+    "signature",
+})
 
 
 def _is_secret_key_name(key) -> bool:
@@ -1202,7 +1219,57 @@ def _is_secret_key_name(key) -> bool:
     return low.endswith(_PERSISTED_SECRET_KEY_SUFFIXES)
 
 
-def _strip_persisted_secrets(obj):
+def _is_secret_query_param(name: str) -> bool:
+    if not isinstance(name, str):
+        return False
+    low = name.strip().lower()
+    if not low:
+        return False
+    return _is_secret_key_name(low) or low in _SECRET_URL_QUERY_KEYS or low.endswith("_key")
+
+
+def _redact_url_secrets(text: str) -> tuple[str, bool]:
+    """Redact userinfo and secret query parameter values when text is a URL string."""
+    if not isinstance(text, str):
+        return text, False
+    raw = text.strip()
+    if not raw or "://" not in raw or any(ch.isspace() for ch in raw):
+        return text, False
+    try:
+        parsed = urlsplit(raw)
+    except ValueError:
+        return text, False
+    if not parsed.scheme or not parsed.netloc:
+        return text, False
+
+    changed = False
+    netloc = parsed.netloc
+    if "@" in netloc:
+        host_part = netloc.rsplit("@", 1)[1]
+        netloc = f"REDACTED@{host_part}"
+        changed = True
+
+    query = parsed.query
+    if query:
+        pairs = parse_qsl(query, keep_blank_values=True)
+        redacted_pairs = []
+        query_changed = False
+        for k, v in pairs:
+            if _is_secret_query_param(k):
+                redacted_pairs.append((k, "REDACTED"))
+                query_changed = True
+            else:
+                redacted_pairs.append((k, v))
+        if query_changed:
+            query = urlencode(redacted_pairs, doseq=True)
+            changed = True
+
+    if not changed:
+        return text, False
+    return urlunsplit((parsed.scheme, netloc, parsed.path, query, parsed.fragment)), True
+
+
+def _strip_persisted_secrets(obj, *, redact_urls: bool = False):
     """Return (sanitized_copy, changed) with secret-named dict keys removed recursively."""
     if isinstance(obj, dict):
         out = {}
@@ -1211,7 +1278,7 @@ def _strip_persisted_secrets(obj):
             if _is_secret_key_name(k):
                 changed = True
                 continue
-            cleaned, sub_changed = _strip_persisted_secrets(v)
+            cleaned, sub_changed = _strip_persisted_secrets(v, redact_urls=redact_urls)
             out[k] = cleaned
             if sub_changed:
                 changed = True
@@ -1220,16 +1287,18 @@ def _strip_persisted_secrets(obj):
         out_list = []
         changed = False
         for item in obj:
-            cleaned, sub_changed = _strip_persisted_secrets(item)
+            cleaned, sub_changed = _strip_persisted_secrets(item, redact_urls=redact_urls)
             out_list.append(cleaned)
             if sub_changed:
                 changed = True
         return out_list, changed
+    if redact_urls and isinstance(obj, str):
+        return _redact_url_secrets(obj)
     return obj, False
 
 
-def _sanitize_persisted_secrets(obj):
-    cleaned, _ = _strip_persisted_secrets(obj)
+def _sanitize_persisted_secrets(obj, *, redact_urls: bool = False):
+    cleaned, _ = _strip_persisted_secrets(obj, redact_urls=redact_urls)
     return cleaned
 
 
@@ -6228,13 +6297,13 @@ class App(BaseTk):
                     zf.write(lp, str(Path("logs")/rel))
                 if SESSION_PATH.exists():
                     try:
-                        session = _sanitize_persisted_secrets(core.load_json(SESSION_PATH, {}))
+                        session = _sanitize_persisted_secrets(core.load_json(SESSION_PATH, {}), redact_urls=True)
                         zf.writestr("session_sanitized.json", json.dumps(session, ensure_ascii=False, indent=2))
                     except Exception:
                         pass
                 if RESUME_STATE_PATH.exists():
                     try:
-                        resume_state = _sanitize_persisted_secrets(core.load_json(RESUME_STATE_PATH, {}))
+                        resume_state = _sanitize_persisted_secrets(core.load_json(RESUME_STATE_PATH, {}), redact_urls=True)
                         zf.writestr("resume_state_sanitized.json", json.dumps(resume_state, ensure_ascii=False, indent=2))
                     except Exception:
                         pass

@@ -950,7 +950,6 @@ _API_KEY_HEADERS = ("authorization", "x-api-key", "x-goog-api-key")
 SAFE_CHECKPOINT_RUNTIME_KEYS = (
     "provider",
     "model",
-    "url",
     "preset",
     "dual_source",
     "batch_size",

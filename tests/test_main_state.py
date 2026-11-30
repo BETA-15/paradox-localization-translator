@@ -1449,6 +1449,7 @@ def test_process_file_checkpoint_excludes_api_key_and_term_meta(tmp_path, monkey
 
     secret_url = "https://user:pw@host/v1?key=sk-FAKE-TEST&model=x"
     state = _session_stub(tmp_path, running=True)
+    state.url_var.set(secret_url)
     state.queue_items = [{"input": str(src), "output": str(out), "status": main.status_value("translating")}]
     state.translation_start_settings = {
         "provider": "OpenAI", "url": secret_url, "model": "model-x",
