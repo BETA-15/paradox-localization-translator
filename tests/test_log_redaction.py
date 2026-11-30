@@ -1541,3 +1541,44 @@ def test_url_span_redaction_stays_linear_on_200kb_adversarial_inputs():
         elapsed = time.perf_counter() - t0
         assert elapsed < 2.0, f"non-linear slowdown: {elapsed:.3f}s for len={len(sample)}"
         assert "k=1" not in out
+
+
+def test_ipv6_url_authority_and_header_before_url_redaction():
+    """監査6 3回目の戻し対応 (a)(b)(c): IPv6 authority 対応と全文先行ヘッダー伏せ。"""
+    import time
+
+    # (a) IPv6 リテラル authority を含む URL: K5 が消え model=m が残る
+    out_v6 = core.redact_sensitive_text("https://[::1]:8080/p?key=K5&model=m")
+    assert "K5" not in out_v6
+    assert out_v6 == "https://[::1]:8080/p?key=REDACTED&model=m"
+    assert core.redact_sensitive_text(out_v6) == out_v6
+
+    out_v6_auth = core.redact_sensitive_text("https://user:pass@[::1]:8080/p?key=K5&model=m")
+    assert "K5" not in out_v6_auth
+    assert "pass" not in out_v6_auth
+    assert out_v6_auth == "https://[REDACTED]@[::1]:8080/p?key=REDACTED&model=m"
+
+    # (b) 括弧内の IPv6 URL: 閉じ括弧が残り K6 が消える
+    out_paren_v6 = core.redact_sensitive_text("(https://[2001:db8::1]/v1?token=K6)")
+    assert "K6" not in out_paren_v6
+    assert out_paren_v6 == "(https://[2001:db8::1]/v1?token=REDACTED)"
+    # 非 authority の [ ] は従来どおり終端
+    assert core.redact_sensitive_text("[https://h/p?token=K6]") == "[https://h/p?token=REDACTED]"
+
+    # (c) ヘッダー値全体の伏せが URL 区間分割より先に効く
+    out_bearer = core.redact_sensitive_text("Authorization: Bearer K7 https://h/p?model=m")
+    assert "K7" not in out_bearer
+    assert out_bearer == "Authorization: [REDACTED] https://h/p?model=m"
+
+    out_auth_url = core.redact_sensitive_text("Authorization: https://u:K8@h/p")
+    assert "K8" not in out_auth_url
+    assert out_auth_url == "Authorization: [REDACTED]"
+
+    out_quoted_hdr = core.redact_sensitive_text('x-api-key: "https://h/p?key=K9"')
+    assert "K9" not in out_quoted_hdr
+    assert out_quoted_hdr == 'x-api-key: "[REDACTED]"'
+
+    # 不正な未閉じ '[' 反復（200KB）でも線形時間で終わる
+    t0 = time.perf_counter()
+    core.redact_sensitive_text("a://[" * 40_000)
+    assert time.perf_counter() - t0 < 2.0
