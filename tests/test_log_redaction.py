@@ -1701,3 +1701,26 @@ def test_schemeless_enclosed_repeated_urls_stay_linear_and_redacted():
         assert elapsed < 2.0, f"non-linear slowdown: {elapsed:.3f}s"
         assert "K20" not in out and "K21" not in out and "=v" not in out
         assert out == expected_unit * 10_000
+
+
+def test_allowlisted_query_values_require_safe_characters():
+    """監査6b 2回目の戻し対応 (a)(b)(c): 許可クエリ名でも安全な文字だけの値のみ残し、境界不明な値は REDACTED。"""
+    # (a) 裸のカンマ区切りで後続接続先が model 値に続いた場合も K22・K23 が残らない
+    out_comma = core.redact_sensitive_text("u:K22@h?model=x,u2:K23@h2?k=v")
+    assert "K22" not in out_comma and "K23" not in out_comma
+    assert out_comma == "[REDACTED]@h?model=REDACTED"
+
+    # (b) 方式付き URL でも @ 等を含む許可クエリ値は REDACTED にして K24 が残らない
+    out_at = core.redact_sensitive_text("https://h/p?model=a@b:K24")
+    assert "K24" not in out_at
+    assert out_at == "https://h/p?model=REDACTED"
+
+    # (c) 対照: 安全な文字集合のモデル名・API バージョンはそのまま残る
+    assert core.redact_sensitive_text("https://h/p?model=gpt-4o-mini&api_version=2024-02-01") == (
+        "https://h/p?model=gpt-4o-mini&api_version=2024-02-01"
+    )
+    assert core.redact_sensitive_text("https://h/p?model=llama3:8b") == "https://h/p?model=llama3:8b"
+    assert core.redact_sensitive_text("https://h/p?model=org/model-1") == "https://h/p?model=org/model-1"
+    assert core.redact_sensitive_text("u:K22@h?model=org/model-1&api_version=2024-02-01") == (
+        "[REDACTED]@h?model=org/model-1&api_version=2024-02-01"
+    )
