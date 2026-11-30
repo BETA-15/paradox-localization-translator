@@ -1682,3 +1682,22 @@ def test_schemeless_userinfo_with_query_redacts_userinfo_and_query_preserving_pl
     out_long = core.redact_sensitive_text("user:K16@host?key=K17 " * 9_000)
     assert time.perf_counter() - t0 < 2.0
     assert "K16" not in out_long and "K17" not in out_long
+
+
+def test_schemeless_enclosed_repeated_urls_stay_linear_and_redacted():
+    """監査6b 戻し対応 (a)(b): 囲まれた方式なし接続先を 1 万回連続並べた行でも線形時間で全要素を伏せる。"""
+    import time
+
+    cases = [
+        ("(u:K20@h?k=v) " * 10_000, "([REDACTED]@h?k=REDACTED) "),
+        ("[u:K21@h/p?k=v] " * 10_000, "[[REDACTED]@h/p?k=REDACTED] "),
+        ("(u:K20@h?k=v)," * 10_000, "([REDACTED]@h?k=REDACTED),"),
+        ("[u:K21@h/p?k=v]," * 10_000, "[[REDACTED]@h/p?k=REDACTED],"),
+    ]
+    for sample, expected_unit in cases:
+        t0 = time.perf_counter()
+        out = core.redact_sensitive_text(sample)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 2.0, f"non-linear slowdown: {elapsed:.3f}s"
+        assert "K20" not in out and "K21" not in out and "=v" not in out
+        assert out == expected_unit * 10_000
