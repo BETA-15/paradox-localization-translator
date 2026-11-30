@@ -1586,3 +1586,31 @@ def test_ipv6_url_authority_and_header_before_url_redaction():
     t0 = time.perf_counter()
     core.redact_sensitive_text("a://[" * 40_000)
     assert time.perf_counter() - t0 < 2.0
+
+
+def test_header_value_ipv6_url_redacted_as_whole_while_plain_token_delimiter_preserved():
+    """監査6 4回目の戻し対応 (a)(b)(c): ヘッダー/Bearer 値が IPv6 URL でも一体で伏せ、通常値の区切りは維持。"""
+    import time
+
+    # (a) 未引用の Authorization/Bearer/x-api-key 値が IPv6 URL でも ']' で切れず K9/K10/K11 が残らない
+    out_auth_v6 = core.redact_sensitive_text("Authorization: Bearer https://[::1]:8080/p?key=K9&model=m")
+    assert "K9" not in out_auth_v6
+    assert out_auth_v6 == "Authorization: [REDACTED]"
+
+    out_xkey_v6 = core.redact_sensitive_text("x-api-key: https://[2001:db8::1]/v1?token=K10")
+    assert "K10" not in out_xkey_v6
+    assert out_xkey_v6 == "x-api-key: [REDACTED]"
+
+    out_bearer_v6 = core.redact_sensitive_text("Bearer https://[::1]:8080/p?key=K11")
+    assert "K11" not in out_bearer_v6
+    assert out_bearer_v6 == "Bearer [REDACTED]"
+
+    # (b) 対照: URL でない通常値の終端（カンマ等）は従来どおり不変
+    assert core.redact_sensitive_text("Authorization: Bearer sk-test-DUMMY, next") == "Authorization: [REDACTED], next"
+    assert core.redact_sensitive_text("Bearer sk-test-DUMMY, next") == "Bearer [REDACTED], next"
+
+    # (c) 200KB 長行でも線形時間
+    for sample in ("Authorization: " + "a" * 200_000, "Bearer " + "a" * 200_000):
+        t0 = time.perf_counter()
+        core.redact_sensitive_text(sample)
+        assert time.perf_counter() - t0 < 2.0
