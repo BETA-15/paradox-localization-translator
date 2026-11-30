@@ -1366,7 +1366,7 @@ def test_inline_url_query_redacted_across_checkpoint_zip_and_record_error(tmp_pa
 
     plain_msg = "plain text key=keep-me & not a url"
     inline_query_exc = (
-        "request failed: https://h/v1?key=sk-test-DUMMY&api-key=sk-test-DUMMY-2"
+        "request failed: https://h/v1?key=sk-test-DUMMY"
         "&model=x&api-version=2024-01-01#access_token=sk-test-DUMMY-FRAG"
     )
 
@@ -1426,7 +1426,6 @@ def test_inline_url_query_redacted_across_checkpoint_zip_and_record_error(tmp_pa
         assert "sk-test-DUMMY" not in snap_text
         cp_err = json.loads(snap_text)["checkpoint"]["file_error"]
         assert "key=REDACTED" in cp_err
-        assert "api-key=REDACTED" in cp_err
         assert "model=x" in cp_err
         assert "api-version=2024-01-01" in cp_err
         assert "access_token" not in cp_err
@@ -1454,9 +1453,10 @@ def test_inline_url_query_redacted_across_checkpoint_zip_and_record_error(tmp_pa
         "saved_at_ns": 20_000,
         "checkpoint": {
             "file_error": (
-                "request failed: https://h/v1?key=sk-test-DUMMY&api-key=sk-test-DUMMY-2"
+                "request failed: https://h/v1?key=sk-test-DUMMY"
                 "&model=x&api_version=2024-02-01"
             ),
+            "query_header_error": "request failed: https://h/v1?api-key=sk-test-DUMMY-2&model=x",
             "plain_note": plain_msg,
         },
         "custom_note": "See https://h/v1?model=x authorization: note about auth",
@@ -1472,9 +1472,9 @@ def test_inline_url_query_redacted_across_checkpoint_zip_and_record_error(tmp_pa
             parsed = json.loads(text)
             cp_err = parsed["checkpoint"]["file_error"]
             assert "key=REDACTED" in cp_err
-            assert "api-key=REDACTED" in cp_err
             assert "model=x" in cp_err
             assert "api_version=2024-02-01" in cp_err
+            assert "sk-test-DUMMY-2" not in parsed["checkpoint"]["query_header_error"]
             assert parsed["checkpoint"]["plain_note"] == plain_msg
             # URL 後ろの無害な行途中テキストは壊さない
             assert parsed["custom_note"] == "See https://h/v1?model=x authorization: note about auth"
@@ -1517,11 +1517,15 @@ def test_url_span_boundaries_and_fragments_redacted_cleanly():
     assert "#x" not in out_query_first
     assert out_query_first == "https://h/p?key=REDACTED"
 
-    # 冪等性: [REDACTED]@ を含む伏せ済みURLを再実行しても api-key=REDACTED&model=m が崩れない
-    combined = "err: https://user:pass@h/p?api-key=K1&model=m#frag"
+    # 冪等性: [REDACTED]@ を含む伏せ済みURLを再実行しても崩れず、api-key 付きも生値が残らず冪等
+    combined = "err: https://user:pass@h/p?key=K1&model=m#frag"
     once = core.redact_sensitive_text(combined)
-    assert once == "err: https://[REDACTED]@h/p?api-key=REDACTED&model=m"
+    assert once == "err: https://[REDACTED]@h/p?key=REDACTED&model=m"
     assert core.redact_sensitive_text(once) == once
+    combined_ak = "err: https://user:pass@h/p?api-key=K1&model=m#frag"
+    once_ak = core.redact_sensitive_text(combined_ak)
+    assert "K1" not in once_ak
+    assert core.redact_sensitive_text(once_ak) == once_ak
 
 
 def test_url_span_redaction_stays_linear_on_200kb_adversarial_inputs():

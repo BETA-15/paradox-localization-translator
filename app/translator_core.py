@@ -1093,25 +1093,23 @@ def is_safe_diagnostic_query_param(name: str) -> bool:
     return norm in SAFE_DIAGNOSTIC_URL_QUERY_KEYS
 
 
-def _redact_plain_and_headers(text: str, *, at_line_start: bool = True) -> str:
+def _redact_plain_and_headers(text: str) -> str:
     if not text:
         return text
-    src = text if at_line_start else "!" + text
-    out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", src)
+    out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", text)
     out = _REDACT_PLAIN_HEADER_RE.sub(lambda m: next(g for g in m.groups() if g is not None) + "[REDACTED]", out)
     out = _REDACT_BEARER_RE.sub(r"\1[REDACTED]", out)
     out = _redact_userinfo(out)
     out = _REDACT_INVALID_PORT_USERINFO_RE.sub(r"\1[REDACTED]@", out)
-    return out if at_line_start else out[1:]
+    return out
 
 
 def _redact_url_span(url_core: str) -> str:
-    """Drop #fragment first, redact head with standard rules, and apply allowlist to query."""
+    """Drop #fragment first, then apply query allowlist (head redaction already ran on full text)."""
     before_hash = url_core.split("#", 1)[0]
     if "?" not in before_hash:
-        return _redact_plain_and_headers(before_hash, at_line_start=False)
+        return before_hash
     head, query_raw = before_hash.split("?", 1)
-    redacted_head = _redact_plain_and_headers(head, at_line_start=False)
     redacted_items = []
     for item in query_raw.split("&"):
         if not item:
@@ -1119,12 +1117,27 @@ def _redact_url_span(url_core: str) -> str:
         elif "=" in item:
             k, v = item.split("=", 1)
             if is_safe_diagnostic_query_param(urllib.parse.unquote_plus(k)):
-                redacted_items.append(f"{k}={_redact_plain_and_headers(v, at_line_start=False)}")
+                redacted_items.append(f"{k}={v}")
             else:
                 redacted_items.append(f"{k}=REDACTED")
         else:
             redacted_items.append("REDACTED")
-    return f"{redacted_head}?{'&'.join(redacted_items)}"
+    return f"{head}?{'&'.join(redacted_items)}"
+
+
+def _scan_authority_bracket(text: str, start: int, n: int) -> int:
+    """If text[start] == '[', advance past matching ']' when valid authority bracket; else return start."""
+    if start >= n or text[start] != "[":
+        return start
+    j = start + 1
+    while j < n:
+        ch = text[j]
+        if ch == "]":
+            return j + 1
+        if ch.isspace() or ch in "/?#" or ch in _URL_STOP_CHARS:
+            return start
+        j += 1
+    return start
 
 
 def _split_url_spans(text: str) -> list[tuple[bool, str]]:
@@ -1144,6 +1157,11 @@ def _split_url_spans(text: str) -> list[tuple[bool, str]]:
                 first_letter = k
             k -= 1
         end = sep + 3
+        end = _scan_authority_bracket(text, end, n)
+        if end < n and text[end] == "@":
+            after_at = _scan_authority_bracket(text, end + 1, n)
+            if after_at > end + 1:
+                end = after_at
         while end < n:
             ch = text[end]
             if ch.isspace():
@@ -1176,20 +1194,11 @@ def redact_sensitive_text(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     out = _redact_exception_values(text)
+    out = _redact_plain_and_headers(out)
     segments = _split_url_spans(out)
     if len(segments) == 1 and not segments[0][0]:
-        return _redact_plain_and_headers(segments[0][1], at_line_start=True)
-    parts: list[str] = []
-    at_line_start = True
-    for is_url, seg in segments:
-        if is_url:
-            parts.append(_redact_url_span(seg))
-            at_line_start = False
-        else:
-            parts.append(_redact_plain_and_headers(seg, at_line_start=at_line_start))
-            if seg:
-                at_line_start = seg[-1] in ("\n", "\r")
-    return "".join(parts)
+        return segments[0][1]
+    return "".join(_redact_url_span(seg) if is_url else seg for is_url, seg in segments)
 
 
 def redact_sensitive_obj(obj):
