@@ -409,3 +409,183 @@ def test_existing_files_with_secret_url_are_not_modified_on_startup_or_load(tmp_
     assert not (set(writes) & protected)
     for k in ("prefs", "profiles", "workspace", "session", "resume"):
         assert paths[k].read_text(encoding="utf-8") == before[k], k
+
+
+def test_scheme_detection_uses_leading_scheme_only():
+    """R0985 戻し(1): 先頭が ^[A-Za-z][A-Za-z0-9+.-]*:// のときだけ方式付きと判定する。"""
+    # 方式なし URL のクエリ内に :// があっても authority を正しく取り出して拒否する
+    for bad_url in (
+        "u:K40@h?model=a://b",
+        "h/p?x=https://u:K41@z",
+        "123://u:K40@h/v1",
+    ):
+        with pytest.raises(ValueError) as exc_info:
+            core.validate_endpoint_url_for_save(bad_url)
+        assert "K40" not in str(exc_info.value) and "K41" not in str(exc_info.value)
+
+    # 通信時判定（_base_url_for_provider）も同じ方式判定で u:K40@h?model=a://b を拒否する
+    with pytest.raises(ValueError) as exc_info:
+        core._base_url_for_provider("OpenAI", "u:K40@h?model=a://b")
+    assert "K40" not in str(exc_info.value)
+
+    # 方式なし＋許可クエリ値に :// があっても authority は h として正しく扱う
+    ok_url = "h/p?model=https://example.com"
+    assert core.validate_endpoint_url_for_save(ok_url) == ok_url
+    assert core._base_url_for_provider("OpenAI", ok_url) == "https://h/p?model=https://example.com"
+
+
+def test_legacy_loaded_urls_survive_autosave_and_model_fetch_while_new_edits_and_start_reject(
+    tmp_path, monkeypatch
+):
+    """R0985 戻し(2)(3) a/c/d: 既存読込値は自動保存・モデル取得後保存で変えず、新規不正値と翻訳開始は拒否。"""
+    import queue as queue_mod
+
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    legacy_url = "https://u:K42@legacy.example.invalid/v1?key=K42Q"
+    legacy_mon_url = "https://u:K43@legacy-mon.example.invalid/v1?key=K43Q"
+    new_bad_url = "https://u:K44@evil.example.invalid/v1"
+    new_bad_mon_url = "https://evil-mon.example.invalid/v1?token=K45"
+
+    core.save_json(paths["prefs"], {
+        "version": 2,
+        "translation_llm": {"provider": "OpenAI", "url": legacy_url, "model": "m-old"},
+        "monitor_llm": {"provider": "OpenAI", "url": legacy_mon_url, "model": "mon-old"},
+    })
+    core.save_json(paths["workspace"], {
+        "schema_version": 3,
+        "saved_at_ns": 100,
+        "models": {"provider": "OpenAI", "url": legacy_url, "model": "m-old"},
+        "monitor": {"provider": "OpenAI", "url": legacy_mon_url, "model": "mon-old"},
+    })
+
+    state = _build_state(tmp_path, "http://localhost:11434", "http://localhost:11434")
+    state.app_preferences = core.load_json(paths["prefs"], {})
+    state.events = queue_mod.Queue()
+    state.monitor_path_var = _FakeVar("")
+    state.monitor_target_summary_var = _FakeVar("")
+    state.mod_status_search_var = _FakeVar("")
+    state.chinese_target_display_var = _FakeVar("日本語")
+    state._select_chinese_target_language = lambda: None
+    state._refresh_chinese_queue_tree = lambda: None
+    state._set_target_lang = lambda *_a, **_kw: None
+    state.after_idle = lambda *_a, **_kw: None
+    state.chinese_worker = None
+    state.chinese_queue_items = [{"input": str(tmp_path / "ModZH"), "output": str(tmp_path / "out_zh" / "ModZH")}]
+
+    errors = []
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(msg))
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
+
+    # 起動時の workspace 復元で既存 URL を読み込む
+    main.App._restore_workspace_state(state)
+    assert state.url_var.get() == legacy_url
+    assert state.monitor_url_var.get() == legacy_mon_url
+
+    # (a-1) 起動15秒後の自動保存タイマー: 既存 URL は置き換えずそのまま保つ
+    main.App._workspace_autosave_tick(state)
+    ws_after_auto = json.loads(paths["workspace"].read_text(encoding="utf-8"))
+    assert ws_after_auto["models"]["url"] == legacy_url
+    assert ws_after_auto["monitor"]["url"] == legacy_mon_url
+
+    # (a-2) モデル取得成功イベント（monitor_models -> _save_llm_preferences）: 既存 URL を変えない
+    state.events.put(("monitor_models", ["m-new"]))
+    main.App._poll_events(state)
+    prefs_after_fetch = json.loads(paths["prefs"].read_text(encoding="utf-8"))
+    assert prefs_after_fetch["translation_llm"]["url"] == legacy_url
+    assert prefs_after_fetch["monitor_llm"]["url"] == legacy_mon_url
+    ws_after_fetch = json.loads(paths["workspace"].read_text(encoding="utf-8"))
+    assert ws_after_fetch["models"]["url"] == legacy_url
+    assert ws_after_fetch["monitor"]["url"] == legacy_mon_url
+    assert errors == []
+
+    # (c) 利用者が別の不正値に変えた場合は拒否し、直前の値（＝既存値）へ戻す
+    state.url_var.set(new_bad_url)
+    assert main.App.apply_translation_settings_everywhere(state, silent=False) is False
+    assert state.url_var.get() == legacy_url
+    assert errors and "K44" not in errors[-1]
+    assert "K44" not in paths["prefs"].read_text(encoding="utf-8")
+    assert "K44" not in paths["workspace"].read_text(encoding="utf-8")
+
+    state.monitor_url_var.set(new_bad_mon_url)
+    assert main.App.apply_monitor_settings(state, silent=False) is False
+    assert state.monitor_url_var.get() == legacy_mon_url
+    assert "K45" not in errors[-1]
+    assert "K45" not in paths["prefs"].read_text(encoding="utf-8")
+
+    # (d) 翻訳開始・事前確認は既存の不正値であっても拒否して止める
+    state.queue_items = [{"input": str(tmp_path / "ModA"), "output": str(tmp_path / "out" / "ModA")}]
+    started = []
+    monkeypatch.setattr(main.threading, "Thread", lambda *a, **kw: started.append((a, kw)) or SimpleNamespace(start=lambda: None))
+    err_before = len(errors)
+    main.App._start_normal_selected(state, [0], _llm_ready=False)
+    assert started == []
+    assert len(errors) > err_before and "K42" not in errors[-1]
+    main.App._start_normal_selected(state, [0], _llm_ready=True)
+    assert started == []
+    assert main.App._begin_llm_preflight(state, "ctx", lambda: None) is False
+    main.App._start_chinese_selected(state, [0], _llm_ready=True)
+    assert started == []
+
+
+def test_legacy_resume_decline_and_profile_bulk_resave_preserve_legacy_urls(tmp_path, monkeypatch):
+    """R0985 戻し(2)(3) b: 旧 resume 復元辞退・旧プロフィールを含む一括保存で旧値が変わらない。"""
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    legacy_resume_url = "https://u:K46@resume.example.invalid/v1?key=K46Q"
+    legacy_prof_url = "https://u:K47@profile.example.invalid/v1?key=K47Q"
+    good_url = "https://ok.example.invalid/v1"
+
+    core.save_json(paths["resume"], {
+        "schema_version": 1,
+        "saved_at_ns": 200,
+        "active": True,
+        "restore_on_launch": True,
+        "queue": [{"input": "ModOld"}],
+        "settings": {"provider": "OpenAI", "url": legacy_resume_url, "model": "m"},
+    })
+    core.save_json(paths["profiles"], {
+        "legacy_prof": {
+            "label": "old",
+            "provider": "OpenAI",
+            "url": legacy_prof_url,
+            "model": "m",
+            "batch": 40,
+            "workers": 1,
+            "preset": "CK3",
+        },
+        "other_prof": {
+            "label": "other",
+            "provider": "OpenAI",
+            "url": good_url,
+            "model": "m2",
+            "batch": 40,
+            "workers": 1,
+            "preset": "CK3",
+        },
+    })
+
+    state = _build_state(tmp_path, good_url, good_url)
+    state.model_profiles = core.load_json(paths["profiles"], {})
+    state.profile_tree = SimpleNamespace(selection=lambda: ("other_prof",))
+
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *_a, **_kw: True)
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
+    monkeypatch.setattr(main.messagebox, "showerror", lambda *_a, **_kw: None)
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *_a, **_kw: "new_prof")
+
+    # 1. 旧 resume の復元辞退: active/restore_on_launch だけ落ち、旧 URL は変わらない
+    main.App._disable_resume_offer(state)
+    resume_after = json.loads(paths["resume"].read_text(encoding="utf-8"))
+    assert resume_after["active"] is False
+    assert resume_after["restore_on_launch"] is False
+    assert resume_after["settings"]["url"] == legacy_resume_url
+
+    # 2. 旧プロフィールを含む一括再保存（新規追加・別項目削除）でも旧プロフィールの URL が変わらない
+    assert main.App.save_current_profile(state) is True
+    profs_after_add = json.loads(paths["profiles"].read_text(encoding="utf-8"))
+    assert profs_after_add["legacy_prof"]["url"] == legacy_prof_url
+    assert profs_after_add["new_prof"]["url"] == good_url
+
+    main.App.delete_profile(state)
+    profs_after_del = json.loads(paths["profiles"].read_text(encoding="utf-8"))
+    assert profs_after_del["legacy_prof"]["url"] == legacy_prof_url
+    assert "other_prof" not in profs_after_del
