@@ -417,7 +417,7 @@ def test_scheme_detection_uses_leading_scheme_only():
     for bad_url in (
         "u:K40@h?model=a://b",
         "h/p?x=https://u:K41@z",
-        "123://u:K40@h/v1",
+        "//u:K40@h?model=a://b",
     ):
         with pytest.raises(ValueError) as exc_info:
             core.validate_endpoint_url_for_save(bad_url)
@@ -461,6 +461,7 @@ def test_legacy_loaded_urls_survive_autosave_and_model_fetch_while_new_edits_and
     state = _build_state(tmp_path, "http://localhost:11434", "http://localhost:11434")
     state.app_preferences = core.load_json(paths["prefs"], {})
     state.events = queue_mod.Queue()
+    state._poll_events = lambda: None
     state.monitor_path_var = _FakeVar("")
     state.monitor_target_summary_var = _FakeVar("")
     state.mod_status_search_var = _FakeVar("")

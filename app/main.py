@@ -1465,21 +1465,55 @@ def _sanitize_persisted_secrets(obj, *, redact_urls: bool = False):
     return cleaned
 
 
-def _initial_valid_endpoint_url(raw_url: str, provider: str) -> str:
-    raw = (raw_url or "").strip()
+def _remember_loaded_endpoint_url(app, raw_url, *, monitor: bool = False):
+    """Remember a URL loaded from an existing persisted file so unchanged saves keep it intact."""
+    raw = (raw_url or "").strip() if isinstance(raw_url, str) else ""
+    loaded_attr = "_loaded_monitor_url" if monitor else "_loaded_url"
+    last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
+    prov_var = getattr(app, "monitor_provider_var", None) if monitor else getattr(app, "provider_var", None)
+    provider = prov_var.get() if prov_var is not None else "Ollama"
     if raw:
         try:
-            return core.validate_endpoint_url_for_save(raw)
-        except ValueError:
+            setattr(app, loaded_attr, raw)
+            setattr(app, last_attr, raw)
+        except Exception:
             pass
-    return core.default_url_for_provider(provider)
+    else:
+        try:
+            setattr(app, loaded_attr, None)
+            setattr(app, last_attr, core.default_url_for_provider(provider))
+        except Exception:
+            pass
+
+
+def _remember_loaded_profile_urls(app):
+    """Remember URLs loaded from an existing model_profiles.json."""
+    urls = set()
+    profiles = getattr(app, "model_profiles", None)
+    if isinstance(profiles, dict):
+        for entry in profiles.values():
+            if isinstance(entry, dict) and isinstance(entry.get("url"), str) and entry["url"].strip():
+                urls.add(entry["url"].strip())
+    try:
+        setattr(app, "_loaded_profile_urls", urls)
+    except Exception:
+        pass
+
+
+def _is_loaded_legacy_url(app, raw: str, *, monitor: bool = False) -> bool:
+    if not raw:
+        return False
+    loaded_attr = "_loaded_monitor_url" if monitor else "_loaded_url"
+    loaded = getattr(app, loaded_attr, None)
+    return isinstance(loaded, str) and bool(loaded) and raw == loaded
 
 
 def _fallback_valid_endpoint_url(app, *, monitor: bool = False) -> str:
     last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
+    loaded_attr = "_loaded_monitor_url" if monitor else "_loaded_url"
     prov_var = getattr(app, "monitor_provider_var", None) if monitor else getattr(app, "provider_var", None)
     provider = prov_var.get() if prov_var is not None else "Ollama"
-    candidates = [getattr(app, last_attr, None)]
+    candidates = [getattr(app, last_attr, None), getattr(app, loaded_attr, None)]
     prefs = getattr(app, "app_preferences", None)
     if isinstance(prefs, dict):
         sec = prefs.get("monitor_llm" if monitor else "translation_llm")
@@ -1491,22 +1525,30 @@ def _fallback_valid_endpoint_url(app, *, monitor: bool = False) -> str:
             candidates.append(start_st.get("url"))
     for cand in candidates:
         if isinstance(cand, str) and cand.strip():
+            stripped = cand.strip()
+            if _is_loaded_legacy_url(app, stripped, monitor=monitor):
+                return stripped
             try:
-                return core.validate_endpoint_url_for_save(cand)
+                return core.validate_endpoint_url_for_save(stripped)
             except ValueError:
                 continue
     return core.default_url_for_provider(provider)
 
 
-def _validate_endpoint_url_field(app, *, monitor: bool = False, notify: bool = False, restore_var: bool = True) -> tuple[str, bool]:
+def _validate_endpoint_url_field(
+    app, *, monitor: bool = False, notify: bool = False, restore_var: bool = True, allow_legacy: bool = True
+) -> tuple[str, bool]:
     var = getattr(app, "monitor_url_var", None) if monitor else getattr(app, "url_var", None)
     last_attr = "_last_valid_monitor_url" if monitor else "_last_valid_url"
+    loaded_attr = "_loaded_monitor_url" if monitor else "_loaded_url"
     raw = ""
     if var is not None:
         try:
             raw = (var.get() or "").strip()
         except Exception:
             raw = ""
+    if allow_legacy and _is_loaded_legacy_url(app, raw, monitor=monitor):
+        return raw, True
     fallback = _fallback_valid_endpoint_url(app, monitor=monitor)
     try:
         valid = core.validate_endpoint_url_for_save(raw)
@@ -1526,6 +1568,8 @@ def _validate_endpoint_url_field(app, *, monitor: bool = False, notify: bool = F
     if valid:
         try:
             setattr(app, last_attr, valid)
+            if getattr(app, loaded_attr, None) != valid:
+                setattr(app, loaded_attr, None)
         except Exception:
             pass
     return valid, True
@@ -1638,6 +1682,7 @@ class App(BaseTk):
 
         self.model_stats = load_persistent_json(STATS_PATH, {}, i18n.t('p0.model_statistics'))
         self.model_profiles = load_persistent_json(PROFILES_PATH, {}, i18n.t('p0.model_profiles'))
+        _remember_loaded_profile_urls(self)
         self.benchmark_controller: core.TranslationController | None = None
         self.proofread_controller: core.TranslationController | None = None
         self.proofread_thread = None
@@ -1669,7 +1714,7 @@ class App(BaseTk):
         self.api_key_var = tk.StringVar(value="")
         self._api_key_provider = self.provider_var.get(); self._api_keys_by_provider = {}
         self.url_var = tk.StringVar(value=last_translation.get("url") or core.default_url_for_provider(last_translation.get("provider", "Ollama")))
-        self._last_valid_url = _initial_valid_endpoint_url(self.url_var.get(), self.provider_var.get())
+        _remember_loaded_endpoint_url(self, last_translation.get("url"), monitor=False)
         self.model_var = tk.StringVar(value=last_translation.get("model") or core.DEFAULT_MODEL)
         self.preset_var = tk.StringVar(value="CK3")
         saved_target=str((self.app_preferences or {}).get("target_lang") or core.DEFAULT_TARGET_LANG) if isinstance(getattr(self,"app_preferences",None),dict) else core.DEFAULT_TARGET_LANG
@@ -1758,7 +1803,7 @@ class App(BaseTk):
         self.monitor_check_translation_mods_var = tk.BooleanVar(value=True)
         self.monitor_provider_var = tk.StringVar(value=last_monitor.get("provider", "Ollama"))
         self.monitor_url_var = tk.StringVar(value=last_monitor.get("url") or core.default_url_for_provider(last_monitor.get("provider", "Ollama")))
-        self._last_valid_monitor_url = _initial_valid_endpoint_url(self.monitor_url_var.get(), self.monitor_provider_var.get())
+        _remember_loaded_endpoint_url(self, last_monitor.get("url"), monitor=True)
         self.monitor_api_key_var = tk.StringVar(value="")
         self._monitor_api_key_provider = self.monitor_provider_var.get(); self._monitor_api_keys_by_provider = {}
         self.monitor_model_var = tk.StringVar(value=last_monitor.get("model", ""))
@@ -2736,7 +2781,7 @@ class App(BaseTk):
         if any(_item_target_lang(self.chinese_queue_items[index]) not in core.CHINESE_BASIS_TARGETS
                for index in selected_indices):
             messagebox.showinfo(APP_NAME, i18n.t("u2.supported_targets_reason")); return
-        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True, allow_legacy=False)
         if not ok:
             return
         if not _llm_ready:
@@ -3431,6 +3476,7 @@ class App(BaseTk):
             except Exception:
                 if not current_glossary or current_glossary==str(old_root/'設定'/'glossary.json'): self.glossary_path_var.set(str(DEFAULT_GLOSSARY))
             self.model_stats=load_persistent_json(STATS_PATH,{},i18n.t('u5.model_stats')); self.model_profiles=load_persistent_json(PROFILES_PATH,{},i18n.t('u5.model_profiles'))
+            _remember_loaded_profile_urls(self)
             # Large status cache is intentionally not decoded here; its worker does that.
             self.mod_status_cache={'version':MOD_STATUS_CACHE_VERSION,'items':{}}
             _cls=load_persistent_json(MOD_CLASSIFICATION_CACHE_PATH,{'schema':2,'mods':{}},i18n.t('u5.classification_cache')); _cls=_cls if isinstance(_cls,dict) else {'schema':2,'mods':{}}
@@ -6253,6 +6299,7 @@ class App(BaseTk):
         default_mon_url = core.default_url_for_provider(provider)
         self.monitor_url_var.set(default_mon_url)
         self._last_valid_monitor_url = default_mon_url
+        self._loaded_monitor_url = None
         self.monitor_model_var.set("")
         self.monitor_connection_var.set(i18n.t('u6.monitor_llm_not_checked'))
         self._save_llm_preferences()
@@ -8546,6 +8593,7 @@ class App(BaseTk):
         default_url=core.default_url_for_provider(self.provider_var.get())
         self.url_var.set(default_url)
         self._last_valid_url=default_url
+        self._loaded_url=None
         self.model_var.set("")
         self.refresh_models()
 
@@ -8672,13 +8720,20 @@ class App(BaseTk):
         if not p: return False
         prov=p.get("provider","Ollama")
         raw_url=p.get("url",core.default_url_for_provider(prov))
-        try:
-            valid_url=core.validate_endpoint_url_for_save(raw_url)
-        except ValueError as exc:
-            messagebox.showerror(APP_NAME, str(exc))
-            return False
-        self.provider_var.set(prov); self.url_var.set(valid_url)
-        self._last_valid_url=valid_url or core.default_url_for_provider(prov)
+        stripped_url=(raw_url or "").strip() if isinstance(raw_url, str) else ""
+        loaded_profiles=getattr(self, "_loaded_profile_urls", set())
+        if stripped_url and stripped_url in loaded_profiles:
+            self.provider_var.set(prov); self.url_var.set(stripped_url)
+            _remember_loaded_endpoint_url(self, stripped_url, monitor=False)
+        else:
+            try:
+                valid_url=core.validate_endpoint_url_for_save(raw_url)
+            except ValueError as exc:
+                messagebox.showerror(APP_NAME, str(exc))
+                return False
+            self.provider_var.set(prov); self.url_var.set(valid_url)
+            self._last_valid_url=valid_url or core.default_url_for_provider(prov)
+            self._loaded_url=None
         self.model_var.set(p.get("model","")); self.batch_var.set(p.get("batch",40)); self.workers_var.set(p.get("workers",1)); self.preset_var.set(p.get("preset","CK3")); self.profile_var.set(name)
         self._swap_api_key_for_provider()
         self.refresh_models()
@@ -9795,7 +9850,7 @@ class App(BaseTk):
         selected_indices = sorted(set(int(x) for x in selected_indices if 0 <= int(x) < len(self.queue_items)))
         if not selected_indices:
             messagebox.showinfo(APP_NAME, i18n.t('u1.select_translation_items_period')); return
-        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True, allow_legacy=False)
         if not ok:
             return
         if not _llm_ready:
@@ -10502,12 +10557,8 @@ class App(BaseTk):
 
             m=data.get("models") or {}
             self.provider_var.set(m.get("provider",self.provider_var.get())); self.url_var.set(m.get("url",self.url_var.get())); self.model_var.set(m.get("model",self.model_var.get()))
-            try:
-                _valid_restored_url = core.validate_endpoint_url_for_save(self.url_var.get())
-                if _valid_restored_url:
-                    self._last_valid_url = _valid_restored_url
-            except ValueError:
-                pass
+            if isinstance(m.get("url"), str) and m.get("url").strip():
+                _remember_loaded_endpoint_url(self, m.get("url"), monitor=False)
             self.preset_var.set(m.get("preset",self.preset_var.get())); self.batch_var.set(max(1,int(m.get("batch",self.batch_var.get()) or 40))); self.workers_var.set(max(1,int(m.get("workers",self.workers_var.get()) or 1)))
             self.extra_rules_var.set(m.get("extra_rules", self.extra_rules_var.get()))
             self.normalize_spacing_var.set(bool(m.get("normalize_spacing",_normalize_spacing_enabled(self))))
@@ -10520,12 +10571,8 @@ class App(BaseTk):
             self.monitor_path_var.set(self.monitor_target_paths[0] if self.monitor_target_paths else "")
             self.monitor_interval_var.set(max(3,int(mon.get("interval",self.monitor_interval_var.get()) or 15))); self.monitor_use_llm_var.set(bool(mon.get("use_llm",self.monitor_use_llm_var.get())))
             self.monitor_check_translation_mods_var.set(bool(mon.get("check_translation_mods",self.monitor_check_translation_mods_var.get()))); self.monitor_provider_var.set(mon.get("provider",self.monitor_provider_var.get())); self.monitor_url_var.set(mon.get("url",self.monitor_url_var.get())); self.monitor_model_var.set(mon.get("model",self.monitor_model_var.get()))
-            try:
-                _valid_restored_mon = core.validate_endpoint_url_for_save(self.monitor_url_var.get())
-                if _valid_restored_mon:
-                    self._last_valid_monitor_url = _valid_restored_mon
-            except ValueError:
-                pass
+            if isinstance(mon.get("url"), str) and mon.get("url").strip():
+                _remember_loaded_endpoint_url(self, mon.get("url"), monitor=True)
             if self.monitor_target_paths: self.monitor_target_summary_var.set(i18n.t('u7.monitored_locations_previous_state_restored', count=len(self.monitor_target_paths)))
 
             st=data.get("translation_status") or {}
@@ -10611,10 +10658,14 @@ class App(BaseTk):
         # Worker checkpoints must not read Tk variables directly.
         if threading.current_thread() is not threading.main_thread():
             st=dict(getattr(self,"translation_start_settings",{}) or {})
-            try:
-                safe_url=core.validate_endpoint_url_for_save(st.get("url",""))
-            except ValueError:
-                safe_url=_fallback_valid_endpoint_url(self, monitor=False)
+            raw_url=(st.get("url","") or "").strip() if isinstance(st.get("url",""), str) else ""
+            if _is_loaded_legacy_url(self, raw_url, monitor=False):
+                safe_url=raw_url
+            else:
+                try:
+                    safe_url=core.validate_endpoint_url_for_save(raw_url)
+                except ValueError:
+                    safe_url=_fallback_valid_endpoint_url(self, monitor=False)
             return {"extra_rules":_session_extra_rules(self),"provider":st.get("provider",""),"url":safe_url,"model":st.get("model",""),"preset":st.get("preset","CK3"),
                     "batch":st.get("batch",40),"workers":st.get("workers",1),"repair":st.get("repair",True),
                     "normalize_spacing":st.get("normalize_spacing", True),
@@ -10673,10 +10724,12 @@ class App(BaseTk):
             data["checkpoint"]=checkpoint
         settings_obj=data.get("settings")
         if isinstance(settings_obj, dict) and isinstance(settings_obj.get("url"), str):
-            try:
-                settings_obj["url"]=core.validate_endpoint_url_for_save(settings_obj["url"])
-            except ValueError:
-                settings_obj["url"]=_fallback_valid_endpoint_url(self, monitor=False)
+            raw_settings_url=settings_obj["url"].strip()
+            if not _is_loaded_legacy_url(self, raw_settings_url, monitor=False):
+                try:
+                    settings_obj["url"]=core.validate_endpoint_url_for_save(settings_obj["url"])
+                except ValueError:
+                    settings_obj["url"]=_fallback_valid_endpoint_url(self, monitor=False)
         data=_sanitize_persisted_secrets(data)
         core.save_json(SESSION_PATH,data)
         core.save_json(RESUME_STATE_PATH,data)
@@ -10750,12 +10803,8 @@ class App(BaseTk):
         self.current_queue_index=max(0,int(data.get("queue_index",0) or 0))
         s=data.get("settings",{})
         self.provider_var.set(s.get("provider",self.provider_var.get())); self.url_var.set(s.get("url",self.url_var.get())); self.model_var.set(s.get("model",self.model_var.get())); self.preset_var.set(s.get("preset",self.preset_var.get()))
-        try:
-            _valid_session_url = core.validate_endpoint_url_for_save(self.url_var.get())
-            if _valid_session_url:
-                self._last_valid_url = _valid_session_url
-        except ValueError:
-            pass
+        if isinstance(s.get("url"), str) and s.get("url").strip():
+            _remember_loaded_endpoint_url(self, s.get("url"), monitor=False)
         self.extra_rules_var.set(s.get("extra_rules", self.extra_rules_var.get()))
         self.normalize_spacing_var.set(bool(s.get("normalize_spacing", True)))
         self.batch_var.set(s.get("batch",40)); self.workers_var.set(s.get("workers",1)); self.repair_var.set(s.get("repair",True)); self.dual_var.set(s.get("dual",False)); self.autoqa_var.set(s.get("autoqa",True)); self.glossary_path_var.set(s.get("glossary",str(DEFAULT_GLOSSARY)))
@@ -10890,7 +10939,7 @@ class App(BaseTk):
     def _begin_llm_preflight(self, context, callback):
         if self.llm_preflight_thread is not None:
             messagebox.showinfo(APP_NAME,i18n.t('u5.connection_check_busy')); return False
-        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
+        safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True, allow_legacy=False)
         if not ok:
             return False
         provider=self.provider_var.get(); url=safe_url or core.default_url_for_provider(provider)

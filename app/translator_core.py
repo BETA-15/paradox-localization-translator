@@ -1298,6 +1298,32 @@ def _urlopen(req: urllib.request.Request, timeout: float):
     return _DEFAULT_OPENER.open(req, timeout=timeout)
 
 
+_URL_SCHEME_PREFIX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+
+def _parse_endpoint_url_parts(raw_url: str) -> tuple[bool, str, urllib.parse.SplitResult | None]:
+    """Parse leading scheme, raw authority (before /, ?, #), and urlsplit result using one rule."""
+    base = (raw_url or "").strip()
+    if not base:
+        return False, "", None
+    has_scheme = bool(_URL_SCHEME_PREFIX_RE.match(base))
+    if has_scheme:
+        after_scheme = base.split("://", 1)[1]
+        split_target = base
+    elif base.startswith("//"):
+        after_scheme = base[2:]
+        split_target = base
+    else:
+        after_scheme = base
+        split_target = "//" + base
+    authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
+    try:
+        probe = urllib.parse.urlsplit(split_target)
+    except ValueError:
+        probe = None
+    return has_scheme, authority, probe
+
+
 def _has_forbidden_url_authority(raw_url: str) -> bool:
     """Return True when the URL authority contains userinfo, %40/%3A, whitespace, or control chars."""
     base = (raw_url or "").strip()
@@ -1305,17 +1331,7 @@ def _has_forbidden_url_authority(raw_url: str) -> bool:
         return False
     # 通信層（urllib.request.Request）は「//」の後から最初の / ? # までを接続先として切り出し、
     # % を復号してから http.client へ渡す。入力の見た目ではなく、その復号後の形で検査する。
-    if "://" in base:
-        after_scheme = base.split("://", 1)[1]
-    elif base.startswith("//"):
-        after_scheme = base[2:]
-    else:
-        after_scheme = base
-    authority = re.split(r"[/?#]", after_scheme, maxsplit=1)[0]
-    try:
-        probe = urllib.parse.urlsplit(base if ("://" in base or base.startswith("//")) else "//" + base)
-    except ValueError:
-        probe = None
+    _has_scheme, authority, probe = _parse_endpoint_url_parts(base)
     for netloc in (authority, probe.netloc if probe is not None else ""):
         if not netloc:
             continue
@@ -1332,7 +1348,7 @@ def _has_forbidden_url_authority(raw_url: str) -> bool:
 def validate_endpoint_url_for_save(url: str) -> str:
     """Reject endpoint URLs with userinfo or non-allowlisted query params before persisting.
 
-    Reuses _has_forbidden_url_authority and is_safe_diagnostic_query_param.
+    Reuses _parse_endpoint_url_parts, _has_forbidden_url_authority, and is_safe_diagnostic_query_param.
     Never exposes the rejected URL value in the raised ValueError.
     """
     raw = (url or "").strip()
@@ -1340,10 +1356,10 @@ def validate_endpoint_url_for_save(url: str) -> str:
         return ""
     if _contains_control_chars(raw) or _has_forbidden_url_authority(raw):
         raise ValueError(i18n.t("u9.url_auth_not_allowed_on_save"))
-    try:
-        probe = urllib.parse.urlsplit(raw if ("://" in raw or raw.startswith("//")) else "//" + raw)
+    _has_scheme, _authority, probe = _parse_endpoint_url_parts(raw)
+    if probe is not None:
         query = probe.query
-    except ValueError:
+    else:
         query = raw.split("?", 1)[1].split("#", 1)[0] if "?" in raw else ""
     if query:
         for part in re.split(r"[&;]", query):
@@ -1360,14 +1376,12 @@ def _base_url_for_provider(provider: str, url: str) -> str:
     base = (url or "").strip() or default_url_for_provider(provider)
     if _has_forbidden_url_authority(base):
         raise ValueError(i18n.t("u9.url_userinfo_not_allowed"))
-    try:
-        probe = urllib.parse.urlsplit(base if "://" in base else "//" + base)
-    except ValueError:
-        probe = None
-    if "://" not in base:
+    has_scheme, _authority, probe = _parse_endpoint_url_parts(base)
+    if not has_scheme:
         # 方式の無い URL は、手元・LAN内のサーバーだけ http、ほかは暗号化する https を補う。
         host = (probe.hostname if probe is not None else "") or ""
-        base = ("http://" if _is_local_llm_host(host) else "https://") + base
+        prefix = "http://" if _is_local_llm_host(host) else "https://"
+        base = prefix + (base[2:] if base.startswith("//") else base)
     base = base.rstrip('/')
     if normalize_provider(provider) == "ollama":
         for suffix in ("/v1", "/api"):
