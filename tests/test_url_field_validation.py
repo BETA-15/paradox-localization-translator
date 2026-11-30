@@ -742,3 +742,117 @@ def test_data_root_switch_without_copy_does_not_leak_legacy_urls_to_new_root(
         assert x_ws.read_text(encoding="utf-8") == x_ws_before
     finally:
         main._configure_data_root(orig_root)
+
+
+def test_workspace_legacy_url_does_not_bleed_into_preferences_and_keeps_both_files(
+    tmp_path, monkeypatch
+):
+    """R0985 訂正 (f): workspace に不正 URL・設定に正当 URL を置いて自動保存・モデル取得後保存を通しても写らず置き換わらない。"""
+    import queue as queue_mod
+
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    ws_bad_url = "https://u:K60@ws-legacy.example.invalid/v1?key=K60Q"
+    ws_bad_mon_url = "https://u:K61@ws-mon.example.invalid/v1?key=K61Q"
+    prefs_good_url = "https://good-prefs.example.invalid/v1"
+    prefs_good_mon_url = "https://good-mon-prefs.example.invalid/v1"
+
+    core.save_json(paths["prefs"], {
+        "version": 2,
+        "translation_llm": {"provider": "OpenAI", "url": prefs_good_url, "model": "m-prefs"},
+        "monitor_llm": {"provider": "OpenAI", "url": prefs_good_mon_url, "model": "mon-prefs"},
+    })
+    core.save_json(paths["workspace"], {
+        "schema_version": 3,
+        "saved_at_ns": 100,
+        "models": {"provider": "OpenAI", "url": ws_bad_url, "model": "m-ws"},
+        "monitor": {"provider": "OpenAI", "url": ws_bad_mon_url, "model": "mon-ws"},
+    })
+
+    state = _build_state(tmp_path, prefs_good_url, prefs_good_mon_url)
+    state.app_preferences = core.load_json(paths["prefs"], {})
+    state.events = queue_mod.Queue()
+    state._poll_events = lambda: None
+    state.monitor_path_var = _FakeVar("")
+    state.monitor_target_summary_var = _FakeVar("")
+    state.mod_status_search_var = _FakeVar("")
+    state.chinese_target_display_var = _FakeVar("日本語")
+    state._select_chinese_target_language = lambda: None
+    state._refresh_chinese_queue_tree = lambda: None
+    state._set_target_lang = lambda *_a, **_kw: None
+    state.after_idle = lambda *_a, **_kw: None
+
+    errors = []
+    monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(msg))
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
+
+    # 起動時の workspace 復元で ws_bad_url を画面・メモリへ読み込む
+    main.App._restore_workspace_state(state)
+    assert state.url_var.get() == ws_bad_url
+    assert state.monitor_url_var.get() == ws_bad_mon_url
+
+    # 自動保存タイマー・モデル取得成功イベントを実際に通す
+    main.App._workspace_autosave_tick(state)
+    state.events.put(("monitor_models", ["m-fetched"]))
+    main.App._poll_events(state)
+
+    # 設定ファイルは元の正当 URL のまま（K60/K61 が写らない）
+    prefs_after = json.loads(paths["prefs"].read_text(encoding="utf-8"))
+    assert prefs_after["translation_llm"]["url"] == prefs_good_url
+    assert prefs_after["monitor_llm"]["url"] == prefs_good_mon_url
+    assert "K60" not in paths["prefs"].read_text(encoding="utf-8")
+    assert "K61" not in paths["prefs"].read_text(encoding="utf-8")
+    # ほかの欄（取得されたモデル名）は普通に書かれる
+    assert prefs_after["monitor_llm"]["model"] == "m-fetched"
+
+    # workspace ファイルは元の不正 URL のまま（置き換わらない）
+    ws_after = json.loads(paths["workspace"].read_text(encoding="utf-8"))
+    assert ws_after["models"]["url"] == ws_bad_url
+    assert ws_after["monitor"]["url"] == ws_bad_mon_url
+
+    # 自動保存でメモリ・画面の値は変えない（そして翻訳開始・事前確認は拒否で止まる）
+    assert state.url_var.get() == ws_bad_url
+    assert state.monitor_url_var.get() == ws_bad_mon_url
+    assert main.App._begin_llm_preflight(state, "ctx", lambda: None) is False
+    assert errors and "K60" not in errors[-1]
+
+
+def test_newly_created_files_and_unsaved_edits_never_write_rejected_url(
+    tmp_path, monkeypatch
+):
+    """R0985 訂正 (g): 新規作成される session/resume 等と未確定編集中の自動保存で不正 URL が一度も書かれない。"""
+    paths = _isolate_all_paths(tmp_path, monkeypatch)
+    prev_url = "https://prev.example.invalid/v1"
+    bad_url = "https://u:K62@evil.example.invalid/v1?token=K63"
+
+    state = _build_state(tmp_path, prev_url, prev_url)
+    # 既存の workspace だけ有効値で保存済み。session / resume / prefs はまだ存在しない（新規作成）
+    main.App._save_workspace_state(state, "initial")
+    assert not paths["session"].exists()
+    assert not paths["resume"].exists()
+    assert not paths["prefs"].exists()
+
+    write_history = []
+    orig_save_json = core.save_json
+
+    def _spy_save_json(path, data):
+        dumped = json.dumps(data, ensure_ascii=False)
+        write_history.append((Path(path), dumped))
+        return orig_save_json(path, data)
+
+    monkeypatch.setattr(core, "save_json", _spy_save_json)
+
+    # 入口を通さずに欄へ直接不正値が入った状態で各種保存が走る
+    state.url_var.set(bad_url)
+    state.monitor_url_var.set(bad_url)
+    main.App._workspace_autosave_tick(state)
+    main.App._save_llm_preferences(state)
+    main.App.save_session(state, active=False)
+    main.App._checkpoint(state, {"current_file": "a.yml"})
+
+    for written_path, dumped in write_history:
+        assert "K62" not in dumped and "K63" not in dumped, f"rejected URL written to {written_path}"
+    assert json.loads(paths["workspace"].read_text(encoding="utf-8"))["models"]["url"] == prev_url
+    assert json.loads(paths["workspace"].read_text(encoding="utf-8"))["monitor"]["url"] == prev_url
+    assert json.loads(paths["prefs"].read_text(encoding="utf-8"))["translation_llm"]["url"] == core.default_url_for_provider("OpenAI")
+    assert json.loads(paths["session"].read_text(encoding="utf-8"))["settings"]["url"] == core.default_url_for_provider("OpenAI")
+    assert json.loads(paths["resume"].read_text(encoding="utf-8"))["settings"]["url"] == core.default_url_for_provider("OpenAI")
