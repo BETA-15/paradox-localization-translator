@@ -859,40 +859,6 @@ def _legacy_data_roots() -> list[Path]:
     return unique
 
 
-def _copy_newer_file(src: Path, dst: Path) -> bool:
-    """Copy a legacy file when missing or newer. Never delete the source."""
-    try:
-        if not src.is_file():
-            return False
-        if dst.exists():
-            try:
-                if dst.stat().st_mtime >= src.stat().st_mtime:
-                    return False
-            except Exception:
-                return False
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        return True
-    except Exception:
-        return False
-
-
-def _merge_legacy_tree(src_root: Path, dst_root: Path) -> int:
-    copied = 0
-    if not src_root.is_dir():
-        return copied
-    for src in src_root.rglob("*"):
-        if not src.is_file():
-            continue
-        try:
-            rel = src.relative_to(src_root)
-        except Exception:
-            continue
-        if _copy_newer_file(src, dst_root / rel):
-            copied += 1
-    return copied
-
-
 def _use_posix_private_mode() -> bool:
     return os.name == "posix"
 
@@ -919,6 +885,83 @@ def _open_private_file(path: Path, mode: str, *, encoding: str | None = None):
 def _write_private_text(path: Path, text: str, *, encoding: str = "utf-8"):
     with _open_private_file(path, "w", encoding=encoding) as fh:
         fh.write(text)
+
+
+def _copy_private_log_file(src, dst):
+    """Copy a log file preserving content and mtime while keeping POSIX destination mode 0o600."""
+    src_path = Path(src)
+    dst_path = Path(dst)
+    if not _use_posix_private_mode():
+        return shutil.copy2(src_path, dst_path)
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    st = src_path.stat()
+    with src_path.open("rb") as src_fh, _open_private_file(dst_path, "wb") as dst_fh:
+        shutil.copyfileobj(src_fh, dst_fh)
+    os.chmod(dst_path, 0o600)
+    os.utime(dst_path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    return str(dst_path)
+
+
+def _copy_data_root_tree(old_root: Path, new_root: Path):
+    """Copy a data root on relocation, keeping copied files under ログ/ at 0o600 on POSIX."""
+    old_root_path = Path(old_root)
+    old_root_resolved = old_root_path.resolve()
+
+    def _is_under_log_tree(src_path: Path) -> bool:
+        try:
+            rel = src_path.relative_to(old_root_path)
+            return bool(rel.parts) and rel.parts[0] == "ログ"
+        except ValueError:
+            try:
+                rel = src_path.resolve().relative_to(old_root_resolved)
+                return bool(rel.parts) and rel.parts[0] == "ログ"
+            except ValueError:
+                return False
+
+    def _copy_entry(src, dst):
+        src_path = Path(src)
+        if _is_under_log_tree(src_path):
+            return _copy_private_log_file(src_path, dst)
+        return shutil.copy2(src, dst)
+
+    shutil.copytree(old_root_path, new_root, dirs_exist_ok=True, copy_function=_copy_entry)
+
+
+def _copy_newer_file(src: Path, dst: Path, *, private_log: bool = False) -> bool:
+    """Copy a legacy file when missing or newer. Never delete the source."""
+    try:
+        if not src.is_file():
+            return False
+        if dst.exists():
+            try:
+                if dst.stat().st_mtime >= src.stat().st_mtime:
+                    return False
+            except Exception:
+                return False
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if private_log:
+            _copy_private_log_file(src, dst)
+        else:
+            shutil.copy2(src, dst)
+        return True
+    except Exception:
+        return False
+
+
+def _merge_legacy_tree(src_root: Path, dst_root: Path, *, private_log: bool = False) -> int:
+    copied = 0
+    if not src_root.is_dir():
+        return copied
+    for src in src_root.rglob("*"):
+        if not src.is_file():
+            continue
+        try:
+            rel = src.relative_to(src_root)
+        except Exception:
+            continue
+        if _copy_newer_file(src, dst_root / rel, private_log=private_log):
+            copied += 1
+    return copied
 
 
 def _migrate_legacy_generated_data() -> dict:
@@ -958,7 +1001,7 @@ def _migrate_legacy_generated_data() -> dict:
             continue
         copied_here = 0
         for name, dst in recognised_dirs.items():
-            copied_here += _merge_legacy_tree(legacy / name, dst)
+            copied_here += _merge_legacy_tree(legacy / name, dst, private_log=(dst == LOG_ROOT))
         # Some older builds stored config/cache files directly in their data dir.
         for name, dst in recognised_loose.items():
             if _copy_newer_file(legacy / name, dst):
@@ -972,7 +1015,7 @@ def _migrate_legacy_generated_data() -> dict:
     # subdirectories too if they exist under familiar English names.
     old_home = Path.home() / ".paradox_localization_translator"
     for dirname, dst in (("cache", CACHE_ROOT), ("logs", LOG_ROOT), ("backup", BACKUP_ROOT)):
-        n = _merge_legacy_tree(old_home / dirname, dst)
+        n = _merge_legacy_tree(old_home / dirname, dst, private_log=(dst == LOG_ROOT))
         if n:
             result["copied"] += n
             if str(old_home) not in result["sources"]:
@@ -3249,7 +3292,7 @@ class App(BaseTk):
         self.progress_text.set(i18n.t('u5.storage_copying') if ans else i18n.t('u5.storage_switching'))
         def work():
             try:
-                if ans and old_root.exists(): shutil.copytree(old_root,new_root,dirs_exist_ok=True)
+                if ans and old_root.exists(): _copy_data_root_tree(old_root,new_root)
                 self.events.put(('data_root_copy_done',(str(old_root),str(new_root),bool(ans),current_glossary,queue_snapshot)))
             except Exception as exc:
                 self.events.put(('data_root_copy_error',str(exc)))

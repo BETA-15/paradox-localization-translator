@@ -217,6 +217,13 @@ def test_non_posix_platform_uses_standard_open_without_posix_chmod(tmp_path, mon
     main.App.collect_error_logs(state)
     assert errors == []
     assert notices
+
+    # 非 POSIX では _copy_private_log_file も shutil.copy2 を使い os.open を使わない
+    src_copy = tmp_path / "non_posix_src.log"
+    dst_copy = tmp_path / "non_posix_dst.log"
+    src_copy.write_text("win copy\n", encoding="utf-8")
+    main._copy_private_log_file(src_copy, dst_copy)
+    assert dst_copy.read_text(encoding="utf-8") == "win copy\n"
     assert os_open_calls == []
 
 
