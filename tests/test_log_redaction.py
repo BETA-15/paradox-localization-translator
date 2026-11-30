@@ -223,21 +223,19 @@ def test_record_error_and_diagnostic_zip_redact_secrets_in_logs(tmp_path, monkey
     assert "[REDACTED]" in written
     assert "normal error detail" in written
 
-    # 2. 既に秘密が書かれている過去ログ・QAログも、診断ZIP同梱時に伏せられる
+    # 2. 既に秘密が書かれている過去ログ・QAログも、診断ZIP同梱時に伏せられ、元のログファイル自体は書き換えない
     legacy_log = paths["error_root"] / "errors_20261129.log"
-    legacy_log.write_text(
+    legacy_original = (
         "old line ok\n"
         "Invalid header value b'Bearer sk-FAKE-OLD-BEARER\\nMORE'\n"
         "x-api-key: sk-FAKE-OLD-ANTH\n"
         "x-goog-api-key: sk-FAKE-OLD-GEM\n"
-        "url=https://bob:FAKE-OLD-PW@host/v1?model=x\n",
-        encoding="utf-8",
+        "url=https://bob:FAKE-OLD-PW@host/v1?model=x\n"
     )
+    legacy_log.write_text(legacy_original, encoding="utf-8")
     qa_log = paths["qa_root"] / "qa_sample.txt"
-    qa_log.write_text(
-        "qa line ok\nAuthorization: Bearer sk-FAKE-QA-BEARER\n",
-        encoding="utf-8",
-    )
+    qa_original = "qa line ok\nAuthorization: Bearer sk-FAKE-QA-BEARER\n"
+    qa_log.write_text(qa_original, encoding="utf-8")
 
     diag_zip = _collect_diag_zip(paths, monkeypatch)
     with zipfile.ZipFile(diag_zip, "r") as zf:
@@ -248,6 +246,125 @@ def test_record_error_and_diagnostic_zip_redact_secrets_in_logs(tmp_path, monkey
         assert "old line ok" in legacy_zip_text
         assert "sk-FAKE-QA-BEARER" not in qa_zip_text
         assert "qa line ok" in qa_zip_text
+
+    # 元のログファイル自体は書き換わっていないこと
+    assert legacy_log.read_text(encoding="utf-8") == legacy_original
+    assert qa_log.read_text(encoding="utf-8") == qa_original
+
+
+def test_control_char_api_key_same_fixed_error_from_env_and_ui_input(monkeypatch):
+    """環境変数・画面入力のどちらから改行/CR入りキーが来ても、同じ固定文の ValueError になる。"""
+    expected_msg = core.i18n.t("u9.api_key_control_chars")
+    for provider, env_var in (
+        ("OpenAI", "OPENAI_API_KEY"),
+        ("Anthropic", "ANTHROPIC_API_KEY"),
+        ("Gemini", "GEMINI_API_KEY"),
+    ):
+        for bad_sep in ("\n", "\r", "\r\n"):
+            ui_key = f"sk-FAKE-UI1{bad_sep}FAKE-UI2"
+            env_key = f"sk-FAKE-ENV1{bad_sep}FAKE-ENV2"
+            monkeypatch.delenv(env_var, raising=False)
+            with pytest.raises(ValueError) as ui_exc:
+                core._headers_for_provider(provider, ui_key)
+            monkeypatch.setenv(env_var, env_key)
+            with pytest.raises(ValueError) as env_exc:
+                core._headers_for_provider(provider, "")
+            assert str(ui_exc.value) == expected_msg
+            assert str(env_exc.value) == expected_msg
+            assert str(ui_exc.value) == str(env_exc.value)
+            for secret in ("sk-FAKE-UI1", "FAKE-UI2", "sk-FAKE-ENV1", "FAKE-ENV2"):
+                assert secret not in str(ui_exc.value)
+                assert secret not in str(env_exc.value)
+
+
+def test_save_error_report_redacts_legacy_attempts_on_resave(tmp_path, monkeypatch):
+    """追加(a): translation_error_report.json の過去 attempts に残った秘密も再保存時に伏せる。"""
+    src_dir = tmp_path / "ModLegacyReport" / "localization" / "english"
+    out_dir = tmp_path / "out_legacy_report"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "events_l_english.yml").write_text('l_english:\n k1:0 "Hello"\n', encoding="utf-8-sig")
+
+    legacy_report = out_dir / "translation_error_report.json"
+    core.save_json(
+        legacy_report,
+        {
+            "generated_at": "2026-11-29T10:00:00+0900",
+            "input": str(tmp_path / "ModLegacyReport"),
+            "output": str(out_dir),
+            "interrupted": False,
+            "encoding_recoveries": [],
+            "file_errors": [
+                {
+                    "file": "events_l_english.yml",
+                    "stage": "翻訳処理",
+                    "error_type": "ValueError",
+                    "message": "Invalid header value b'Bearer sk-FAKE-LEGACY-ATTEMPT\\nTAIL'",
+                    "message_parts": [
+                        {
+                            "key": "u9.exception_detail",
+                            "fields": {"detail": "x-api-key: sk-FAKE-LEGACY-ANTH"},
+                        }
+                    ],
+                }
+            ],
+            "llm_failures": [
+                {
+                    "file": "events_l_english.yml",
+                    "key": "k1",
+                    "reason": "failed against https://user:FAKE-LEGACY-PW@host/v1",
+                }
+            ],
+            "attempts": [
+                {
+                    "generated_at": "2026-11-29T10:00:00+0900",
+                    "file_errors": [
+                        {
+                            "file": "events_l_english.yml",
+                            "message": "Invalid header value b'Bearer sk-FAKE-LEGACY-ATTEMPT\\nTAIL'",
+                            "message_parts": [
+                                {
+                                    "key": "u9.exception_detail",
+                                    "fields": {"detail": "x-api-key: sk-FAKE-LEGACY-ANTH"},
+                                }
+                            ],
+                        }
+                    ],
+                    "llm_failures": [
+                        {
+                            "file": "events_l_english.yml",
+                            "key": "k1",
+                            "reason": "failed against https://user:FAKE-LEGACY-PW@host/v1",
+                        }
+                    ],
+                }
+            ],
+        },
+    )
+
+    monkeypatch.setattr(core, "translate_batch", lambda _u, _m, jobs, *_a, **_kw: ["こんにちは" for _ in jobs])
+    result = core.run_translation(
+        tmp_path / "ModLegacyReport",
+        out_dir,
+        "https://api.example.invalid/v1",
+        "model-x",
+        "japanese",
+        workers=1,
+        batch_size=5,
+        auto_qa=False,
+        provider="OpenAI",
+        api_key="sk-FAKE-OK",
+        cache_path=tmp_path / "cache_legacy.json",
+    )
+    saved_path = Path(result["error_report"])
+    assert saved_path == legacy_report
+    saved_text = saved_path.read_text(encoding="utf-8")
+    for secret in ("sk-FAKE-LEGACY-ATTEMPT", "sk-FAKE-LEGACY-ANTH", "FAKE-LEGACY-PW"):
+        assert secret not in saved_text
+    saved_obj = json.loads(saved_text)
+    assert len(saved_obj["attempts"]) == 2
+    assert "[REDACTED]" in json.dumps(saved_obj["attempts"][0], ensure_ascii=False)
+    assert saved_obj["attempts"][0]["llm_failures"][0]["key"] == "k1"
 
 
 def test_portless_userinfo_url_never_leaks_password(tmp_path, monkeypatch):
