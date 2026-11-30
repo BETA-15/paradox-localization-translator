@@ -6351,7 +6351,13 @@ class App(BaseTk):
                     except _DiagnosticLogSkipped as skipped:
                         skipped_logs.append({"path": arcname, "reason": str(skipped)})
                         continue
-                    zf.writestr(arcname, core.redact_sensitive_text(log_text))
+                    try:
+                        redacted_text = core.redact_sensitive_text(log_text)
+                    except Exception:
+                        # 伏せに失敗したログは元の内容を入れない。
+                        skipped_logs.append({"path": arcname, "reason": "redaction_failed"})
+                        continue
+                    zf.writestr(arcname, redacted_text)
                 info["skipped_logs"] = skipped_logs
                 zf.writestr("diagnostics.json", json.dumps(info, ensure_ascii=False, indent=2))
                 if SESSION_PATH.exists():

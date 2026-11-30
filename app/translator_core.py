@@ -943,36 +943,52 @@ _REDACT_PLAIN_HEADER_RE = re.compile(
 )
 # http.client の例外文は、ヘッダー名を付けずに値の repr だけを載せる（旧版のログ・エラー報告に残る）。
 # 固定ラベルの直後に引用された値は、Bearer の有無によらず丸ごと伏せる。group 2 は開き引用符の前の `\`
-# （JSON などに入れ子になった深さ）、group 4 は論理行末（CRLF・CR・LF のどれか）までの残り。
+# （JSON などに入れ子になった深さ）、group 3 は開き引用符。
 _REDACT_EXCEPTION_VALUE_RE = re.compile(
     r"""((?:Invalid header value|URL can't contain control characters\.|Tunnel host can't contain control characters) )"""
-    r"""b?(\\*)(['"])([^\r\n]*)"""
+    r"""b?(\\*)(['"])"""
 )
+_REDACT_LINE_END_RE = re.compile(r"[\r\n]")
+_REDACTION_FAILED_PLACEHOLDER = "[REDACTED]"
 
 
-def _redact_exception_value(match: "re.Match") -> str:
-    """閉じ引用符は「開きと同じ数のバックスラッシュが付いた最初の同じ引用符」。そう読めなければ論理行末まで伏せる。
+def _redact_exception_values(text: str) -> str:
+    """例外ラベルの後の引用値を伏せる。左から右へ一度だけ走査する（再帰しない）。
 
-    値の中の引用符は入れ子の深さごとにバックスラッシュの数が変わり、ログだけからは深さを決められない。
-    最初に現れる同じ引用符のバックスラッシュの数が開きと違う（値の中のエスケープされた引用符かもしれない）とき、
-    または閉じ引用符が無いときは、境界を推測せず残り全部を伏せる。
+    閉じ引用符は「開きと同じ数のバックスラッシュが付いた最初の同じ引用符」。値の中の引用符は
+    入れ子の深さごとにバックスラッシュの数が変わり、ログだけからは深さを決められない。最初に現れる
+    同じ引用符のバックスラッシュの数が開きと違う（値の中のエスケープされた引用符かもしれない）とき、
+    または閉じ引用符が無いときは、境界を推測せず論理行末（CRLF・CR・LF のどれか）まで伏せる。
     """
-    label, slashes, quote, rest = match.groups()
-    end = rest.find(quote)
-    if end < 0:
-        return label + "[REDACTED]"
-    run = end - len(rest[:end].rstrip("\\"))
-    if run != len(slashes):
-        return label + "[REDACTED]"
-    tail = rest[end + 1:]
-    return label + "[REDACTED]" + _REDACT_EXCEPTION_VALUE_RE.sub(_redact_exception_value, tail)
+    parts = []
+    pos = 0
+    line_end = -1
+    while True:
+        match = _REDACT_EXCEPTION_VALUE_RE.search(text, pos)
+        if match is None:
+            break
+        parts.append(text[pos:match.end(1)])
+        parts.append("[REDACTED]")
+        start = match.end()
+        if line_end < start:
+            eol = _REDACT_LINE_END_RE.search(text, start)
+            line_end = eol.start() if eol else len(text)
+        end = text.find(match.group(3), start, line_end)
+        if end < 0:
+            pos = line_end
+            continue
+        run = end - start - len(text[start:end].rstrip("\\"))
+        pos = end + 1 if run == len(match.group(2)) else line_end
+    parts.append(text[pos:])
+    return "".join(parts)
 
 
 _REDACT_BEARER_RE = re.compile(
     r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])([^\s'"`,;)}\]>]+)"""
 )
+# 方式名の長さに上限を置く（区切りの無い長い行で、位置ごとに行末まで読み直さないため）。
 _REDACT_URL_USERINFO_RE = re.compile(
-    r"""(?i)([a-z][a-z0-9+.-]*://)([^\s/@'"<>]+@)"""
+    r"""(?i)([a-z][a-z0-9+.-]{0,30}://)([^\s/@'"<>]+@)"""
 )
 _REDACT_SCHEMELESS_USERINFO_RE = re.compile(
     r"""(?<![\w.:/-])([A-Za-z0-9._~%-]+):([^\s/@'"<>]+)@([A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*))"""
@@ -986,7 +1002,7 @@ def redact_sensitive_text(text: str) -> str:
     """Redact Bearer tokens, API-key header values, and URL userinfo from log/error text."""
     if not isinstance(text, str) or not text:
         return text
-    out = _REDACT_EXCEPTION_VALUE_RE.sub(_redact_exception_value, text)
+    out = _redact_exception_values(text)
     out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", out)
     out = _REDACT_PLAIN_HEADER_RE.sub(lambda m: next(g for g in m.groups() if g is not None) + "[REDACTED]", out)
     out = _REDACT_BEARER_RE.sub(r"\1[REDACTED]", out)
@@ -999,7 +1015,11 @@ def redact_sensitive_text(text: str) -> str:
 def redact_sensitive_obj(obj):
     """Recursively apply redact_sensitive_text to string values in dicts and lists."""
     if isinstance(obj, str):
-        return redact_sensitive_text(obj)
+        try:
+            return redact_sensitive_text(obj)
+        except Exception:
+            # 伏せに失敗した値は、元の値を残さず固定の伏せ字にして保存を続ける。
+            return _REDACTION_FAILED_PLACEHOLDER
     if isinstance(obj, dict):
         return {k: redact_sensitive_obj(v) for k, v in obj.items()}
     if isinstance(obj, list):
