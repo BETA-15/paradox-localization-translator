@@ -1082,7 +1082,8 @@ SAFE_DIAGNOSTIC_URL_QUERY_KEYS = frozenset({
     "model",
     "api_version",
 })
-_URL_TRAILING_PUNCT = frozenset("'\")]}>,;.")
+_URL_STOP_CHARS = frozenset("'\"" + "`<>()[]{}")
+_URL_TRAILING_DELIMS = frozenset(",;.")
 
 
 def is_safe_diagnostic_query_param(name: str) -> bool:
@@ -1092,19 +1093,25 @@ def is_safe_diagnostic_query_param(name: str) -> bool:
     return norm in SAFE_DIAGNOSTIC_URL_QUERY_KEYS
 
 
-def _redact_plain_and_headers(text: str) -> str:
-    out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", text)
+def _redact_plain_and_headers(text: str, *, at_line_start: bool = True) -> str:
+    if not text:
+        return text
+    src = text if at_line_start else "!" + text
+    out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", src)
     out = _REDACT_PLAIN_HEADER_RE.sub(lambda m: next(g for g in m.groups() if g is not None) + "[REDACTED]", out)
     out = _REDACT_BEARER_RE.sub(r"\1[REDACTED]", out)
     out = _redact_userinfo(out)
     out = _REDACT_INVALID_PORT_USERINFO_RE.sub(r"\1[REDACTED]@", out)
-    return out
+    return out if at_line_start else out[1:]
 
 
-def _redact_inline_url_query(url_core: str) -> str:
-    head, tail = url_core.split("?", 1)
-    query_raw = tail.split("#", 1)[0]
-    redacted_head = _redact_plain_and_headers(head)
+def _redact_url_span(url_core: str) -> str:
+    """Drop #fragment first, redact head with standard rules, and apply allowlist to query."""
+    before_hash = url_core.split("#", 1)[0]
+    if "?" not in before_hash:
+        return _redact_plain_and_headers(before_hash, at_line_start=False)
+    head, query_raw = before_hash.split("?", 1)
+    redacted_head = _redact_plain_and_headers(head, at_line_start=False)
     redacted_items = []
     for item in query_raw.split("&"):
         if not item:
@@ -1112,7 +1119,7 @@ def _redact_inline_url_query(url_core: str) -> str:
         elif "=" in item:
             k, v = item.split("=", 1)
             if is_safe_diagnostic_query_param(urllib.parse.unquote_plus(k)):
-                redacted_items.append(f"{k}={_redact_plain_and_headers(v)}")
+                redacted_items.append(f"{k}={_redact_plain_and_headers(v, at_line_start=False)}")
             else:
                 redacted_items.append(f"{k}=REDACTED")
         else:
@@ -1120,47 +1127,48 @@ def _redact_inline_url_query(url_core: str) -> str:
     return f"{redacted_head}?{'&'.join(redacted_items)}"
 
 
-def _extract_and_redact_query_urls(text: str) -> tuple[str, Optional[str], list[str]]:
-    """Redact inline scheme://...?... URL queries in O(n) and mask them from plain-header regexes."""
-    if "://" not in text or "?" not in text:
-        return text, None, []
-    sentinel = "__PLTU__"
-    while sentinel in text:
-        sentinel += "_"
-    parts = []
-    replacements = []
+def _split_url_spans(text: str) -> list[tuple[bool, str]]:
+    """Split text into [(is_url, segment), ...] in a single left-to-right O(n) pass."""
+    if "://" not in text:
+        return [(False, text)]
+    segments: list[tuple[bool, str]] = []
     pos = 0
+    scan_floor = 0
     n = len(text)
     sep = text.find("://", pos)
     while sep >= 0:
         k = sep - 1
-        has_scheme = False
-        while k >= pos and _USERINFO_SCHEME_CHAR_RE.match(text, k):
+        first_letter = -1
+        while k >= scan_floor and _USERINFO_SCHEME_CHAR_RE.match(text, k):
             if _USERINFO_SCHEME_LETTER_RE.match(text, k):
-                has_scheme = True
+                first_letter = k
             k -= 1
-        url_start = k + 1
-        token_end = sep + 3
-        while token_end < n and not text[token_end].isspace():
-            token_end += 1
-        if has_scheme and url_start < sep:
-            core_end = token_end
-            while core_end > sep + 3 and text[core_end - 1] in _URL_TRAILING_PUNCT:
-                core_end -= 1
-            url_core = text[url_start:core_end]
-            if "?" in url_core:
-                parts.append(text[pos:url_start])
-                idx = len(replacements)
-                replacements.append(_redact_inline_url_query(url_core))
-                parts.append(f"{sentinel}{idx}{sentinel}")
-                pos = core_end
-                sep = text.find("://", pos)
+        end = sep + 3
+        while end < n:
+            ch = text[end]
+            if ch.isspace():
+                break
+            if ch == "[" and text.startswith("[REDACTED]", end):
+                end += 10
                 continue
-        sep = text.find("://", token_end)
-    if not replacements:
-        return text, None, []
-    parts.append(text[pos:])
-    return "".join(parts), sentinel, replacements
+            if ch in _URL_STOP_CHARS:
+                break
+            end += 1
+        if first_letter >= 0:
+            core_end = end
+            while core_end > sep + 3 and text[core_end - 1] in _URL_TRAILING_DELIMS:
+                core_end -= 1
+            if first_letter > pos:
+                segments.append((False, text[pos:first_letter]))
+            segments.append((True, text[first_letter:core_end]))
+            pos = scan_floor = core_end
+            sep = text.find("://", pos)
+        else:
+            scan_floor = end
+            sep = text.find("://", end)
+    if pos < n:
+        segments.append((False, text[pos:]))
+    return segments
 
 
 def redact_sensitive_text(text: str) -> str:
@@ -1168,12 +1176,20 @@ def redact_sensitive_text(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     out = _redact_exception_values(text)
-    masked, sentinel, replacements = _extract_and_redact_query_urls(out)
-    redacted = _redact_plain_and_headers(masked)
-    if sentinel is not None:
-        pat = re.compile(re.escape(sentinel) + r"(\d+)" + re.escape(sentinel))
-        redacted = pat.sub(lambda m: replacements[int(m.group(1))], redacted)
-    return redacted
+    segments = _split_url_spans(out)
+    if len(segments) == 1 and not segments[0][0]:
+        return _redact_plain_and_headers(segments[0][1], at_line_start=True)
+    parts: list[str] = []
+    at_line_start = True
+    for is_url, seg in segments:
+        if is_url:
+            parts.append(_redact_url_span(seg))
+            at_line_start = False
+        else:
+            parts.append(_redact_plain_and_headers(seg, at_line_start=at_line_start))
+            if seg:
+                at_line_start = seg[-1] in ("\n", "\r")
+    return "".join(parts)
 
 
 def redact_sensitive_obj(obj):
