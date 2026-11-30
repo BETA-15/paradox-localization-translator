@@ -240,40 +240,45 @@ def test_all_five_persistence_paths_reject_bad_url_and_keep_previous_valid_value
 
     monkeypatch.setattr(core, "save_json", _spy_save_json)
 
-    # 1. 翻訳設定の適用 (app_preferences.json)
+    # 1. URL欄の FocusOut / Enter 入口（翻訳・監視）
     state.url_var.set(bad_url)
-    assert main.App.apply_translation_settings_everywhere(state, silent=False) is False
+    assert main.App._on_translation_url_commit(state)[1] is False
     assert state.url_var.get() == prev_url
     assert shown_errors and secret_token not in shown_errors[-1]
 
-    # 2. 監視設定の適用 (app_preferences.json)
+    state.monitor_url_var.set(bad_url)
+    assert main.App._on_monitor_url_commit(state)[1] is False
+    assert state.monitor_url_var.get() == prev_mon_url
+    assert secret_token not in shown_errors[-1]
+
+    # 2. 翻訳設定の適用 (app_preferences.json)
+    state.url_var.set(bad_url)
+    assert main.App.apply_translation_settings_everywhere(state, silent=False) is False
+    assert state.url_var.get() == prev_url
+    assert secret_token not in shown_errors[-1]
+
+    # 3. 監視設定の適用 (app_preferences.json)
     state.monitor_url_var.set(bad_url)
     assert main.App.apply_monitor_settings(state, silent=False) is False
     assert state.monitor_url_var.get() == prev_mon_url
     assert secret_token not in shown_errors[-1]
 
-    # 3. プロファイル保存 (model_profiles.json)
+    # 4. プロファイル保存（新規・別名・上書き、model_profiles.json）
     state.url_var.set(bad_url)
-    main.App.save_current_profile(state)
+    assert main.App.save_current_profile(state) is False
     assert state.url_var.get() == prev_url
     assert secret_token not in shown_errors[-1]
 
-    # 4. 15秒自動保存 (workspace_state.json): 欄に直接不正値があっても直前の有効値だけを書く
-    state.url_var.set(bad_url)
-    state.monitor_url_var.set(bad_url)
+    # 5. 入口で戻された直後の自動保存・セッション保存・checkpoint（workspace / session / resume）
     main.App._workspace_autosave_tick(state)
     ws_data = json.loads(paths["workspace"].read_text(encoding="utf-8"))
     assert ws_data["models"]["url"] == prev_url
     assert ws_data["monitor"]["url"] == prev_mon_url
 
-    # 5. セッション保存・checkpoint・翻訳開始 (session.json / resume_state.json)
-    state.url_var.set(bad_url)
     main.App.save_session(state, active=False)
-    assert state.url_var.get() == prev_url
-
-    state.url_var.set(bad_url)
     main.App._checkpoint(state, {"current_file": "a.yml"})
 
+    # 6. 翻訳開始・事前確認（通常・中国語）
     state.url_var.set(bad_url)
     state.queue_items = [{"input": str(tmp_path / "ModA"), "output": str(tmp_path / "out" / "ModA")}]
     started = []
@@ -285,6 +290,9 @@ def test_all_five_persistence_paths_reject_bad_url_and_keep_previous_valid_value
     main.App._start_normal_selected(state, [0], _llm_ready=True)
     assert state.url_var.get() == prev_url
     assert started == []
+    state.url_var.set(bad_url)
+    assert main.App._begin_llm_preflight(state, "ctx", lambda: None) is False
+    assert state.url_var.get() == prev_url
 
     # すべての書き込み履歴および最終ファイルに拒否値が一度も書かれていないこと
     for written_path, dumped in write_history:
@@ -499,21 +507,7 @@ def test_legacy_loaded_urls_survive_autosave_and_model_fetch_while_new_edits_and
     assert ws_after_fetch["monitor"]["url"] == legacy_mon_url
     assert errors == []
 
-    # (c) 利用者が別の不正値に変えた場合は拒否し、直前の値（＝既存値）へ戻す
-    state.url_var.set(new_bad_url)
-    assert main.App.apply_translation_settings_everywhere(state, silent=False) is False
-    assert state.url_var.get() == legacy_url
-    assert errors and "K44" not in errors[-1]
-    assert "K44" not in paths["prefs"].read_text(encoding="utf-8")
-    assert "K44" not in paths["workspace"].read_text(encoding="utf-8")
-
-    state.monitor_url_var.set(new_bad_mon_url)
-    assert main.App.apply_monitor_settings(state, silent=False) is False
-    assert state.monitor_url_var.get() == legacy_mon_url
-    assert "K45" not in errors[-1]
-    assert "K45" not in paths["prefs"].read_text(encoding="utf-8")
-
-    # (d) 翻訳開始・事前確認は既存の不正値であっても拒否して止める
+    # (e) 翻訳開始・事前確認は既存の不正値であっても拒否して止める
     state.queue_items = [{"input": str(tmp_path / "ModA"), "output": str(tmp_path / "out" / "ModA")}]
     started = []
     monkeypatch.setattr(main.threading, "Thread", lambda *a, **kw: started.append((a, kw)) or SimpleNamespace(start=lambda: None))
@@ -521,11 +515,28 @@ def test_legacy_loaded_urls_survive_autosave_and_model_fetch_while_new_edits_and
     main.App._start_normal_selected(state, [0], _llm_ready=False)
     assert started == []
     assert len(errors) > err_before and "K42" not in errors[-1]
+    state.url_var.set(legacy_url)
     main.App._start_normal_selected(state, [0], _llm_ready=True)
     assert started == []
+    state.url_var.set(legacy_url)
     assert main.App._begin_llm_preflight(state, "ctx", lambda: None) is False
+    state.url_var.set(legacy_url)
     main.App._start_chinese_selected(state, [0], _llm_ready=True)
     assert started == []
+
+    # (c) 利用者が別の不正値に変えて入口を通した場合は拒否し、直前の有効値へ戻す
+    state.url_var.set(new_bad_url)
+    assert main.App.apply_translation_settings_everywhere(state, silent=False) is False
+    assert "K44" not in state.url_var.get()
+    assert errors and "K44" not in errors[-1]
+    assert "K44" not in paths["prefs"].read_text(encoding="utf-8")
+    assert "K44" not in paths["workspace"].read_text(encoding="utf-8")
+
+    state.monitor_url_var.set(new_bad_mon_url)
+    assert main.App.apply_monitor_settings(state, silent=False) is False
+    assert "K45" not in state.monitor_url_var.get()
+    assert "K45" not in errors[-1]
+    assert "K45" not in paths["prefs"].read_text(encoding="utf-8")
 
 
 def test_legacy_resume_decline_and_profile_bulk_resave_preserve_legacy_urls(tmp_path, monkeypatch):
@@ -592,10 +603,13 @@ def test_legacy_resume_decline_and_profile_bulk_resave_preserve_legacy_urls(tmp_
     assert "other_prof" not in profs_after_del
 
 
-def test_legacy_profile_save_as_new_name_is_rejected_while_resaving_same_name_keeps_it(
+def test_legacy_profile_with_bad_url_is_rejected_whole_without_mixing_settings(
     tmp_path, monkeypatch
 ):
-    """R0985 2回目戻し (a): 旧プロフィール A を適用→別名 B 保存は拒否、A 再保存は A のまま。"""
+    """R0985 3回目戻し (a): 不正 URL を含む旧プロフィールは丸ごと適用せず接続設定とファイルを保ち、記憶機構も撤去済み。"""
+    assert not hasattr(main, "_is_loaded_legacy_url")
+    assert not hasattr(main, "_legacy_url_store")
+
     paths = _isolate_all_paths(tmp_path, monkeypatch)
     prev_url = "https://prev.example.invalid/v1"
     legacy_a_url = "https://u:K50@legacy-a.example.invalid/v1?key=K50Q"
@@ -603,50 +617,44 @@ def test_legacy_profile_save_as_new_name_is_rejected_while_resaving_same_name_ke
     core.save_json(paths["profiles"], {
         "A": {
             "label": "legacy A",
-            "provider": "OpenAI",
+            "provider": "Anthropic",
             "url": legacy_a_url,
-            "model": "m-a",
-            "batch": 40,
-            "workers": 1,
-            "preset": "CK3",
+            "model": "claude-legacy",
+            "batch": 99,
+            "workers": 4,
+            "preset": "EU4",
         }
     })
+    profiles_before = paths["profiles"].read_text(encoding="utf-8")
+
     state = _build_state(tmp_path, prev_url, prev_url)
+    state.provider_var.set("OpenAI")
+    state.model_var.set("model-x")
+    state.batch_var.set(40)
+    state.workers_var.set(1)
+    state.preset_var.set("CK3")
+    state.profile_var.set("current_prof")
     state.model_profiles = core.load_json(paths["profiles"], {})
     state._swap_api_key_for_provider = lambda: None
     state.refresh_models = lambda: None
-    main._remember_loaded_profile_urls(state)
 
     errors = []
     monkeypatch.setattr(main.messagebox, "showerror", lambda _t, msg: errors.append(msg))
     monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
 
-    # 旧プロフィール A を適用
-    assert main.App._apply_profile(state, "A") is True
-    assert state.url_var.get() == legacy_a_url
-
-    # 別名 B で保存すると拒否され、B に K50 が書かれない
-    answers = iter(["B", "copy of A"])
-    monkeypatch.setattr(main.simpledialog, "askstring", lambda *_a, **_kw: next(answers))
-    assert main.App.save_current_profile(state) is False
+    # 旧プロフィール A を適用しようとすると拒否され、案内が出て、接続設定一式が一切変わらない
+    assert main.App._apply_profile(state, "A") is False
     assert errors and "K50" not in errors[-1]
-    profs_after_b = json.loads(paths["profiles"].read_text(encoding="utf-8"))
-    assert "B" not in profs_after_b
-    assert profs_after_b["A"]["url"] == legacy_a_url
-
-    # A 適用後の自動保存・設定保存でも translation 欄へ K50 を漏らさない
-    assert main.App._apply_profile(state, "A") is True
-    main.App._workspace_autosave_tick(state)
-    assert "K50" not in paths["workspace"].read_text(encoding="utf-8")
-
-    # 同じ名前 A への再保存は A のまま保たれる
-    assert main.App._apply_profile(state, "A") is True
-    answers_a = iter(["A", "legacy A updated label"])
-    monkeypatch.setattr(main.simpledialog, "askstring", lambda *_a, **_kw: next(answers_a))
-    assert main.App.save_current_profile(state) is True
-    profs_after_a = json.loads(paths["profiles"].read_text(encoding="utf-8"))
-    assert profs_after_a["A"]["url"] == legacy_a_url
-    assert profs_after_a["A"]["label"] == "legacy A updated label"
+    assert errors[-1] == i18n.t("u9.url_auth_not_allowed_on_save")
+    assert state.provider_var.get() == "OpenAI"
+    assert state.url_var.get() == prev_url
+    assert state.model_var.get() == "model-x"
+    assert state.batch_var.get() == 40
+    assert state.workers_var.get() == 1
+    assert state.preset_var.get() == "CK3"
+    assert state.profile_var.get() == "current_prof"
+    # プロフィールのファイルは触らない
+    assert paths["profiles"].read_text(encoding="utf-8") == profiles_before
 
 
 def test_data_root_switch_without_copy_does_not_leak_legacy_urls_to_new_root(
@@ -711,9 +719,11 @@ def test_data_root_switch_without_copy_does_not_leak_legacy_urls_to_new_root(
         assert state.url_var.get() == legacy_url
         assert state.monitor_url_var.get() == legacy_mon_url
 
-        # コピーを辞退して保存先 Y へ切替
+        # コピーを辞退して保存先 Y へ切替: メモリ上の不正 URL は既定 URL へ戻される
         main.App._apply_data_root_change(state, str(root_x), str(root_y), False, "", [])
         assert main.DATA_ROOT.resolve() == root_y.resolve()
+        assert state.url_var.get() == core.default_url_for_provider("OpenAI")
+        assert state.monitor_url_var.get() == core.default_url_for_provider("OpenAI")
 
         # Y で自動保存・設定保存・セッション保存を実行
         main.App._workspace_autosave_tick(state)
