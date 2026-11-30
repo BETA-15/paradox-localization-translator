@@ -918,7 +918,7 @@ def _copy_private_log_file(src, dst):
     tmp_path = None
     fd = None
     for _ in range(32):
-        candidate = dst_path.parent / f".{dst_path.name}.{uuid.uuid4().hex}.tmp"
+        candidate = dst_path.parent / f".plt-tmp-{uuid.uuid4().hex[:16]}"
         try:
             fd = os.open(os.fspath(candidate), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         except FileExistsError:
@@ -933,8 +933,9 @@ def _copy_private_log_file(src, dst):
         except Exception:
             os.close(fd)
             raise
-        with src_path.open("rb") as src_fh, dst_fh:
-            shutil.copyfileobj(src_fh, dst_fh)
+        with dst_fh:
+            with src_path.open("rb") as src_fh:
+                shutil.copyfileobj(src_fh, dst_fh)
         os.utime(tmp_path, ns=(st.st_atime_ns, st.st_mtime_ns))
         os.replace(tmp_path, dst_path)
         tmp_path = None
@@ -1236,8 +1237,7 @@ def _collect_native_crash_reports():
                 copied = archive_dir / path.name
                 if copied.exists():
                     copied = archive_dir / f"{path.stem}_{int(time.time())}{path.suffix}"
-                with path.open("rb") as src_fh, _open_private_file(copied, "wb") as dst_fh:
-                    shutil.copyfileobj(src_fh, dst_fh)
+                _copy_private_log_file(path, copied)
                 record_error(
                     "macOS native crash imported",
                     detail=(
