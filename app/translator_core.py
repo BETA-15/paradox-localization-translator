@@ -942,11 +942,32 @@ _REDACT_PLAIN_HEADER_RE = re.compile(
     r")" + _REDACT_VALUE
 )
 # http.client の例外文は、ヘッダー名を付けずに値の repr だけを載せる（旧版のログ・エラー報告に残る）。
-# 固定ラベルの直後に引用された値は、Bearer の有無によらず行内で丸ごと伏せる。
+# 固定ラベルの直後に引用された値は、Bearer の有無によらず丸ごと伏せる。group 2 は開き引用符の前の `\`
+# （JSON などに入れ子になった深さ）、group 4 は論理行末（CRLF・CR・LF のどれか）までの残り。
 _REDACT_EXCEPTION_VALUE_RE = re.compile(
-    r"""(?m)((?:Invalid header value|URL can't contain control characters\.|Tunnel host can't contain control characters) )"""
-    r"""b?(?:(['"])(?:\\.|[^\\\r\n])*?(?:\2|$)|\\(['"])[^\r\n]*?(?:\\\3|$))"""
+    r"""((?:Invalid header value|URL can't contain control characters\.|Tunnel host can't contain control characters) )"""
+    r"""b?(\\*)(['"])([^\r\n]*)"""
 )
+
+
+def _redact_exception_value(match: "re.Match") -> str:
+    """閉じ引用符は「開きと同じ数のバックスラッシュが付いた最初の同じ引用符」。そう読めなければ論理行末まで伏せる。
+
+    値の中の引用符は入れ子の深さごとにバックスラッシュの数が変わり、ログだけからは深さを決められない。
+    最初に現れる同じ引用符のバックスラッシュの数が開きと違う（値の中のエスケープされた引用符かもしれない）とき、
+    または閉じ引用符が無いときは、境界を推測せず残り全部を伏せる。
+    """
+    label, slashes, quote, rest = match.groups()
+    end = rest.find(quote)
+    if end < 0:
+        return label + "[REDACTED]"
+    run = end - len(rest[:end].rstrip("\\"))
+    if run != len(slashes):
+        return label + "[REDACTED]"
+    tail = rest[end + 1:]
+    return label + "[REDACTED]" + _REDACT_EXCEPTION_VALUE_RE.sub(_redact_exception_value, tail)
+
+
 _REDACT_BEARER_RE = re.compile(
     r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])([^\s'"`,;)}\]>]+)"""
 )
@@ -965,7 +986,7 @@ def redact_sensitive_text(text: str) -> str:
     """Redact Bearer tokens, API-key header values, and URL userinfo from log/error text."""
     if not isinstance(text, str) or not text:
         return text
-    out = _REDACT_EXCEPTION_VALUE_RE.sub(r"\1[REDACTED]", text)
+    out = _REDACT_EXCEPTION_VALUE_RE.sub(_redact_exception_value, text)
     out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", out)
     out = _REDACT_PLAIN_HEADER_RE.sub(lambda m: next(g for g in m.groups() if g is not None) + "[REDACTED]", out)
     out = _REDACT_BEARER_RE.sub(r"\1[REDACTED]", out)
