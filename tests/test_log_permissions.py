@@ -218,3 +218,140 @@ def test_non_posix_platform_uses_standard_open_without_posix_chmod(tmp_path, mon
     assert errors == []
     assert notices
     assert os_open_calls == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file permissions only")
+def test_legacy_migration_and_data_root_relocation_copy_logs_as_0600_without_touching_others(tmp_path, monkeypatch):
+    """移行・保存先変更でコピーするログは 0600（内容・mtime 保持、移行元 0644 維持、既存 0600 維持、ログ以外は従来どおり）。"""
+    import queue as queue_mod
+
+    paths = _isolate_perm_paths(tmp_path / "current_root", monkeypatch)
+    current_root = tmp_path / "current_root"
+    monkeypatch.setattr(main, "OUTPUT_ROOT", current_root / "翻訳結果")
+    monkeypatch.setattr(main, "WORK_STATE_ROOT", current_root / "作業データ")
+    monkeypatch.setattr(main, "MIGRATION_STATE_PATH", current_root / "作業データ" / "migration_state.json")
+    monkeypatch.setattr(main, "DEFAULT_GLOSSARY", current_root / "設定" / "glossary.json")
+    monkeypatch.setattr(main, "STATS_PATH", current_root / "設定" / "model_stats.json")
+    monkeypatch.setattr(main, "PROFILES_PATH", current_root / "設定" / "model_profiles.json")
+    monkeypatch.setattr(main, "SAVED_STEAM_ROOTS_PATH", current_root / "設定" / "steam_library_roots.json")
+    monkeypatch.setattr(main, "MOD_STATUS_CACHE_PATH", current_root / "キャッシュ" / "mod_translation_status_cache.json")
+    monkeypatch.setattr(main, "MOD_CLASSIFICATION_CACHE_PATH", current_root / "キャッシュ" / "mod_classification_cache.json")
+    monkeypatch.setattr(main, "MOD_RELATION_OVERRIDES_PATH", current_root / "キャッシュ" / "mod_relation_overrides.json")
+    monkeypatch.setattr(main, "TRANSLATION_STATUS_STATE_PATH", current_root / "作業データ" / "translation_status_state.json")
+    monkeypatch.setattr(main, "DIAGNOSTIC_STATE_PATH", current_root / "作業データ" / "diagnostic_state.json")
+    monkeypatch.setattr(main, "SHARED_MOD_STATE_CACHE_PATH", current_root / "キャッシュ" / "shared_mod_state_cache.json")
+    monkeypatch.setattr(main, "APP_PREFS_PATH", current_root / "設定" / "app_preferences.json")
+    monkeypatch.setattr(main, "WORKSPACE_STATE_PATH", current_root / "作業データ" / "workspace_state.json")
+    monkeypatch.setattr(main, "CACHE_REGISTRY_PATH", current_root / "キャッシュ" / "cache_registry.json")
+
+    legacy_root = tmp_path / "legacy_root"
+    src_err = legacy_root / "ログ" / "エラー" / "old.log"
+    src_zip = legacy_root / "ログ" / "診断" / "diag.zip"
+    src_crash = legacy_root / "ログ" / "エラー" / "native_crash_reports" / "crash.ips"
+    src_newer = legacy_root / "ログ" / "エラー" / "existing_private.log"
+    src_glossary = legacy_root / "設定" / "glossary.json"
+    for fp, body in (
+        (src_err, "legacy error body\n"),
+        (src_zip, "zip-bytes"),
+        (src_crash, "crash-report\n"),
+        (src_newer, "newer legacy body\n"),
+        (src_glossary, '{"King": "王"}\n'),
+    ):
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(body, encoding="utf-8")
+        os.chmod(fp, 0o644)
+
+    fixed_mtime = 1_700_000_123
+    os.utime(src_err, (fixed_mtime, fixed_mtime))
+    os.utime(src_newer, (fixed_mtime + 100, fixed_mtime + 100))
+
+    # 既存の移行先 0600 ファイル（移行元より古い mtime）→ 上書き後も 0600 を維持すること
+    dst_existing = paths["error_root"] / "existing_private.log"
+    dst_existing.write_text("older private body\n", encoding="utf-8")
+    os.chmod(dst_existing, 0o600)
+    os.utime(dst_existing, (fixed_mtime, fixed_mtime))
+
+    empty_home = tmp_path / "empty_home"
+    empty_home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(main.Path, "home", classmethod(lambda cls: empty_home))
+    monkeypatch.setattr(main, "_legacy_data_roots", lambda: [legacy_root])
+
+    old_umask = os.umask(0o022)
+    try:
+        # 1. 旧データ移行の実経路
+        result = main._migrate_legacy_generated_data()
+        assert result["copied"] >= 5
+
+        dst_err = paths["error_root"] / "old.log"
+        dst_zip = paths["diag_root"] / "diag.zip"
+        dst_crash = paths["error_root"] / "native_crash_reports" / "crash.ips"
+        dst_glossary = current_root / "設定" / "glossary.json"
+
+        assert dst_err.read_text(encoding="utf-8") == "legacy error body\n"
+        assert int(dst_err.stat().st_mtime) == fixed_mtime
+        assert stat.S_IMODE(dst_err.stat().st_mode) == 0o600
+        assert stat.S_IMODE(dst_zip.stat().st_mode) == 0o600
+        assert stat.S_IMODE(dst_crash.stat().st_mode) == 0o600
+        assert dst_existing.read_text(encoding="utf-8") == "newer legacy body\n"
+        assert stat.S_IMODE(dst_existing.stat().st_mode) == 0o600
+        # 移行元の権限は変えない
+        assert stat.S_IMODE(src_err.stat().st_mode) == 0o644
+        assert stat.S_IMODE(src_newer.stat().st_mode) == 0o644
+        # ログ以外のファイルは従来どおり（0644 のまま）
+        assert stat.S_IMODE(dst_glossary.stat().st_mode) == 0o644
+
+        # 2. 保存先変更（App.change_data_root）の実経路
+        reloc_src_log = paths["error_root"] / "reloc_0644.log"
+        reloc_src_log.write_text("reloc log body\n", encoding="utf-8")
+        os.chmod(reloc_src_log, 0o644)
+        os.utime(reloc_src_log, (fixed_mtime + 50, fixed_mtime + 50))
+
+        reloc_src_zip = paths["diag_root"] / "reloc_0644.zip"
+        reloc_src_zip.write_text("reloc zip", encoding="utf-8")
+        os.chmod(reloc_src_zip, 0o644)
+
+        reloc_target_parent = tmp_path / "reloc_parent"
+        reloc_target_parent.mkdir(parents=True, exist_ok=True)
+        reloc_target_root = reloc_target_parent / main.DATA_FOLDER_NAME
+        reloc_existing = reloc_target_root / "ログ" / "エラー" / "reloc_0644.log"
+        reloc_existing.parent.mkdir(parents=True, exist_ok=True)
+        reloc_existing.write_text("existing 0600 before reloc\n", encoding="utf-8")
+        os.chmod(reloc_existing, 0o600)
+
+        monkeypatch.setattr(main, "_data_root_env_override", lambda: None)
+        monkeypatch.setattr(main.filedialog, "askdirectory", lambda **_kw: str(reloc_target_parent))
+        monkeypatch.setattr(main.messagebox, "askyesnocancel", lambda *_a, **_kw: True)
+        monkeypatch.setattr(main.messagebox, "showinfo", lambda *_a, **_kw: None)
+        monkeypatch.setattr(main.messagebox, "showerror", lambda *_a, **_kw: None)
+
+        events = queue_mod.Queue()
+        state = SimpleNamespace(
+            _active_file_operation_names=lambda: [],
+            data_root_move_thread=None,
+            glossary_path_var=_FakeVar(str(dst_glossary)),
+            queue_items=[],
+            progress_text=_FakeVar(""),
+            events=events,
+            _refresh_operation_states=lambda: None,
+        )
+        main.App.change_data_root(state)
+        assert state.data_root_move_thread is not None
+        state.data_root_move_thread.join(timeout=10)
+        kind, _payload = events.get(timeout=2)
+        assert kind == "data_root_copy_done"
+
+        reloc_dst_log = reloc_target_root / "ログ" / "エラー" / "reloc_0644.log"
+        reloc_dst_zip = reloc_target_root / "ログ" / "診断" / "reloc_0644.zip"
+        reloc_dst_glossary = reloc_target_root / "設定" / "glossary.json"
+
+        assert reloc_dst_log.read_text(encoding="utf-8") == "reloc log body\n"
+        assert int(reloc_dst_log.stat().st_mtime) == fixed_mtime + 50
+        assert stat.S_IMODE(reloc_dst_log.stat().st_mode) == 0o600
+        assert stat.S_IMODE(reloc_dst_zip.stat().st_mode) == 0o600
+        # 移行元の権限は変えない
+        assert stat.S_IMODE(reloc_src_log.stat().st_mode) == 0o644
+        assert stat.S_IMODE(reloc_src_zip.stat().st_mode) == 0o644
+        # ログ以外のファイルは従来どおり（0644 のまま）
+        assert stat.S_IMODE(reloc_dst_glossary.stat().st_mode) == 0o644
+    finally:
+        os.umask(old_umask)
