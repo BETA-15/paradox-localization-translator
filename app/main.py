@@ -10456,8 +10456,8 @@ class App(BaseTk):
         prompt for normal-queue restoration when workspace_state.json is unreadable or
         when a newer valid candidate (such as a worker checkpoint saved after the last
         workspace autosave) remains after a crash. Restoring from this snapshot replaces
-        the normal queue, queue index, and settings, and is not lossless if a stop occurs
-        before persistence or if the translation cache is missing.
+        the normal queue, queue index, and settings, and lossless recovery is not guaranteed
+        if a stop occurs before persistence or if the translation cache is missing.
         """
         workspace_ns=self._workspace_saved_at_ns()
         candidates=[]
