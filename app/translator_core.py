@@ -1078,19 +1078,102 @@ def _redact_userinfo(text: str) -> str:
 _REDACT_INVALID_PORT_USERINFO_RE = re.compile(
     r"""(?i)(nonnumeric port:[ \t]*['"]?)([^\s'"@]+)@"""
 )
+SAFE_DIAGNOSTIC_URL_QUERY_KEYS = frozenset({
+    "model",
+    "api_version",
+})
+_URL_TRAILING_PUNCT = frozenset("'\")]}>,;.")
 
 
-def redact_sensitive_text(text: str) -> str:
-    """Redact Bearer tokens, API-key header values, and URL userinfo from log/error text."""
-    if not isinstance(text, str) or not text:
-        return text
-    out = _redact_exception_values(text)
-    out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", out)
+def is_safe_diagnostic_query_param(name: str) -> bool:
+    if not isinstance(name, str):
+        return False
+    norm = name.strip().lower().replace("-", "_")
+    return norm in SAFE_DIAGNOSTIC_URL_QUERY_KEYS
+
+
+def _redact_plain_and_headers(text: str) -> str:
+    out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", text)
     out = _REDACT_PLAIN_HEADER_RE.sub(lambda m: next(g for g in m.groups() if g is not None) + "[REDACTED]", out)
     out = _REDACT_BEARER_RE.sub(r"\1[REDACTED]", out)
     out = _redact_userinfo(out)
     out = _REDACT_INVALID_PORT_USERINFO_RE.sub(r"\1[REDACTED]@", out)
     return out
+
+
+def _redact_inline_url_query(url_core: str) -> str:
+    head, tail = url_core.split("?", 1)
+    query_raw = tail.split("#", 1)[0]
+    redacted_head = _redact_plain_and_headers(head)
+    redacted_items = []
+    for item in query_raw.split("&"):
+        if not item:
+            redacted_items.append("")
+        elif "=" in item:
+            k, v = item.split("=", 1)
+            if is_safe_diagnostic_query_param(urllib.parse.unquote_plus(k)):
+                redacted_items.append(f"{k}={_redact_plain_and_headers(v)}")
+            else:
+                redacted_items.append(f"{k}=REDACTED")
+        else:
+            redacted_items.append("REDACTED")
+    return f"{redacted_head}?{'&'.join(redacted_items)}"
+
+
+def _extract_and_redact_query_urls(text: str) -> tuple[str, Optional[str], list[str]]:
+    """Redact inline scheme://...?... URL queries in O(n) and mask them from plain-header regexes."""
+    if "://" not in text or "?" not in text:
+        return text, None, []
+    sentinel = "__PLTU__"
+    while sentinel in text:
+        sentinel += "_"
+    parts = []
+    replacements = []
+    pos = 0
+    n = len(text)
+    sep = text.find("://", pos)
+    while sep >= 0:
+        k = sep - 1
+        has_scheme = False
+        while k >= pos and _USERINFO_SCHEME_CHAR_RE.match(text, k):
+            if _USERINFO_SCHEME_LETTER_RE.match(text, k):
+                has_scheme = True
+            k -= 1
+        url_start = k + 1
+        token_end = sep + 3
+        while token_end < n and not text[token_end].isspace():
+            token_end += 1
+        if has_scheme and url_start < sep:
+            core_end = token_end
+            while core_end > sep + 3 and text[core_end - 1] in _URL_TRAILING_PUNCT:
+                core_end -= 1
+            url_core = text[url_start:core_end]
+            if "?" in url_core:
+                parts.append(text[pos:url_start])
+                idx = len(replacements)
+                replacements.append(_redact_inline_url_query(url_core))
+                parts.append(f"{sentinel}{idx}{sentinel}")
+                pos = core_end
+                sep = text.find("://", pos)
+                continue
+        sep = text.find("://", token_end)
+    if not replacements:
+        return text, None, []
+    parts.append(text[pos:])
+    return "".join(parts), sentinel, replacements
+
+
+def redact_sensitive_text(text: str) -> str:
+    """Redact Bearer tokens, API-key header values, URL userinfo, and non-allowlisted URL queries."""
+    if not isinstance(text, str) or not text:
+        return text
+    out = _redact_exception_values(text)
+    masked, sentinel, replacements = _extract_and_redact_query_urls(out)
+    redacted = _redact_plain_and_headers(masked)
+    if sentinel is not None:
+        pat = re.compile(re.escape(sentinel) + r"(\d+)" + re.escape(sentinel))
+        redacted = pat.sub(lambda m: replacements[int(m.group(1))], redacted)
+    return redacted
 
 
 def redact_sensitive_obj(obj):

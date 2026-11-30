@@ -1338,10 +1338,6 @@ _PERSISTED_SECRET_EXACT_KEYS = frozenset({
     "bearer_token",
 })
 _PERSISTED_SECRET_KEY_SUFFIXES = ("_api_key", "_secret", "_password", "_token")
-_SAFE_DIAGNOSTIC_URL_QUERY_KEYS = frozenset({
-    "model",
-    "api_version",
-})
 _URL_FIELD_EXACT_KEYS = frozenset({
     "url",
     "base_url",
@@ -1378,10 +1374,7 @@ def _is_url_field_key(key) -> bool:
 
 
 def _is_safe_diagnostic_query_param(name: str) -> bool:
-    if not isinstance(name, str):
-        return False
-    norm = name.strip().lower().replace("-", "_")
-    return norm in _SAFE_DIAGNOSTIC_URL_QUERY_KEYS
+    return core.is_safe_diagnostic_query_param(name)
 
 
 def _redact_url_secrets(text: str, *, force_url: bool = False) -> tuple[str, bool]:
