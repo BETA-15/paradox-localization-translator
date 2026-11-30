@@ -339,5 +339,5 @@ STRINGS = {
     'u9.legacy_base_unavailable.language': '게임 본체 키를 가져올 수 없어 본체 {target_name} 번역 수정 예외에 대한 감점 없음',
     'u9.relation_union_gate.language': '종합 {target_name} 번역 합집합 기준: 후보 유효 키 합집합 일치율 {percent:.1f}% → PASS',
     'u9.api_key_control_chars': 'API 키에 줄바꿈이나 제어 문자가 포함되어 있습니다. 불필요한 줄바꿈을 제거하고 다시 설정해 주세요.',
-    'u9.url_userinfo_not_allowed': '연결 URL에는 사용자 이름이나 비밀번호(user:pass@)를 포함할 수 없습니다. 인증 정보는 API 키 입력란에 설정해 주세요.',
+    'u9.url_userinfo_not_allowed': '연결 URL의 호스트 부분에는 사용자 이름·비밀번호(user:pass@), % 로 인코딩한 @ 또는 :, 공백, 제어 문자를 넣을 수 없습니다. 키 인증은 API 키 입력란에 설정해 주세요. Basic 인증이 필요한 서버는 지원하지 않습니다.',
 }

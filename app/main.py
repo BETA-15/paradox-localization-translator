@@ -754,6 +754,36 @@ def _diagnostic_log_files(root: Path) -> list[Path]:
     return sorted(files,key=lambda path:str(path))
 
 
+DIAGNOSTIC_LOG_MAX_BYTES = 5 * 1024 * 1024
+_DIAGNOSTIC_LOG_BOMS = (b"\xef\xbb\xbf", b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
+
+
+class _DiagnosticLogSkipped(Exception):
+    """診断 ZIP に中身を入れないログ。str() は理由の固定語（値や例外文は持たない）。"""
+
+
+def _read_diagnostic_log_text(path: Path) -> str:
+    """診断 ZIP 用にログを文字列で読む。伏せ処理を通せないものは理由付きで見送る。
+
+    読む量は上限+1 バイトまで。BOM 付き（UTF-8／UTF-16／UTF-32）は既存の判定で復号し、
+    BOM 無しは厳密な UTF-8 だけを受ける。復号後に NUL が残るものはバイナリとして扱う。
+    """
+    try:
+        with path.open("rb") as fh:
+            data = fh.read(DIAGNOSTIC_LOG_MAX_BYTES + 1)
+    except Exception:
+        raise _DiagnosticLogSkipped("unreadable") from None
+    if len(data) > DIAGNOSTIC_LOG_MAX_BYTES:
+        raise _DiagnosticLogSkipped("too_large")
+    try:
+        text = core.decode_text_bytes(data)[0] if data.startswith(_DIAGNOSTIC_LOG_BOMS) else data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise _DiagnosticLogSkipped("binary" if b"\x00" in data else "undecodable") from None
+    if "\x00" in text:
+        raise _DiagnosticLogSkipped("binary")
+    return text
+
+
 def _configure_data_root(root: Path):
     """Update all generated-file locations after the user changes the storage root."""
     global DATA_ROOT, APP_HOME, OUTPUT_ROOT, SESSION_PATH, DEFAULT_GLOSSARY
@@ -6310,21 +6340,20 @@ class App(BaseTk):
                 "monitor_provider": self.monitor_provider_var.get(), "monitor_model": self.monitor_model_var.get(),
             }
             with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("diagnostics.json", json.dumps(info, ensure_ascii=False, indent=2))
                 zf.writestr("rule_ids_ja.txt", i18n_rule_ids.rule_ids_ja_text())
+                skipped_logs = []
                 for lp in _diagnostic_log_files(LOG_ROOT):
                     try: rel=lp.relative_to(LOG_ROOT)
                     except Exception: rel=Path(lp.parent.name)/lp.name
                     arcname = str(Path("logs")/rel)
-                    raw_bytes = lp.read_bytes()
-                    if b"\x00" in raw_bytes:
-                        zf.writestr(arcname, raw_bytes)
-                    else:
-                        try:
-                            log_text = raw_bytes.decode("utf-8")
-                        except UnicodeDecodeError:
-                            log_text = raw_bytes.decode("utf-8", errors="replace")
-                        zf.writestr(arcname, core.redact_sensitive_text(log_text))
+                    try:
+                        log_text = _read_diagnostic_log_text(lp)
+                    except _DiagnosticLogSkipped as skipped:
+                        skipped_logs.append({"path": arcname, "reason": str(skipped)})
+                        continue
+                    zf.writestr(arcname, core.redact_sensitive_text(log_text))
+                info["skipped_logs"] = skipped_logs
+                zf.writestr("diagnostics.json", json.dumps(info, ensure_ascii=False, indent=2))
                 if SESSION_PATH.exists():
                     try:
                         session = _sanitize_persisted_secrets(core.load_json(SESSION_PATH, {}), redact_urls=True)

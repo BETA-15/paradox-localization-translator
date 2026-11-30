@@ -918,11 +918,24 @@ def env_api_key_for_provider(provider: str) -> str:
     return ""
 
 
+# 伏せは行内に限る（[ \t] だけを挟み、改行をまたがない）。authorization・api_key のような一般語は、
+# 説明文や Mod のパスを消さないよう、ヘッダーの形（行頭・クォートした名前の `Name: value`、詰めた
+# `Name=value`、Bearer／Basic が続く形）に絞る。x-api-key・x-goog-api-key は行内のどこでも伏せる。
+_REDACT_GENERAL_NAMES = r"(?:authorization|proxy-authorization|api[-_]key)"
+_REDACT_KEY_HEADER_NAMES = r"(?:x-api-key|x-goog-api-key)"
+_REDACT_SCHEME = r"(?:Bearer[ \t]+|Basic[ \t]+)"
+_REDACT_VALUE = r"""[^\s'"`,;)}\]>]+"""
 _REDACT_QUOTED_HEADER_RE = re.compile(
-    r"""(?i)(["']?(?:x-api-key|x-goog-api-key|authorization|proxy-authorization|api[-_]key)["']?\s*[:=]\s*["'])(?:Bearer[ \t]+|Basic[ \t]+)?([^"'\r\n]+)(["'])"""
+    r"""(?i)((?<![\w/\\.-])["']?(?:""" + _REDACT_KEY_HEADER_NAMES + "|" + _REDACT_GENERAL_NAMES
+    + r""")["']?[ \t]*[:=][ \t]*["'])""" + _REDACT_SCHEME + r"""?([^"'\r\n]+)(["'])"""
 )
 _REDACT_PLAIN_HEADER_RE = re.compile(
-    r"""(?i)(\b(?:x-api-key|x-goog-api-key|authorization|proxy-authorization|api[-_]key)\s*[:=]\s*)(?!\[REDACTED\])(?:Bearer[ \t]+|Basic[ \t]+)?([^\s'"`,;)}\]>]+)"""
+    r"(?im)(?:"
+    r"(\b" + _REDACT_KEY_HEADER_NAMES + r"[ \t]*[:=][ \t]*)(?!\[REDACTED\])" + _REDACT_SCHEME + "?"
+    r"|((?:^[ \t]*|[\"'])" + _REDACT_GENERAL_NAMES + r"[\"']?[ \t]*[:=][ \t]*)(?!\[REDACTED\])" + _REDACT_SCHEME + "?(?=[!-~])"
+    r"|((?<![\w/\\.-])" + _REDACT_GENERAL_NAMES + r"=)(?!\[REDACTED\])" + _REDACT_SCHEME + "?(?=[!-~])"
+    r"|(\b" + _REDACT_GENERAL_NAMES + r"[ \t]*[:=][ \t]*)" + _REDACT_SCHEME + r"(?!\[REDACTED\])"
+    r")" + _REDACT_VALUE
 )
 _REDACT_BEARER_RE = re.compile(
     r"""(?i)(\bBearer[ \t]+)(?!\[REDACTED\])([^\s'"`,;)}\]>]+)"""
@@ -934,7 +947,7 @@ _REDACT_SCHEMELESS_USERINFO_RE = re.compile(
     r"""(?<![\w.:/-])([A-Za-z0-9._~%-]+):([^\s/@'"<>]+)@([A-Za-z0-9._-]+(?::\d+(?:/[^\s'"<>]*)?|/[^\s'"<>]*))"""
 )
 _REDACT_INVALID_PORT_USERINFO_RE = re.compile(
-    r"""(?i)(nonnumeric port:\s*['"]?)([^\s'"@]+)@"""
+    r"""(?i)(nonnumeric port:[ \t]*['"]?)([^\s'"@]+)@"""
 )
 
 
@@ -943,7 +956,7 @@ def redact_sensitive_text(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     out = _REDACT_QUOTED_HEADER_RE.sub(r"\1[REDACTED]\3", text)
-    out = _REDACT_PLAIN_HEADER_RE.sub(r"\1[REDACTED]", out)
+    out = _REDACT_PLAIN_HEADER_RE.sub(lambda m: next(g for g in m.groups() if g is not None) + "[REDACTED]", out)
     out = _REDACT_BEARER_RE.sub(r"\1[REDACTED]", out)
     out = _REDACT_URL_USERINFO_RE.sub(r"\1[REDACTED]@", out)
     out = _REDACT_SCHEMELESS_USERINFO_RE.sub(r"[REDACTED]@\3", out)
@@ -1046,14 +1059,22 @@ def _urlopen(req: urllib.request.Request, timeout: float):
 def _base_url_for_provider(provider: str, url: str) -> str:
     """入力されたAPI URLを正規化する（スキーム補完、末尾の/除去、Ollamaの/v1除去）。"""
     base = (url or "").strip() or default_url_for_provider(provider)
+    # 通信層（urllib.request.Request）は「//」の後から最初の / ? # までを接続先として切り出し、
+    # % を復号してから http.client へ渡す。入力の見た目ではなく、その復号後の形で検査する。
     authority = base.split("://", 1)[1] if "://" in base else base
     authority = re.split(r"[/?#]", authority, maxsplit=1)[0]
     try:
         probe = urllib.parse.urlsplit(base if "://" in base else "//" + base)
     except ValueError:
         probe = None
-    if "@" in (probe.netloc if probe is not None else authority):
-        raise ValueError(i18n.t("u9.url_userinfo_not_allowed"))
+    for netloc in (authority, probe.netloc if probe is not None else ""):
+        decoded = urllib.parse.unquote(netloc)
+        if (
+            "@" in decoded
+            or re.search(r"(?i)%(?:40|3a)", netloc)
+            or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in decoded)
+        ):
+            raise ValueError(i18n.t("u9.url_userinfo_not_allowed"))
     if "://" not in base:
         # 方式の無い URL は、手元・LAN内のサーバーだけ http、ほかは暗号化する https を補う。
         host = (probe.hostname if probe is not None else "") or ""
