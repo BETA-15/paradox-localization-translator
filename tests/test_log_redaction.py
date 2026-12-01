@@ -1754,3 +1754,90 @@ def test_unsafe_query_param_names_are_redacted_as_whole():
     out_long = core.redact_sensitive_text("u:K25@h?a=1&u2:K26@h2?k=v " * 8_000)
     assert time.perf_counter() - t0 < 2.0
     assert "K25" not in out_long and "K26" not in out_long
+
+
+def test_schemeless_host_without_userinfo_redacts_query_preserving_plain_text():
+    """監査6c: userinfo も scheme も無い接続先のクエリ値を伏せ、許可値・通常文の ? は保つ。"""
+    # PM 現象例: FQDN + ?key / FQDN + /path + ?api_key&model
+    out_fqdn = core.redact_sensitive_text("endpoint host.example?key=FAKEKEY123")
+    assert "FAKEKEY123" not in out_fqdn
+    assert out_fqdn == "endpoint host.example?key=REDACTED"
+    assert core.redact_sensitive_text(out_fqdn) == out_fqdn
+
+    out_api_key = core.redact_sensitive_text("api.example.com/v1?api_key=FAKE&model=x")
+    assert "FAKE" not in out_api_key
+    assert core.redact_sensitive_text(out_api_key) == out_api_key
+
+    out_token_model = core.redact_sensitive_text("api.example.com/v1?token=FAKE&model=x")
+    assert "FAKE" not in out_token_model
+    assert out_token_model == "api.example.com/v1?token=REDACTED&model=x"
+    assert core.redact_sensitive_text(out_token_model) == out_token_model
+
+    out_model_first = core.redact_sensitive_text("api.example.com/v1?model=x&api_key=FAKE")
+    assert "FAKE" not in out_model_first
+    assert out_model_first == "api.example.com/v1?model=x&api_key=REDACTED"
+    assert core.redact_sensitive_text(out_model_first) == out_model_first
+
+    # localhost / IPv4 / IPv6 / ポート付き / プロトコル相対 // / key=URL / 囲み記号・末尾句読点 / #断片
+    assert core.redact_sensitive_text("localhost:11434/v1?key=FAKE&api_version=2024-02-01#frag") == (
+        "localhost:11434/v1?key=REDACTED&api_version=2024-02-01"
+    )
+    assert core.redact_sensitive_text("localhost?token=FAKE") == "localhost?token=REDACTED"
+    assert core.redact_sensitive_text("127.0.0.1:8080/v1?auth=FAKE&model=gpt-4o-mini") == (
+        "127.0.0.1:8080/v1?auth=REDACTED&model=gpt-4o-mini"
+    )
+    assert core.redact_sensitive_text("[::1]:8080/v1?key=FAKE&model=m") == "[::1]:8080/v1?key=REDACTED&model=m"
+    assert core.redact_sensitive_text("proxy:8080?key=FAKE") == "proxy:8080?key=REDACTED"
+    assert core.redact_sensitive_text("//api.example.com/v1?key=FAKE&model=m") == (
+        "//api.example.com/v1?key=REDACTED&model=m"
+    )
+    assert core.redact_sensitive_text("url=api.example.com/v1?key=FAKE") == "url=api.example.com/v1?key=REDACTED"
+    assert core.redact_sensitive_text("(host.example?key=FAKE), [api.example.com/v1?token=FAKE].") == (
+        "(host.example?key=REDACTED), [api.example.com/v1?token=REDACTED]."
+    )
+
+    # 危ない項目名・危ない許可値（6b と一貫）
+    out_unsafe_name = core.redact_sensitive_text("host.example?a=1&u2:K80@h2=v")
+    assert "K80" not in out_unsafe_name
+    assert out_unsafe_name == "host.example?a=REDACTED&REDACTED"
+
+    out_unsafe_val = core.redact_sensitive_text("host.example?model=x,host2.example?k=K81")
+    assert "K81" not in out_unsafe_val
+    assert out_unsafe_val == "host.example?model=REDACTED"
+
+    out_at_val = core.redact_sensitive_text("host.example?model=a@b:K82")
+    assert "K82" not in out_at_val
+    assert out_at_val == "host.example?model=REDACTED"
+
+    # 対照: 通常の文中の ?・メール・バージョン番号・時刻・単一語・ファイルパスは誤って伏せない
+    for plain in (
+        "host?key=x",
+        "contact someone@example.com?subject=hi",
+        "Did you check README.md? Yes.",
+        "Is v0.13.8?",
+        "v0.13.8?yes=1",
+        "config.json?確認",
+        "12:34?56",
+        "What?really",
+        "/Users/foo/file.txt?a=1",
+    ):
+        assert core.redact_sensitive_text(plain) == plain
+
+
+def test_schemeless_host_query_redaction_stays_linear_on_long_inputs():
+    """監査6c: 長い入力・大量の ? や囲み記号の連続でも二乗時間にならず線形時間で終わる。"""
+    import time
+
+    samples = [
+        ("(host.example?key=FAKEKEY123) " * 8_000, True),
+        ("[api.example.com/v1?k=FAKE], " * 8_000, True),
+        ("a" * 100_000 + "?" * 100_000, False),
+        ("a.b?" * 50_000, False),
+    ]
+    for sample, has_secret in samples:
+        t0 = time.perf_counter()
+        out = core.redact_sensitive_text(sample)
+        elapsed = time.perf_counter() - t0
+        assert elapsed < 2.0, f"non-linear slowdown: {elapsed:.3f}s for len={len(sample)}"
+        if has_secret:
+            assert "FAKE" not in out
