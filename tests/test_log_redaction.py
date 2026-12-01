@@ -1795,6 +1795,11 @@ def test_schemeless_host_without_userinfo_redacts_query_preserving_plain_text():
     assert core.redact_sensitive_text("(host.example?key=FAKE), [api.example.com/v1?token=FAKE].") == (
         "(host.example?key=REDACTED), [api.example.com/v1?token=REDACTED]."
     )
+    assert core.redact_sensitive_text("接続先：host.example?key=FAKE") == "接続先：host.example?key=REDACTED"
+    assert core.redact_sensitive_text("//[::1]:8080/v1?key=FAKE&model=m") == "//[::1]:8080/v1?key=REDACTED&model=m"
+    assert core.redact_sensitive_text("https://a.example/v1?key=S1 and b.example/v2?key=S2&model=m") == (
+        "https://a.example/v1?key=REDACTED and b.example/v2?key=REDACTED&model=m"
+    )
 
     # 危ない項目名・危ない許可値（6b と一貫）
     out_unsafe_name = core.redact_sensitive_text("host.example?a=1&u2:K80@h2=v")

@@ -1096,6 +1096,9 @@ _SAFE_DIAGNOSTIC_QUERY_NAME_RE = re.compile(r"^[A-Za-z0-9._~%+-]*$")
 _SAFE_DIAGNOSTIC_QUERY_VALUE_RE = re.compile(r"^[A-Za-z0-9._~%+/:-]*$")
 _URL_STOP_CHARS = frozenset("'\"" + "`<>()[]{}")
 _URL_TRAILING_DELIMS = frozenset(",;.")
+_SCHEMELESS_LEFT_STOP = frozenset("'\"" + "`<>()[]{},;=")
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9-]+$")
+_IPV6_LITERAL_CHAR_RE = re.compile(r"^[0-9A-Fa-f:]+$")
 
 
 def is_safe_diagnostic_query_param(name: str) -> bool:
@@ -1203,6 +1206,175 @@ def _split_url_spans(text: str) -> list[tuple[bool, str]]:
     return segments
 
 
+def _is_valid_port_digits(port: str) -> bool:
+    return port.isascii() and port.isdigit() and 1 <= len(port) <= 5 and 1 <= int(port) <= 65535
+
+
+def _is_schemeless_host_port(host_port: str) -> bool:
+    """Return True when host_port looks like a concrete endpoint host (FQDN, IPv4/IPv6, localhost, or host:port)."""
+    if not host_port or len(host_port) > 259:
+        return False
+    if host_port.startswith("["):
+        close = host_port.find("]")
+        if close < 3:
+            return False
+        inner = host_port[1:close]
+        if inner.count(":") < 2 or not _IPV6_LITERAL_CHAR_RE.fullmatch(inner):
+            return False
+        rest = host_port[close + 1 :]
+        if not rest:
+            return True
+        return rest.startswith(":") and _is_valid_port_digits(rest[1:])
+    if ":" in host_port:
+        host, port = host_port.rsplit(":", 1)
+        if ":" in host or not _is_valid_port_digits(port):
+            return False
+        has_port = True
+    else:
+        host = host_port
+        has_port = False
+    if not host or len(host) > 253:
+        return False
+    if host.lower() == "localhost":
+        return True
+    if "." in host:
+        labels = host.split(".")
+        if len(labels) == 4 and all(
+            lbl.isascii() and lbl.isdigit() and 1 <= len(lbl) <= 3 and 0 <= int(lbl) <= 255
+            for lbl in labels
+        ):
+            return True
+        tld = labels[-1]
+        if not (tld.isascii() and tld.isalpha() and len(tld) >= 2):
+            return False
+        return all(
+            1 <= len(lbl) <= 63
+            and not lbl.startswith("-")
+            and not lbl.endswith("-")
+            and _HOST_LABEL_RE.fullmatch(lbl) is not None
+            for lbl in labels
+        )
+    if not has_port:
+        return False
+    return (
+        1 <= len(host) <= 63
+        and not host.startswith("-")
+        and not host.endswith("-")
+        and _HOST_LABEL_RE.fullmatch(host) is not None
+        and any(("a" <= ch <= "z") or ("A" <= ch <= "Z") for ch in host)
+    )
+
+
+def _is_schemeless_left_boundary(ch: str) -> bool:
+    code = ord(ch)
+    return code < 0x21 or code > 0x7E or ch in _SCHEMELESS_LEFT_STOP
+
+
+def _redact_schemeless_query_urls(text: str) -> str:
+    """Redact query values on schemeless/userinfoless endpoint URLs in a single O(n) pass."""
+    if "?" not in text:
+        return text
+    parts: list[str] = []
+    pos = 0
+    floor = 0
+    n = len(text)
+    q = text.find("?", pos)
+    while q >= 0:
+        if q + 1 >= n:
+            break
+        ch1 = text[q + 1]
+        if (
+            ch1.isspace()
+            or ch1 == "#"
+            or not (0x21 <= ord(ch1) <= 0x7E)
+            or (ch1 in _URL_STOP_CHARS and not (ch1 == "[" and text.startswith("[REDACTED]", q + 1)))
+        ):
+            floor = q + 1
+            q = text.find("?", floor)
+            continue
+
+        start = q
+        saw_at = False
+        while start > floor:
+            ch = text[start - 1]
+            if ch == "@":
+                saw_at = True
+                break
+            if ch == "]":
+                if start < n and text[start] in ":/?":
+                    k = start - 2
+                    colons = 0
+                    while k >= floor and text[k] in "0123456789ABCDEFabcdef:":
+                        if text[k] == ":":
+                            colons += 1
+                        k -= 1
+                    if colons >= 2 and k >= floor and text[k] == "[":
+                        if k == floor or _is_schemeless_left_boundary(text[k - 1]):
+                            start = k
+                            break
+                        if (
+                            k >= floor + 2
+                            and text[k - 2 : k] == "//"
+                            and (k - 2 == floor or _is_schemeless_left_boundary(text[k - 3]))
+                        ):
+                            start = k - 2
+                            break
+                break
+            if _is_schemeless_left_boundary(ch):
+                break
+            start -= 1
+
+        if saw_at or start == q:
+            floor = q + 1
+            q = text.find("?", floor)
+            continue
+
+        head = text[start:q]
+        if head.startswith("///") or (head.startswith("/") and not head.startswith("//")):
+            floor = q + 1
+            q = text.find("?", floor)
+            continue
+        host_and_path = head[2:] if head.startswith("//") else head
+        if "://" in host_and_path:
+            floor = q + 1
+            q = text.find("?", floor)
+            continue
+        host_port = host_and_path.split("/", 1)[0]
+        if not _is_schemeless_host_port(host_port):
+            floor = q + 1
+            q = text.find("?", floor)
+            continue
+
+        end = q + 1
+        while end < n:
+            ch = text[end]
+            if ch.isspace():
+                break
+            if ch == "[" and text.startswith("[REDACTED]", end):
+                end += 10
+                continue
+            if ch in _URL_STOP_CHARS:
+                break
+            end += 1
+        core_end = end
+        while core_end > q + 1 and text[core_end - 1] in _URL_TRAILING_DELIMS:
+            core_end -= 1
+        if core_end <= q + 1:
+            floor = end
+            q = text.find("?", floor)
+            continue
+
+        parts.append(text[pos:start])
+        parts.append(_redact_url_span(text[start:core_end]))
+        pos = floor = core_end
+        q = text.find("?", pos)
+
+    if not parts:
+        return text
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
 def redact_sensitive_text(text: str) -> str:
     """Redact Bearer tokens, API-key header values, URL userinfo, and non-allowlisted URL queries."""
     if not isinstance(text, str) or not text:
@@ -1211,8 +1383,11 @@ def redact_sensitive_text(text: str) -> str:
     out = _redact_plain_and_headers(out)
     segments = _split_url_spans(out)
     if len(segments) == 1 and not segments[0][0]:
-        return segments[0][1]
-    return "".join(_redact_url_span(seg) if is_url else seg for is_url, seg in segments)
+        return _redact_schemeless_query_urls(segments[0][1])
+    return "".join(
+        _redact_url_span(seg) if is_url else _redact_schemeless_query_urls(seg)
+        for is_url, seg in segments
+    )
 
 
 def redact_sensitive_obj(obj):
