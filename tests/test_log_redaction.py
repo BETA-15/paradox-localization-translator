@@ -1838,6 +1838,9 @@ def test_schemeless_host_query_redaction_stays_linear_on_long_inputs():
         ("[api.example.com/v1?k=FAKE], " * 8_000, True),
         ("a" * 100_000 + "?" * 100_000, False),
         ("a.b?" * 50_000, False),
+        ("example.com" + "?!" * 50_000, False),
+        ("a:" * 50_000 + "host.example?k=FAKE", True),
+        ("api.example.com/v1?next=https://b.example/p " * 4_000, False),
     ]
     for sample, has_secret in samples:
         t0 = time.perf_counter()
@@ -1846,3 +1849,101 @@ def test_schemeless_host_query_redaction_stays_linear_on_long_inputs():
         assert elapsed < 2.0, f"non-linear slowdown: {elapsed:.3f}s for len={len(sample)}"
         if has_secret:
             assert "FAKE" not in out
+
+
+def test_schemeless_redaction_stop_fixes_idempotency_fragment_prefix_at_ipv4mapped_and_extras():
+    """監査6c 戻し対応: 停止1(二重適用冪等+FAKE消去)・停止2(?#断片)・停止3(label:/パス内@/IPv4射影IPv6)・末尾ドット/Punycode/?!。"""
+    # 停止1: クエリ値内に scheme:// が続く場合も1スパンで伏せ、1回目でFAKE消去・2回目も冪等
+    stop1_cases = [
+        ("api.example.com/v1?next=https://b.example/p", "api.example.com/v1?next=REDACTED"),
+        ("api.example.com/v1?k=FAKEhttps://b.example/p", "api.example.com/v1?k=REDACTED"),
+        (
+            "api.example.com/v1?a=1&next=https://b.example/p?secret=S1#frag",
+            "api.example.com/v1?a=REDACTED&next=REDACTED",
+        ),
+        ("host?next=https://b.example/p?k=FAKE", "host?next=https://b.example/p?k=REDACTED"),
+    ]
+    for raw, expected in stop1_cases:
+        out1 = core.redact_sensitive_text(raw)
+        assert out1 == expected
+        assert "FAKE" not in out1 and "S1" not in out1
+        assert core.redact_sensitive_text(out1) == out1
+
+    # 停止2: ?# 断片（? の直後が # でも # 以降を落とす）
+    for raw, expected in [
+        ("api.example.com/v1?#access_token=FAKE43", "api.example.com/v1?"),
+        ("host.example?#secret", "host.example?"),
+    ]:
+        out1 = core.redact_sensitive_text(raw)
+        assert out1 == expected
+        assert "FAKE43" not in out1 and "secret" not in out1
+        assert core.redact_sensitive_text(out1) == out1
+
+    # 停止3-①: 半角 : 直後のラベル前置とパス内 :（Gemini API 形式）
+    colon_cases = [
+        ("url:host.example?key=FAKE", "url:host.example?key=REDACTED"),
+        ("endpoint:api.example.com/v1?key=FAKE&model=m", "endpoint:api.example.com/v1?key=REDACTED&model=m"),
+        ("target:localhost:11434/v1?key=FAKE", "target:localhost:11434/v1?key=REDACTED"),
+        ("proxy:127.0.0.1:8080/v1?key=FAKE", "proxy:127.0.0.1:8080/v1?key=REDACTED"),
+        ("proxy:[::1]:8080/v1?key=FAKE", "proxy:[::1]:8080/v1?key=REDACTED"),
+        ("接続先:host.example?key=FAKE", "接続先:host.example?key=REDACTED"),
+        (
+            "generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=FAKE",
+            "generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent?key=REDACTED",
+        ),
+        ("proxy:8080?key=FAKE", "proxy:8080?key=REDACTED"),
+    ]
+    for raw, expected in colon_cases:
+        out1 = core.redact_sensitive_text(raw)
+        assert out1 == expected
+        assert "FAKE" not in out1
+        assert core.redact_sensitive_text(out1) == out1
+
+    # 停止3-②: パス内の @
+    for raw, expected in [
+        ("api.example.com/@org/v1?key=FAKE59", "api.example.com/@org/v1?key=REDACTED"),
+        ("endpoint:api.example.com/@org/v1?key=FAKE59&model=m", "endpoint:api.example.com/@org/v1?key=REDACTED&model=m"),
+    ]:
+        out1 = core.redact_sensitive_text(raw)
+        assert out1 == expected
+        assert "FAKE59" not in out1
+        assert core.redact_sensitive_text(out1) == out1
+
+    # 停止3-③: IPv4 射影 IPv6
+    for raw, expected in [
+        ("[::ffff:127.0.0.1]:8080/v1?key=FAKE", "[::ffff:127.0.0.1]:8080/v1?key=REDACTED"),
+        ("//[::ffff:192.0.2.1]/v1?key=FAKE&model=m", "//[::ffff:192.0.2.1]/v1?key=REDACTED&model=m"),
+        ("proxy:[::ffff:127.0.0.1]:8080/v1?key=FAKE", "proxy:[::ffff:127.0.0.1]:8080/v1?key=REDACTED"),
+    ]:
+        out1 = core.redact_sensitive_text(raw)
+        assert out1 == expected
+        assert "FAKE" not in out1
+        assert core.redact_sensitive_text(out1) == out1
+
+    # 追加: 末尾ドット FQDN・Punycode TLD
+    for raw, expected in [
+        ("api.example.com.?key=FAKE", "api.example.com.?key=REDACTED"),
+        ("example.xn--p1ai?key=FAKE", "example.xn--p1ai?key=REDACTED"),
+        ("api.example.xn--q9jyb4c/v1?key=FAKE&model=m", "api.example.xn--q9jyb4c/v1?key=REDACTED&model=m"),
+    ]:
+        out1 = core.redact_sensitive_text(raw)
+        assert out1 == expected
+        assert "FAKE" not in out1
+        assert core.redact_sensitive_text(out1) == out1
+
+    # 対照: 誤爆してはいけない通常文・メール・時刻・単一語末尾ドット・?! / ??・ファイルパス
+    for plain in (
+        "12:34?56",
+        "err:12:34?56",
+        "contact someone@example.com?subject=hi",
+        "mailto:someone@example.com?subject=hi",
+        "err:someone@example.com?subject=hi",
+        "url:/Users/foo/file.txt?a=1",
+        "v0.13.8?#1",
+        "host?#1",
+        "README.md?!",
+        "example.com?!",
+        "example.com??",
+        "foo.?key=x",
+    ):
+        assert core.redact_sensitive_text(plain) == plain
