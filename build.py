@@ -188,8 +188,8 @@ def build_page(lang: dict, built: list[dict], en: dict) -> str:
 
     ctx["badges"] = "".join(f"<li>{inline(b)}</li>" for b in t("hero.badges"))
     ctx["features_html"] = "".join(
-        f'<article class="card"><span class="num">{i:02d}</span><h3>{inline(f["title"])}</h3><p>{inline(f["text"])}</p></article>'
-        for i, f in enumerate(t("features.items"), 1)
+        f'<article class="card"><h3>{inline(f["title"])}</h3><p>{inline(f["text"])}</p></article>'
+        for f in t("features.items")
     )
 
     shots = []
@@ -220,8 +220,14 @@ def build_page(lang: dict, built: list[dict], en: dict) -> str:
         f'<div class="os">{os_links}</div>'
         f'<a class="all-rel" href="{html.escape(SITE["repo_url"])}/releases">{inline(t("hero.all_releases"))} ↗</a>'
     )
-    # Shown while a page borrows another language's UI pictures; disappears once its own pictures exist.
-    ctx["shots_note"] = f'<p class="intro">{inline(t("shots.ui_note"))}</p>' if borrowed_any else ""
+    # Optional intro note (or borrowed-screenshot note) above the screenshot gallery.
+    shots_notes = []
+    shots_intro = lookup(texts, "shots.intro")
+    if isinstance(shots_intro, str) and shots_intro.strip():
+        shots_notes.append(f'<p class="intro">{inline(shots_intro)}</p>')
+    if borrowed_any:
+        shots_notes.append(f'<p class="intro">{inline(t("shots.ui_note"))}</p>')
+    ctx["shots_note"] = "".join(shots_notes)
 
     page_game = lang["game"]
     ctx["matrix"] = build_matrix(t, page_game)
@@ -241,7 +247,7 @@ def build_page(lang: dict, built: list[dict], en: dict) -> str:
         ctx["donate_html"] = (
             f'<section id="donate" class="band donate"><h2>{inline(t("donate.title"))}</h2>'
             f'<p>{inline(t("donate.text"))}</p>'
-            f'<a class="btn btn-ghost" href="{html.escape(SITE["sponsor_url"])}">{inline(t("donate.button"))} ♥</a></section>'
+            f'<a class="btn btn-ghost" href="{html.escape(SITE["sponsor_url"])}">{inline(t("donate.button"))}</a></section>'
         )
     else:
         ctx["donate_html"] = ""
