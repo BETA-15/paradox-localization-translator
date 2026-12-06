@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Paradox-Mods mit KI übersetzen: CK3, HOI4, Victoria 3, Stellaris | Paradox Localization Translator",
-    "description": "Kostenloses, inoffizielles Tool, um Mods für CK3, HOI4, Victoria 3, Stellaris, EU4, EU5 und Imperator mit einem lokalen LLM (Ollama, LM Studio) oder einer Cloud-KI ins Deutsche und in 10 weitere Sprachen zu übersetzen. Formatierungscodes bleiben erhalten."
+    "title": "Paradox-Mods mit KI in 11 Sprachen übersetzen | CK3, HOI4, Victoria 3, Stellaris | Paradox Localization Translator",
+    "description": "Kostenloses, inoffizielles Desktop-Tool zum Übersetzen und Bearbeiten von Mod-Lokalisierungen für CK3, HOI4, Victoria 3, Stellaris und EU5 in alle 11 offiziellen Sprachen mit Ollama, LM Studio oder Cloud-APIs. Ausgabe zuerst in einen eigenen Ordner, Formatierungscodes bleiben erhalten."
   },
   "nav": {
     "features": "Funktionen",
@@ -16,61 +16,62 @@
   "suggest": "Diese Seite ist auch auf Deutsch verfügbar.",
   "suggest_close": "Schließen",
   "hero": {
-    "eyebrow": "Für Mods zu Paradox-Globalstrategiespielen",
-    "title": "Übersetze Paradox-Mods in **deine Sprache** — mit einem lokalen LLM oder einer Cloud-KI.",
-    "lead": "Ein kostenloses Desktop-Tool, das die Lokalisierungsdateien eines Mods mit KI übersetzt, die Formatierungscodes des Spiels unverändert lässt und dich das Ergebnis neben dem Original prüfen und korrigieren lässt.",
+    "eyebrow": "Übersetzungs- und Bearbeitungstool für Paradox-Mod-Lokalisierungen (11 offizielle Sprachen)",
+    "title": "Paradox-Mods in **11 Sprachen selbst übersetzen.**",
+    "lead": "Ein kostenloses Desktop-Tool, das englische oder vereinfacht chinesische Mods in alle 11 offiziellen Paradox-Sprachen übersetzt und die Bearbeitung direkt neben dem Original erlaubt. Übersetzte Dateien landen zuerst in einem eigenen Ausgabeordner, sodass der ursprüngliche Mod nicht sofort verändert wird.",
     "download": "Kostenlos herunterladen",
-    "platforms": "Windows · macOS · Linux — kein Python nötig",
+    "platforms": "Windows · macOS · Linux (kein Python nötig)",
     "badges": [
       "Inoffiziell",
       "Alle Funktionen kostenlos",
       "MIT-Lizenz"
     ],
-    "demo_caption": "Die Formatierungscodes bleiben exakt erhalten.",
-    "all_releases": "Alle Versionen und Versionshinweise"
+    "demo_caption": "Variablen und Farbcodes werden während der Übersetzung geschützt und unverändert wieder eingesetzt.",
+    "all_releases": "Alle Versionen und Versionshinweise (GitHub Releases)"
   },
   "features": {
     "title": "Was das Tool kann",
     "items": [
       {
-        "title": "Ganze Mods auf einmal übersetzen",
-        "text": "Füge eine einzelne Datei, einen Lokalisierungsordner oder einen ganzen Mod hinzu — auch per Drag-and-drop. Stelle mehrere Mods in die Warteschlange; pausiere, setze fort oder stoppe und mache beim nächsten Mal weiter. Du kannst Übersetzungsanweisungen für alle Aufträge oder für einzelne Einträge in der Warteschlange hinzufügen."
+        "title": "Erst in eigenen Ordner ausgeben, dann gezielt überschreiben",
+        "text": "Übersetzte YAML-Dateien landen zuerst im Standardordner `Documents/Paradox Localization Translator/翻訳結果/`, nach Zielsprache getrennt (`…_german`, `…_korean`, `…_polish` usw.). Der ursprüngliche Mod-Ordner wird nicht automatisch verändert. Über „Ausgabe öffnen“ prüfst du die Dateien oder testest sie zuerst in einer Kopie des Mods im Spiel. Wenn du im Tab „Status“ einen Mod auswählst und ihn überschreibst (etwa „Mod mit fertiger Übersetzung für Deutsch überschreiben“), zeigt der Dialog Mod-Name, Ordnerpfad und Dateianzahl, fragt doppelt nach und sichert den gesamten Lokalisierungsordner automatisch."
       },
       {
-        "title": "Spielcodes schützen",
-        "text": "Formatierungscodes wie `[ROOT.Char.GetName]`, `$VALUE$`, `£gold£` und `§Y…§!` werden während der Übersetzung geschützt und danach wiederhergestellt, damit der Spieltext weiterhin funktioniert."
+        "title": "Formatierungscodes des Spiels schützen",
+        "text": "Codes wie `[ROOT.Char.GetName]`, `$VALUE$`, `£gold£` und `§Y…§!` werden während der Übersetzung geschützt und anschließend wieder eingesetzt. Bleibt eine Variable verloren oder passt ein Tag nicht, meldet die Qualitätsprüfung das als Fehler."
       },
       {
-        "title": "Auch korrigieren und aktualisieren",
-        "text": "Das Tool findet unübersetzte Zeilen und übersetzt nur diese. Jeder Auftrag hat seinen eigenen Cache: Wird ein Mod aktualisiert, werden bereits übersetzte Zeilen wiederverwendet. So gehen nur neue oder geänderte Zeilen an die KI."
+        "title": "Unübersetzte Zeilen nachholen und Mod-Updates mitgehen",
+        "text": "Greift aus bestehenden Übersetzungsdateien gezielt nur noch unübersetzte Zeilen heraus. Der Übersetzungscache bleibt je Zielsprache getrennt: Nach einem Mod-Update gehen nur geänderte oder neue Zeilen an die KI. Du kannst einzelne Dateien, einen `localisation`-Ordner oder ganze Mods in die Warteschlange legen, pausieren, fortsetzen oder speichern und abbrechen. Es lassen sich allgemeine Anweisungen und eigene Anweisungen pro Warteschlangeneintrag festlegen."
       },
       {
-        "title": "Vorhandene Übersetzungsmods finden",
-        "text": "Das Tool prüft, ob bereits ein anderer Mod einen Mod in deine Sprache übersetzt und ob diese Übersetzung vollständig ist. Fehlende Zeilen lassen sich dem Übersetzungsmod statt dem Original hinzufügen — mit vorheriger Sicherung und Bestätigung."
+        "title": "Vorhandene Übersetzungsmods prüfen und fehlende Zeilen ergänzen",
+        "text": "Prüft, ob bereits ein anderer Übersetzungsmod existiert und ob Zeilen fehlen. Fehlende Zeilen lassen sich gezielt in den Übersetzungsmod statt in den Original-Mod schreiben (mit Prüfung von Mod-Name und Ordnerpfad sowie vollständiger Sicherung des Lokalisierungsordners). Bei Zielsprache Englisch werden keine externen Übersetzungsmods zugeordnet. Die Verknüpfung von Übersetzungsmods außerhalb des Japanischen wurde an weniger Echtdaten getestet, daher den zugeordneten Mod vor dem Überschreiben kurz selbst prüfen."
       },
       {
-        "title": "Prüfen und verbessern",
-        "text": "Vergleiche Original und Übersetzung nebeneinander, führe Qualitätsprüfungen durch, suche und korrigiere beliebige Zeilen direkt und pflege für jede Sprache ein Glossar — oder erstelle es automatisch —, damit Namen und Begriffe einheitlich bleiben. Bei alphanumerischen Begriffen beachtet das Glossar Wortgrenzen, sodass „Art“ nicht auf „Artillery“ passt."
+        "title": "QA, Vergleichseditor und Glossare je Sprache",
+        "text": "Original und Übersetzung stehen nebeneinander; jede Zeile lässt sich suchen und direkt ändern. Für jede der 11 Sprachen gibt es ein eigenes Glossar, das sich auch automatisch aufbauen lässt. Bei alphanumerischen Begriffen gelten Wortgrenzen und längere Begriffe haben Vorrang („Art“ passt nicht auf „Artillery“, und wenn sowohl `Grand Duke` als auch `Duke` eingetragen sind, hat `Grand Duke` Vorrang vor `Duke` innerhalb dieses Begriffs). Die Qualitätsprüfung trennt fehlende Schlüssel, Code-Abweichungen und unübersetzte Zeilen als Fehler, Glossar-Abweichungen als Warnungen und Eigennamen-Kandidaten als Hinweise. Reparierbare Fehler lassen sich mit Sicherung automatisch beheben; Warnungen, Hinweise und Stil korrigierst du direkt im Vergleich."
       },
       {
-        "title": "Du wählst die KI",
-        "text": "Nutze ein lokales Modell mit Ollama oder LM Studio — kostenlos und privat — oder verwende OpenAI, Anthropic, Google Gemini oder eine beliebige OpenAI-kompatible API. API-Schlüssel werden nie in Einstellungen, Profilen oder Protokollen gespeichert."
+        "title": "Zwischen lokalem LLM und Cloud-API wechseln",
+        "text": "Nutze lokale Modelle über Ollama oder LM Studio (kostenlos, Texte verlassen deinen PC nicht) oder Cloud-APIs von OpenAI, Anthropic, Google Gemini oder OpenAI-kompatiblen Anbietern. API-Schlüssel werden weder in Konfigurationsdateien noch in Profilen, Protokollen oder Diagnose-ZIPs gespeichert."
       }
     ]
   },
   "shots": {
     "title": "Screenshots",
+    "intro": "Die Screenshots unten zeigen die deutsche Oberfläche. Die Programmsprache lässt sich unter „Einstellungen“ → „Anzeigesprache“ zwischen allen 11 Sprachen wechseln (wirksam nach Neustart); Ausgabeordner und Glossare bleiben je Zielsprache getrennt. Auch diese Website lässt sich oben rechts im Sprachmenü auf 11 Sprachen umschalten.",
     "pending": "Screenshot folgt",
     "items": {
-      "translate": "Warteschlange und Fortschritt der Übersetzung",
-      "qa": "Qualitätsprüfung und Bearbeitung nebeneinander",
-      "survey": "Übersetzungsstand der Mods prüfen",
-      "model": "Modell- und Verbindungseinstellungen"
+      "translate": "Tab „Übersetzen“: mehrere Mods nacheinander abarbeiten, Ausgabeziel und Fortschritt prüfen",
+      "qa": "Tab „QA / Vergleich“: Fehler, Warnungen und Hinweise neben dem direkten Vergleichseditor",
+      "survey": "Tab „Status“: vorhandene Übersetzungsmods und fehlende Zeilen prüfen sowie Überschreibziel bestätigen",
+      "model": "Tab „Modelle“: lokale LLM- und Cloud-API-Verbindungen sowie Geschwindigkeitstests"
     }
   },
   "games": {
     "title": "Spiele und Sprachen",
-    "intro": "Das Tool kann in alle 11 offiziellen Sprachen übersetzen. Jedes Spiel liest nur einige davon; wählst du eine Sprache, die das Spiel nicht anzeigen kann, warnt dich das Tool vor dem Start. Die automatische Mod-Erkennung unterstützt Crusader Kings III, Victoria 3, Hearts of Iron IV, Stellaris und Europa Universalis V; bei Europa Universalis IV und Imperator: Rome fügst du die Dateien oder Ordner selbst hinzu.",
+    "intro": "Als Zielsprache stehen alle 11 offiziellen Sprachen zur Wahl, jedes Spiel zeigt jedoch nur bestimmte davon an. Wählst du eine Sprache, die das Spiel nicht darstellen kann, warnt die App vor dem Start. Die automatische Mod-Erkennung unterstützt Crusader Kings III, Victoria 3, Hearts of Iron IV, Stellaris und Europa Universalis V. Für Europa Universalis IV und Imperator: Rome fügst du Dateien oder Ordner selbst hinzu.",
     "game": "Spiel",
     "count": "{n} Sprachen",
     "all": "alle 11",
@@ -78,58 +79,58 @@
     "legend": "✓ = das Spiel kann diese Sprache anzeigen"
   },
   "howto": {
-    "title": "So geht’s",
+    "title": "Anleitung",
     "steps": [
       {
-        "title": "Eine KI vorbereiten",
-        "text": "Starte Ollama oder LM Studio und lade ein Modell — oder halte einen API-Schlüssel für einen Cloud-Dienst bereit."
+        "title": "KI vorbereiten",
+        "text": "Für lokalen Betrieb startest du Ollama oder LM Studio und lädst ein Modell. Bei einer Cloud-API legst du den API-Schlüssel bereit und richtest am besten zuerst ein Kostenlimit im Dashboard des Anbieters ein."
       },
       {
-        "title": "App herunterladen und öffnen",
-        "text": "Wähle aus der neuesten Version die Datei für dein System."
+        "title": "Von offiziellen GitHub Releases laden und starten",
+        "text": "Wähle die Datei für dein Betriebssystem (Python wird nicht benötigt). Da die Builds keine Codesignatur haben, kannst du den Download bei Bedarf mit dem SHA-256-Digest auf der jeweiligen GitHub-Releases-Seite abgleichen."
       },
       {
-        "title": "Modell auswählen",
-        "text": "Wähle unter „Modelle“ den Anbieter und das Modell aus."
+        "title": "Modell wählen und Tempo lokal messen",
+        "text": "Wähle im Tab „Modelle“ Anbieter und Modell. Mit „Tempo des aktuellen LLM testen“ oder „Ausgewählte Modelle vergleichen“ (bis zu 5 Modelle) prüfst du vorab auf deinem eigenen PC die durchschnittliche Dauer, tokens/s und Fehlerquote."
       },
       {
-        "title": "Mod hinzufügen und übersetzen",
-        "text": "Füge eine Datei, einen Ordner oder einen Mod hinzu (auch per Drag-and-drop), wähle die Zielsprache und klicke auf „Übersetzung starten“."
+        "title": "Zuerst mit einer kleinen Datei testen",
+        "text": "Wähle im Tab „Übersetzen“ die Zielsprache, füge einen kleinen Mod oder eine einzelne YAML-Datei hinzu und klicke auf „Übersetzung starten“ (für den ersten Lauf oder wenig RAM ist „Stabil (20 / 1)“ am sichersten). Die Ausgabe landet zuerst in einem sprachbezogenen Unterordner von `Documents/Paradox Localization Translator/翻訳結果/`, sodass du sie über „Ausgabe öffnen“ oder in einer Mod-Kopie prüfst, ohne das Original anzufassen."
       },
       {
-        "title": "Prüfen, dann anwenden",
-        "text": "Prüfe das Ergebnis unter „QA / Vergleich“ und schreibe dann die fertige Übersetzung in den Mod. Zuvor wird eine Sicherung erstellt."
+        "title": "In QA prüfen, dann bei Bedarf überschreiben oder wiederherstellen",
+        "text": "Prüfe Fehler, Warnungen und Hinweise im Tab „QA / Vergleich“ direkt neben dem Original. Zum Übernehmen wählst du den Mod in „Status“ und führst das Überschreiben aus (z. B. „Mod mit fertiger Übersetzung für Deutsch überschreiben“) oder nutzt in „Übersetzen“ „Ausgewählte Einträge überschreiben“ für mehrere Aufträge. Beim einzelnen Überschreiben erscheinen Ziel-Mod, Ordnerpfad und doppelte Bestätigung, und der gesamte Lokalisierungsordner wird vorher unter `Documents/Paradox Localization Translator/バックアップ/` gesichert. Zur Rückkehr wählst du Spiel, Mod und Stand im Tab „Sicherungen“ (vor dem Wiederherstellen wird der aktuelle Stand ebenfalls gesichert). Hinweis: „Diese Übersetzung in Datei für Deutsch speichern“ (bzw. deine Zielsprache) in „QA / Vergleich“ schreibt direkt in die geöffnete YAML-Datei und nutzt diese Gesamtsicherung nicht."
       }
     ]
   },
   "needs": {
-    "title": "Was du brauchst",
-    "local_title": "Lokal",
-    "local": "Ollama oder LM Studio und ein Modell, das deine Zielsprache gut beherrscht (zum Beispiel Modelle von Qwen oder Gemma).",
-    "cloud_title": "Cloud",
-    "cloud": "Einen API-Schlüssel für OpenAI, Anthropic, Google Gemini oder einen OpenAI-kompatiblen Dienst. Die Nutzung wird von diesem Dienst abgerechnet, nicht von diesem Tool."
+    "title": "Voraussetzungen und Kosten: lokal und Cloud",
+    "local_title": "Lokal (kostenlos, bleibt auf deinem PC)",
+    "local": "Ollama oder LM Studio sowie ein Modell, das deine Zielsprache sauber schreibt (etwa Qwen oder Gemma). Für das Erkundungs-LLM (z. B. Überwachung unübersetzter Zeilen) empfiehlt sich ein leichtes 3B–8B-Modell. RAM-Bedarf, Speicherplatz und Wartezeit hängen von Modellgröße und Zeilenzahl ab; miss dein System zuerst mit „Tempo des aktuellen LLM testen“ in „Modelle“ und einer kleinen Datei. Stapel-Vorgaben: „Stabil (20 / 1)“ (Stapel 20, 1 Worker), „Standard (40 / 1)“ (Stapel 40, 1 Worker) und „Schnell (60 / 2)“ (Stapel 60, 2 Worker).",
+    "cloud_title": "Cloud-API (Abrechnung nach Verbrauch beim Anbieter)",
+    "cloud": "Benötigt einen API-Schlüssel für OpenAI, Anthropic, Google Gemini oder einen OpenAI-kompatiblen Dienst; abgerechnet wird direkt über den Anbieter. **Dieses Tool hat weder eine vorherige Kostenschätzung noch einen automatischen Stopp bei einem Ausgabenlimit.** Setze vor dem Start ein Limit im Konto deines Anbieters und prüfe die echten Kosten an einer kleinen Datei, bevor du größere Mods startest. Auch „Sichern und alle Fehler automatisch reparieren“ in „QA / Vergleich“ (Neuübersetzung mechanisch nicht lösbarer Fehler), „Glossar automatisch erstellen“, KI-Korrekturlesen und Differenzübersetzung rufen die gewählte KI auf und verursachen bei Cloud-APIs zusätzliche Token-Kosten."
   },
   "publish": {
     "title": "Einen übersetzten Mod veröffentlichen",
-    "intro": "Wenn du eine mit diesem Tool erstellte Übersetzung auf Steam Workshop oder anderswo teilst, beachte bitte Folgendes:",
+    "intro": "Wenn du eine mit diesem Tool erstellte Übersetzung im Steam Workshop oder anderswo teilst, beachte bitte:",
     "items": [
       {
         "title": "Bitte den Autor des ursprünglichen Mods um Erlaubnis.",
-        "text": "Das ist in der Modding-Community üblich. Außerdem verlangen die Bedingungen von Steam, dass du die Rechte an den von dir hochgeladenen Inhalten besitzt."
+        "text": "Das ist in der Modding-Community üblich, und die Steam-Bedingungen verlangen, dass du die Rechte an hochgeladenen Inhalten besitzt."
       },
       {
-        "title": "Veröffentliche ihn kostenlos.",
-        "text": "Die Nutzungsvereinbarung von Paradox Interactive (Abschnitt 5) schreibt vor, dass Mods und andere von Nutzern erstellte Inhalte für alle kostenlos sein müssen; sie dürfen nicht hinter einer Bezahlschranke stehen. Spenden für deinen Zeitaufwand anzunehmen ist erlaubt."
+        "title": "Veröffentliche sie kostenlos.",
+        "text": "Die Nutzungsvereinbarung von Paradox Interactive (Abschnitt 5) schreibt vor, dass Mods und andere nutzergenerierte Inhalte für alle kostenlos sein müssen; sie dürfen nicht hinter einer Bezahlschranke stehen. Spenden für deinen Zeitaufwand anzunehmen ist erlaubt."
       },
       {
-        "title": "Gib an, dass es eine maschinelle Übersetzung ist,",
-        "text": "falls das zutrifft. Das hilft Spielern bei ihrer Entscheidung."
+        "title": "Gib an, wenn es eine maschinelle Übersetzung ist.",
+        "text": "Das hilft Spielern bei der Einordnung."
       }
     ]
   },
   "donate": {
     "title": "Entwicklung unterstützen",
-    "text": "Spenden werden über GitHub Sponsors abgewickelt und von VF Software Co., Ltd. entgegengenommen. Sie unterstützen die Entwicklungszeit und die Kosten unserer gesamten Arbeit, einschließlich dieses Tools. Alle Funktionen bleiben für alle kostenlos, und eine Spende schaltet nichts frei.",
+    "text": "Spenden laufen über GitHub Sponsors und gehen an VF Software Co., Ltd. Sie finanzieren Entwicklungszeit und Kosten unserer gesamten Arbeit einschließlich dieses Tools. Alle Funktionen bleiben für alle kostenlos, und eine Spende schaltet nichts frei.",
     "button": "Auf GitHub unterstützen"
   },
   "faq": {
@@ -137,39 +138,39 @@
     "items": [
       {
         "q": "Ist es wirklich kostenlos?",
-        "a": "Ja. Alle Funktionen sind für alle kostenlos und stehen unter der MIT-Lizenz. Es gibt keine kostenpflichtige Version."
+        "a": "Ja. Alle Funktionen sind unter der MIT-Lizenz frei nutzbar; es gibt keine kostenpflichtige Version oder gesperrte Funktionen. Nur bei Nutzung einer Cloud-API fallen Token-Gebühren beim jeweiligen Anbieter an."
+      },
+      {
+        "q": "Kann ich es sicher testen, ohne den Original-Mod zu überschreiben?",
+        "a": "Ja. „Übersetzung starten“ speichert YAML-Dateien standardmäßig in sprachbezogenen Unterordnern von `Documents/Paradox Localization Translator/翻訳結果/` (`…_german`, `…_korean`, `…_polish` usw.) und lässt den Original-Mod unberührt. Prüfe die Dateien über „Ausgabe öffnen“ oder in einer Kopie des Mods und überschreibe erst, wenn alles passt."
+      },
+      {
+        "q": "Kann das Tool Cloud-API-Kosten vorab schätzen oder ein Ausgabenlimit durchsetzen?",
+        "a": "Nein. **Dieses Tool enthält weder eine vorherige Kostenschätzung noch einen automatischen Stopp bei Erreichen eines Betrags.** Lege Limits im Dashboard deines Anbieters fest und prüfe zuerst die Kosten einer kurzen Datei. Beachte außerdem, dass „Sichern und alle Fehler automatisch reparieren“, „Glossar automatisch erstellen“, KI-Korrekturlesen und Differenzübersetzung ebenfalls Anfragen an die KI senden und Token-Kosten verursachen."
       },
       {
         "q": "Wohin wird der Text meines Mods gesendet?",
-        "a": "Mit einem lokalen Modell (Ollama oder LM Studio) bleibt der Text auf deinem Computer. Mit einer Cloud-KI werden die zu übersetzenden Zeilen an den von dir gewählten Dienst gesendet und gemäß dessen Nutzungsbedingungen verarbeitet. API-Schlüssel werden nicht in Einstellungen, Profilen oder Protokollen gespeichert."
+        "a": "Bei einem lokalen Modell (Ollama oder LM Studio) verlässt kein Text deinen Rechner. Bei einer Cloud-API werden die zu übersetzenden Zeilen an den gewählten Dienst gesendet und nach dessen Bedingungen verarbeitet. API-Schlüssel werden nie in Einstellungen, Profilen, Protokollen oder Diagnose-ZIPs gespeichert."
       },
       {
-        "q": "Funktioniert jede Funktion für jede Sprache?",
-        "a": "Ja. Übersetzung, Nachbesserung, Qualitätsprüfung, Suche, Glossare (einschließlich automatischer Erstellung), Mod-Analyse, Erkennung von Übersetzungsmods und Übersetzung nur von Aktualisierungen funktionieren für alle 11 Zielsprachen. Auch die Oberfläche ist in allen 11 Sprachen verfügbar. Einige Einschränkungen: Bei Englisch als Zielsprache werden keine externen Übersetzungsmods zugeordnet, da die meisten Mods bereits Englisch enthalten; die Verknüpfung von Übersetzungsmods in anderen Sprachen als Japanisch wurde weniger getestet, prüfe daher den verknüpften Mod vor dem Überschreiben; Übersetzung auf Grundlage chinesischer Texte ist für Japanisch und Koreanisch verfügbar."
+        "q": "Funktionieren alle Funktionen auch für andere Sprachen als Japanisch (z. B. Deutsch, Koreanisch, Polnisch)?",
+        "a": "Ja. Übersetzung, Nachbesserung, QA, Suche, Glossare (`glossary.json` für Japanisch, `glossary_<sprache>.json` für andere Sprachen, samt automatischer Erstellung), Mod-Analyse, Übersetzungsmod-Erkennung und Differenzübersetzung laufen für alle 11 Sprachen. Auch die Oberfläche lässt sich unter „Einstellungen“ → „Anzeigesprache“ zwischen allen 11 Sprachen umstellen (beim ersten Start Systemsprache, sonst Englisch). Grenzen gibt es auch: Bei Zielsprache Englisch werden keine externen Übersetzungsmods zugeordnet; außerhalb des Japanischen ist die Qualitätsprüfung einfacher (gemischte Schriftsysteme, identischer Quelltext, übrig gebliebenes Englisch); die Verknüpfung nicht-japanischer Übersetzungsmods wurde an weniger Echtdaten getestet, daher den zugeordneten Mod vor dem Überschreiben prüfen; chinesisch basierte Übersetzung steht für Japanisch und Koreanisch bereit."
       },
       {
-        "q": "Wie ändere ich die Sprache der App?",
-        "a": "Gehe zu „Einstellungen“ → „Anzeigesprache“. Die Änderung wird nach einem Neustart der App wirksam. Beim ersten Start verwendet die App deine Systemsprache (Englisch, falls deine Sprache nicht zu den 11 unterstützten Sprachen gehört)."
+        "q": "Kann ich Steam-Workshop-Mods direkt übersetzen?",
+        "a": "Ja. Die normale Übersetzung geht zunächst getrennt in `翻訳結果/`. Wenn du sie über „Status“ in den Mod überschreibst, bestätigt die App Mod-Name und Ordnerpfad und sichert vorher den gesamten Lokalisierungsordner. Über den Tab „Sicherungen“ wählst du Spiel, Mod und Verlaufseintrag zum Zurücksetzen (der aktuelle Stand wird vorher ebenfalls gesichert). Da Steam-Workshop-Updates überschriebene Dateien löschen können, bewahre wichtige Übersetzungen zusätzlich in `翻訳結果/` oder einem eigenen Ordner auf."
       },
       {
-        "q": "macOS meldet, dass die App nicht geöffnet werden kann.",
-        "a": "Die App ist nicht von Apple signiert. Versuche einmal, sie zu öffnen, gehe dann zu Systemeinstellungen → Datenschutz & Sicherheit und wähle „Dennoch öffnen“."
-      },
-      {
-        "q": "Windows zeigt eine SmartScreen-Warnung.",
-        "a": "Die App hat keine Codesignatur. Lade sie nur von der offiziellen GitHub Releases-Seite herunter und wähle dann „Weitere Informationen“ → „Trotzdem ausführen“."
+        "q": "macOS oder Windows zeigt eine Warnung. Wie prüfe ich, ob der Download echt ist?",
+        "a": "Die Releases sind weder von Apple notarisiert noch für Windows codesigniert, weshalb beim ersten Start eine Warnung erscheint. Unter macOS einmal öffnen, dann Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“. Unter Windows „Weitere Informationen“ → „Trotzdem ausführen“. Lade Dateien nur von der offiziellen Seite GitHub Releases (`github.com/BETA-15/paradox-localization-translator/releases`) herunter und vergleiche den dort je Datei angezeigten SHA-256-Digest mit dem lokal berechneten Hash. Quellcode und GitHub-Actions-Build-Workflow (`.github/workflows/build.yml`) sind öffentlich einsehbar."
       },
       {
         "q": "Die Linux-Datei startet nicht.",
-        "a": "Eine heruntergeladene Datei hat normalerweise keine Ausführungsberechtigung. Führe im Download-Ordner `chmod +x ParadoxLocalizationTranslator` aus und starte sie anschließend."
+        "a": "Heruntergeladene Dateien haben standardmäßig kein Ausführungsrecht. Führe im Speicherordner `chmod +x ParadoxLocalizationTranslator` aus und starte die Datei danach."
       },
       {
-        "q": "Kann ich Mods von Steam Workshop direkt übersetzen?",
-        "a": "Ja, aber ein Workshop-Update kann deine Änderungen überschreiben. Das Tool bewahrt Sicherungen auf; behalte bei wichtigen Arbeiten eine Kopie der Übersetzung."
-      },
-      {
-        "q": "Wie melde ich einen Fehler?",
-        "a": "Erstelle ein Issue auf GitHub. Hänge nach Möglichkeit die Diagnose-ZIP aus „Einstellungen“ → „Diagnoseprotokolle sammeln“ an und beschreibe die Schritte. Die ZIP enthält weder deine Übersetzungen noch deine API-Schlüssel."
+        "q": "Wo melde ich einen Fehler?",
+        "a": "Erstelle ein Issue auf GitHub. Wenn du die Diagnose-ZIP aus „Einstellungen“ → „Diagnoseprotokolle sammeln“ und die genauen Schritte beifügst, lässt sich das Problem deutlich schneller eingrenzen. Die ZIP enthält weder Übersetzungen noch API-Schlüssel."
       }
     ]
   },

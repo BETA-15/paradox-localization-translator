@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Victoria 3 ve EU5 modlarına yapay zekâyla Türkçe yama | Paradox Localization Translator",
-    "description": "Victoria 3 ve Europa Universalis V modlarına yerel bir LLM (Ollama, LM Studio) veya bulut tabanlı yapay zekâyla kendi Türkçe yamanızı yapmanızı sağlayan ücretsiz, gayriresmî bir araç. Biçim kodları bozulmaz. 11 dil."
+    "title": "Paradox Modlarını Yapay Zekâyla 11 Dile Çevirin | CK3, HOI4, Victoria 3, Stellaris | Paradox Localization Translator",
+    "description": "CK3, HOI4, Victoria 3, Stellaris ve EU5 modlarının yerelleştirme dosyalarını Ollama, LM Studio veya bulut API'leriyle 11 resmî dile çevirip düzenleyen ücretsiz, gayriresmî masaüstü aracı. Önce ayrı klasöre çıktı verir, biçimlendirme kodlarını bozmaz."
   },
   "nav": {
     "features": "Özellikler",
@@ -16,61 +16,62 @@
   "suggest": "Bu sayfa Türkçe olarak da sunulmaktadır.",
   "suggest_close": "Kapat",
   "hero": {
-    "eyebrow": "Paradox büyük strateji oyunlarının modları için",
-    "title": "Paradox modlarına **kendi Türkçe yamanızı** yapın — yerel bir LLM veya bulut tabanlı yapay zekâyla.",
-    "lead": "Bir modun yerelleştirme dosyalarını yapay zekâyla çeviren, oyunun biçimlendirme kodlarını koruyan ve sonucu kaynak metinle yan yana kontrol edip düzeltmenizi sağlayan ücretsiz bir masaüstü aracı.",
+    "eyebrow": "Paradox oyun modları için yerelleştirme çeviri ve düzenleme aracı (11 resmî dil)",
+    "title": "Paradox modlarını **11 dile kendiniz çevirin.**",
+    "lead": "İngilizce veya Basitleştirilmiş Çince modları 11 resmî Paradox dilinden herhangi birine çevirip kaynak metinle yan yana düzeltebileceğiniz ücretsiz bir masaüstü aracı. Çevrilen dosyalar önce ayrı bir çıktı klasörüne kaydedilir, böylece asıl mod hemen değişmez.",
     "download": "Ücretsiz indirin",
-    "platforms": "Windows · macOS · Linux — Python gerekmez",
+    "platforms": "Windows · macOS · Linux (Python kurulumu gerekmez)",
     "badges": [
       "Gayriresmî",
       "Tüm özellikler ücretsiz",
       "MIT Lisansı"
     ],
-    "demo_caption": "Biçimlendirme kodları olduğu gibi korunur.",
-    "all_releases": "Tüm sürümler ve sürüm notları"
+    "demo_caption": "Değişkenler ve renk kodları çeviri sırasında korunur, ardından aynen geri konur.",
+    "all_releases": "Tüm sürümler ve sürüm notları (GitHub Releases)"
   },
   "features": {
     "title": "Neler yapar",
     "items": [
       {
-        "title": "Tüm modu tek seferde çevirin",
-        "text": "Tek bir dosya, bir yerelleştirme klasörü veya modun tamamını ekleyin ya da sürükleyip bırakın. Birden fazla modu sıraya alın; duraklatın, sürdürün veya durdurup bir sonraki sefer devam edin. Tüm işler için ortak veya kuyruktaki öğelere özel çeviri talimatları ekleyebilirsiniz."
+        "title": "Önce ayrı çıktı klasörü, hazır olunca kontrollü üzerine yazma",
+        "text": "Çevrilen YAML dosyaları önce varsayılan `Documents/Paradox Localization Translator/翻訳結果/` dizini altında dile göre ayrılmış klasörlere (`…_turkish`, `…_korean`, `…_polish` vb.) kaydedilir. Asıl mod klasörü kendiliğinden değişmez. Uygulamadan önce “Çıktıyı aç” ile dosyaları inceleyebilir veya modun bir kopyasında oyun içinde deneyebilirsiniz. “Durum” sekmesinde bir mod seçip üzerine yazma işlemini (ör. “Tamamlanan Türkçe çevirisini modun üzerine yaz”) çalıştırdığınızda onay ekranı hedef mod adını, klasör yolunu ve dosya sayısını gösterir, çift onay ister ve tüm yerelleştirme klasörünü otomatik yedekler."
       },
       {
-        "title": "Oyun kodlarını korur",
-        "text": "`[ROOT.Char.GetName]`, `$VALUE$`, `£gold£` ve `§Y…§!` gibi biçimlendirme kodları çeviri sırasında korunur ve sonrasında geri yüklenir. Böylece oyun metinleri bozulmaz."
+        "title": "Oyun biçimlendirme kodlarını korur",
+        "text": "`[ROOT.Char.GetName]`, `$VALUE$`, `£gold£` ve `§Y…§!` gibi biçimlendirme kodları çeviri sırasında korunup sonrasında geri yüklenir. Eksik değişken veya uyumsuz etiket kalırsa kalite kontrolü (QA) bunu hata olarak işaretler."
       },
       {
-        "title": "Çevirin, düzeltin ve güncelleyin",
-        "text": "Çevrilmeden kalan satırları bulur ve yalnızca onları çevirir. Her işin kendi önbelleği vardır: bir mod güncellendiğinde, daha önce çevrilen satırlar yeniden kullanılır. Böylece yapay zekâya yalnızca yeni veya değişen satırlar gönderilir."
+        "title": "Çevrilmeyen satırları onarır ve mod güncellemelerini izler",
+        "text": "Mevcut çeviri dosyalarındaki yalnızca çevrilmemiş satırları bulup yeniden çevirir. Çeviri önbelleği her hedef dil için ayrı tutulur; mod güncellendiğinde yalnızca değişen veya yeni eklenen satırlar yapay zekâya gönderilir. Tek bir dosya, `localisation` klasörü veya modun tamamını kuyruğa ekleyebilir; duraklatma, sürdürme veya kaydedip durdurma kullanabilirsiniz. Hem genel talimatlar hem de kuyruk öğesi başına ek talimatlar yazılabilir."
       },
       {
-        "title": "Mevcut çeviri modlarını bulur",
-        "text": "Bir modu sizin dilinize zaten çeviren başka bir mod olup olmadığını ve bu çevirinin tamamlanıp tamamlanmadığını kontrol eder. Eksik satırlar, önce yedek alınıp onayınız istenerek, asıl mod yerine çeviri moduna eklenebilir."
+        "title": "Mevcut çeviri modlarını tarar ve eksikleri uygular",
+        "text": "Bir mod için hâlihazırda başka bir çeviri modu bulunup bulunmadığını ve eksik satırları kontrol eder. Eksik satırlar asıl mod yerine çeviri moduna fark olarak yazılabilir (öncesinde hedef mod adı ve klasör yolu onaylanır, tüm yerelleştirme klasörü yedeklenir). Hedef dil İngilizce olduğunda harici çeviri modları eşleştirilmez. Japonca dışındaki dillerde çeviri modu eşleştirme gerçek verilerle daha az test edildiğinden üzerine yazmadan önce eşlenen modu gözle doğrulayın."
       },
       {
-        "title": "Kontrol edin ve iyileştirin",
-        "text": "Kaynak metinle çeviriyi yan yana karşılaştırın, kalite kontrolleri yapın, istediğiniz satırı doğrudan arayıp düzeltin ve adlarla terimlerin tutarlı kalması için her dile ayrı bir sözlük tutun veya sözlüğü otomatik oluşturun. Sözlük, harf ve rakamlardan oluşan terimleri sözcük sınırlarına göre eşleştirir. Örneğin “Art”, “Artillery” ile eşleşmez."
+        "title": "QA, yan yana düzenleme ve dile özel sözlükler",
+        "text": "Kaynak metinle çeviriyi yan yana karşılaştırın, istediğiniz satırı arayıp doğrudan düzeltin. 11 dilin her biri için ayrı sözlük tutabilir veya otomatik oluşturabilirsiniz. Harf ve rakamlardan oluşan terimler sözcük sınırlarına göre eşleştirilir ve daha uzun terim öncelik alır (“Art”, “Artillery” ile eşleşmez; hem `Grand Duke` hem `Duke` kayıtlıysa içindeki `Duke` yerine daha uzun olan `Grand Duke` seçilir). QA; eksik anahtarları, biçim uyuşmazlıklarını ve çevrilmemiş satırları hata, sözlük uyuşmazlıklarını uyarı, özel ad adaylarını ise not olarak ayırır. Onarılabilir hatalar yedek alınarak otomatik düzeltilebilir; uyarılar, notlar ve anlatım akışı karşılaştırma ekranında elle düzenlenebilir."
       },
       {
-        "title": "Yapay zekânızı seçin",
-        "text": "Ollama veya LM Studio ile ücretsiz ve gizliliğinizi koruyan yerel bir model çalıştırın ya da OpenAI, Anthropic, Google Gemini veya OpenAI uyumlu herhangi bir API kullanın. API anahtarları hiçbir zaman ayarlara, profillere veya günlüklere kaydedilmez."
+        "title": "Yerel LLM ve bulut API arasında geçiş",
+        "text": "Ollama veya LM Studio ile yerel modelleri (ücretsiz, metin bilgisayarınızdan çıkmaz) ya da OpenAI, Anthropic, Google Gemini ve OpenAI uyumlu bulut API'lerini seçebilirsiniz. API anahtarları ayar dosyalarına, profillere, günlüklere veya tanılama ZIP'ine kaydedilmez."
       }
     ]
   },
   "shots": {
     "title": "Ekran görüntüleri",
+    "intro": "Aşağıdaki görüntüler Türkçe arayüzü gösterir. Uygulama dili “Ayarlar” → “Arayüz dili” bölümünden 11 dil arasında değiştirilebilir (yeniden başlatınca geçerli olur); çıktı klasörleri ve sözlükler de hedef dile göre ayrı tutulur. Bu tanıtım sitesi de sağ üstteki dil menüsünden 11 dile geçirilebilir.",
     "pending": "Ekran görüntüsü yakında eklenecek",
     "items": {
-      "translate": "Çeviri kuyruğu ve ilerleme",
-      "qa": "Yan yana kalite kontrolü ve düzenleme",
-      "survey": "Modların çeviri durumunu tarama",
-      "model": "Model ve bağlantı ayarları"
+      "translate": "“Çevir” sekmesi: birden fazla modu sırayla işleyin, çıktı yolunu ve ilerlemeyi izleyin",
+      "qa": "“QA / Karşılaştır” sekmesi: hata, uyarı ve not listesi ile yan yana düzenleme",
+      "survey": "“Durum” sekmesi: mevcut çeviri modlarını, eksik satırları ve üzerine yazma hedefini kontrol edin",
+      "model": "“Modeller” sekmesi: yerel LLM veya bulut API bağlantı ayarları ve hız testleri"
     }
   },
   "games": {
     "title": "Oyunlar ve diller",
-    "intro": "Araç, 11 resmî dilin tamamına çeviri yapabilir. Her oyun bunların yalnızca bir kısmını okur; oyunun görüntüleyemediği bir dil seçerseniz araç başlamadan önce sizi uyarır. Otomatik mod algılama, Crusader Kings III, Victoria 3, Hearts of Iron IV, Stellaris ve Europa Universalis V oyunlarını kapsar; Europa Universalis IV ve Imperator: Rome için dosya veya klasörleri kendiniz ekleyin.",
+    "intro": "Hedef dil olarak 11 resmî dilin hepsini seçebilirsiniz, ancak her oyun bunların yalnızca bir kısmını görüntüleyebilir. Oyunun desteklemediği bir dil seçerseniz uygulama başlamadan önce sizi uyarır. Otomatik mod algılama Crusader Kings III, Victoria 3, Hearts of Iron IV, Stellaris ve Europa Universalis V oyunlarını kapsar. Europa Universalis IV ve Imperator: Rome için dosya veya klasörleri kendiniz ekleyin.",
     "game": "Oyun",
     "count": "{n} dil",
     "all": "11 dilin tamamı",
@@ -81,55 +82,55 @@
     "title": "Nasıl kullanılır",
     "steps": [
       {
-        "title": "Bir yapay zekâ hazırlayın",
-        "text": "Ollama veya LM Studio uygulamasını başlatıp bir model yükleyin ya da bir bulut hizmeti için API anahtarınızı hazır bulundurun."
+        "title": "Yapay zekâyı hazırlayın",
+        "text": "Yerel kullanım için Ollama veya LM Studio'yu açıp bir model yükleyin. Bulut API kullanacaksanız API anahtarınızı hazırlayın ve başlamadan önce sağlayıcının panelinden harcama limiti koyun."
       },
       {
-        "title": "Uygulamayı indirip açın",
-        "text": "En son sürümden sisteminize uygun dosyayı seçin."
+        "title": "Resmî GitHub Releases sayfasından indirip açın",
+        "text": "İşletim sisteminize uygun dosyayı seçin (Python gerekmez). Dağıtılan dosyalarda kod imzası olmadığı için, isterseniz GitHub Releases sayfasında her dosya için gösterilen SHA-256 özetiyle indirilen dosyayı doğrulayabilirsiniz."
       },
       {
-        "title": "Modeli seçin",
-        "text": "“Modeller” bölümünden sağlayıcıyı ve modeli seçin."
+        "title": "Modeli seçin ve kendi bilgisayarınızda hız ölçün",
+        "text": "“Modeller” sekmesinde sağlayıcı ve modeli seçin. “Mevcut LLM hızını test et” veya “Seçilen modelleri karşılaştır” (en fazla 5 model) ile büyük bir moda geçmeden önce kendi bilgisayarınızda ortalama süre, tokens/s ve hata oranını ölçebilirsiniz."
       },
       {
-        "title": "Bir mod ekleyip çevirin",
-        "text": "Bir dosya, klasör veya mod ekleyin (sürükleyip bırakabilirsiniz), hedef dili seçin ve “Çeviriyi başlat” düğmesine basın."
+        "title": "Önce küçük bir dosyayla deneme yapın",
+        "text": "“Çevir” sekmesinde hedef dili seçin, küçük bir mod veya tek bir YAML dosyası ekleyip “Çeviriyi başlat” düğmesine basın (ilk denemede veya RAM kısıtlıysa “Kararlı (20 / 1)” ön ayarı daha güvenlidir). Çıktı önce `Documents/Paradox Localization Translator/翻訳結果/` altındaki dil klasörüne yazıldığı için asıl moda dokunmadan “Çıktıyı aç” veya mod kopyasıyla kontrol edebilirsiniz."
       },
       {
-        "title": "Kontrol edip uygulayın",
-        "text": "Sonucu “QA / Karşılaştır” bölümünde inceleyin, ardından tamamlanan çeviriyi moda yazın. Önce yedek alınır."
+        "title": "QA ile kontrol edin, gerekirse üzerine yazın veya geri yükleyin",
+        "text": "“QA / Karşılaştır” sekmesinde hata, uyarı ve notları kaynak metinle yan yana inceleyin. Moda veya çeviri moduna uygulamak için “Durum” sekmesinde hedef modu seçip üzerine yazmayı (ör. “Tamamlanan Türkçe çevirisini modun üzerine yaz”), birden fazla öğe için “Çevir” sekmesindeki “Seçilenlerin üzerine topluca yaz” seçeneğini kullanın. Tekli üzerine yazmada mod adı ve klasör yolu çift onayla gösterilir, öncesinde tüm yerelleştirme klasörü `Documents/Paradox Localization Translator/バックアップ/` altına yedeklenir. Geri almak için “Yedekler” sekmesinden oyun, mod ve geçmiş kaydını seçebilirsiniz (geri yüklemeden önce mevcut klasör de otomatik yedeklenir). Not: “QA / Karşılaştır” içindeki “Bu çeviriyi Türkçe dosyasına kaydet” (veya seçili hedef dil) açık YAML dosyasını doğrudan günceller ve bu tam yedeklemeden geçmez."
       }
     ]
   },
   "needs": {
-    "title": "Neye ihtiyacınız var",
-    "local_title": "Yerel",
-    "local": "Ollama veya LM Studio ve hedef dilinizde iyi yazan bir model (örneğin Qwen veya Gemma modelleri).",
-    "cloud_title": "Bulut",
-    "cloud": "OpenAI, Anthropic, Google Gemini veya OpenAI uyumlu bir hizmet için API anahtarı. Kullanım ücretini bu araç değil, ilgili hizmet alır."
+    "title": "Yerel ve bulut gereksinimleri ile maliyet",
+    "local_title": "Yerel kullanım (ücretsiz, bilgisayarınızda kalır)",
+    "local": "Ollama veya LM Studio ve hedef dilde iyi yazabilen bir model (örneğin Qwen veya Gemma serisi). Çevrilmemiş satır izleme gibi keşif amaçlı LLM için 3B–8B arası hafif bir model önerilir. Gerekli RAM, disk alanı ve bekleme süresi model boyutuna ve modun satır sayısına göre değiştiğinden, önce “Modeller” sekmesindeki “Mevcut LLM hızını test et” ve küçük bir dosyayla kendi sisteminizi ölçün. Toplu iş ön ayarları: “Kararlı (20 / 1)” (paket 20, 1 eşzamanlı), “Standart (40 / 1)” (paket 40, 1 eşzamanlı) ve “Hızlı (60 / 2)” (paket 60, 2 eşzamanlı).",
+    "cloud_title": "Bulut API (sağlayıcı tarafından kullandıkça faturalandırılır)",
+    "cloud": "OpenAI, Anthropic, Google Gemini veya OpenAI uyumlu bir hizmetin API anahtarı gerekir; ücretlendirme ilgili sağlayıcı tarafından yapılır. **Bu araçta çeviri öncesi maliyet tahmini veya belirlenen tutarda otomatik durdurma limiti yoktur.** Başlamadan önce sağlayıcının yönetim panelinden harcama limiti koyun ve küçük bir dosyada gerçek maliyeti gördükten sonra kapsamı büyütün. Ayrıca “QA / Karşılaştır” içindeki “Yedekle ve tüm hataları otomatik onar” (mekanik onarımın çözemediği hataların yeniden çevirisi), “Otomatik Sözlük oluştur”, yapay zekâ düzeltmesi ve fark çevirisi de seçili yapay zekâyı çağırır ve bulut API kullanımında ek token ücreti oluşturur."
   },
   "publish": {
-    "title": "Çevrilmiş bir modu yayımlama",
-    "intro": "Bu araçla yaptığınız bir çeviriyi Steam Workshop veya başka bir yerde paylaşacaksanız lütfen:",
+    "title": "Çevrilmiş bir modu yayımlarken",
+    "intro": "Bu araçla yaptığınız bir çeviriyi Steam Workshop veya başka bir yerde paylaşıyorsanız şu noktalara uyun:",
     "items": [
       {
         "title": "Asıl modun yapımcısından izin alın.",
-        "text": "Mod topluluğunda alışılmış uygulama budur. Ayrıca Steam koşulları, yüklediğiniz içerik üzerinde gerekli haklara sahip olmanızı gerektirir."
+        "text": "Mod topluluğunda yerleşik kural budur ve Steam koşulları yüklediğiniz içerik üzerinde gerekli haklara sahip olmanızı ister."
       },
       {
         "title": "Ücretsiz yayımlayın.",
-        "text": "Paradox Interactive Kullanıcı Sözleşmesi (Bölüm 5), modların ve kullanıcılar tarafından üretilen diğer içeriklerin herkes için ücretsiz olmasını gerektirir; bunlara erişim ücretli olamaz. Harcadığınız zaman için bağış kabul etmenize izin verilir."
+        "text": "Paradox Interactive Kullanıcı Sözleşmesi (Bölüm 5) gereği modlar ve diğer kullanıcı içerikleri herkes için ücretsiz olmalıdır; ücretli erişim duvarı arkasına konamaz. Harcadığınız zaman için gönüllü bağış kabul edebilirsiniz."
       },
       {
-        "title": "Makine çevirisi olduğunu belirtin,",
-        "text": "eğer öyleyse. Bu, oyuncuların karar vermesine yardımcı olur."
+        "title": "Makine çevirisi ise bunu belirtin.",
+        "text": "Oyuncuların ne indirdiğini bilerek karar vermesine yardımcı olur."
       }
     ]
   },
   "donate": {
     "title": "Geliştirmeyi destekleyin",
-    "text": "Bağışlar GitHub Sponsors üzerinden yapılır ve VF Software Co., Ltd. tarafından alınır. Bu araç da dâhil olmak üzere tüm çalışmalarımızın geliştirilmesine ayrılan zamanı ve maliyetlerini destekler. Her özellik herkes için ücretsiz kalır ve bağış yapmak hiçbir şeyin kilidini açmaz.",
+    "text": "Bağışlar GitHub Sponsors üzerinden VF Software Co., Ltd. tarafından alınır ve bu araç dâhil tüm çalışmalarımızın geliştirme zamanı ile maliyetlerini karşılamaya gider. Her özellik ücretsiz kalır; bağış yapmak ek özellik açmaz.",
     "button": "GitHub üzerinden destekleyin"
   },
   "faq": {
@@ -137,39 +138,39 @@
     "items": [
       {
         "q": "Gerçekten ücretsiz mi?",
-        "a": "Evet. Her özellik MIT Lisansı kapsamında herkes için ücretsizdir. Ücretli bir sürüm yoktur."
+        "a": "Evet. Tüm özellikler MIT Lisansı altında ücretsizdir; ücretli sürüm veya özellik kısıtlaması yoktur. Yalnızca bulut API kullanırsanız token ücreti seçtiğiniz sağlayıcı tarafından faturalandırılır."
       },
       {
-        "q": "Modumun metni nereye gönderilir?",
-        "a": "Yerel bir model (Ollama veya LM Studio) kullandığınızda metin bilgisayarınızda kalır. Bulut tabanlı yapay zekâ kullandığınızda çevrilecek satırlar seçtiğiniz hizmete gönderilir ve o hizmetin koşullarına göre işlenir. API anahtarları ayarlara, profillere veya günlüklere kaydedilmez."
+        "q": "Asıl modun üzerine yazmadan önce güvenle deneyebilir miyim?",
+        "a": "Evet. “Çeviriyi başlat” düğmesi YAML dosyalarını varsayılan olarak `Documents/Paradox Localization Translator/翻訳結果/` altındaki dil klasörlerine (`…_turkish`, `…_korean`, `…_polish` vb.) yazar; asıl mod klasörü değişmez. “Çıktıyı aç” ile inceleyin veya modun kopyasına ekleyip oyun içinde görün, yalnızca istediğinizde üzerine yazın."
       },
       {
-        "q": "Her özellik her dilde çalışır mı?",
-        "a": "Evet. Çeviri, düzeltme, kalite kontrolü, arama, sözlükler (otomatik oluşturma dahil), mod tarama, çeviri modlarını algılama ve yalnızca güncellemeleri çevirme, 11 hedef dilin tamamında çalışır. Arayüz de bu 11 dilin tamamında kullanılabilir. Birkaç sınırlama vardır: Hedef dil İngilizce olduğunda, çoğu mod zaten İngilizce içerdiği için harici çeviri modları eşleştirilmez; Japonca dışındaki dillerde çeviri modlarını ilişkilendirme daha az test edildiğinden, üzerine yazmadan önce ilişkilendirilen modu kontrol edin; Çince metni temel alarak çevirme Japonca ve Korece için kullanılabilir."
+        "q": "Araç içinde bulut API maliyet tahmini veya harcama limiti ayarlanabilir mi?",
+        "a": "Hayır. **Araçta önceden tutar hesaplama veya belirlenen limitte otomatik durma özelliği bulunmaz.** Kullanım ve harcama limitlerini sağlayıcı panelinden ayarlayın ve önce kısa bir dosyayla gerçek maliyeti kontrol edin. “Yedekle ve tüm hataları otomatik onar”, “Otomatik Sözlük oluştur”, yapay zekâ düzeltmesi ve fark çevirisi de yapay zekâ çağrısı yaptığından bulut API'de ek ücret doğurur."
       },
       {
-        "q": "Uygulamanın dilini nasıl değiştiririm?",
-        "a": "“Ayarlar” → “Arayüz dili” bölümüne gidin. Değişiklik, uygulamayı yeniden başlattıktan sonra geçerli olur. İlk çalıştırmada uygulama sistem dilinizi kullanır (diliniz desteklenen 11 dilden biri değilse İngilizce kullanılır)."
+        "q": "Mod metinleri nereye gönderilir?",
+        "a": "Yerel bir modelde (Ollama veya LM Studio) metin bilgisayarınızdan çıkmaz. Bulut API'de çevrilecek satırlar seçtiğiniz hizmete gönderilir ve onun koşullarına göre işlenir. API anahtarları ayarlara, profillere, günlüklere veya tanılama ZIP'ine kaydedilmez."
       },
       {
-        "q": "macOS uygulamanın açılamadığını söylüyor.",
-        "a": "Uygulama Apple tarafından imzalanmamıştır. Bir kez açmayı deneyin, ardından Sistem Ayarları → Gizlilik ve Güvenlik bölümüne gidip “Yine de Aç” seçeneğini seçin."
-      },
-      {
-        "q": "Windows bir SmartScreen uyarısı gösteriyor.",
-        "a": "Uygulamanın kod imzası yoktur. Yalnızca resmî GitHub Releases sayfasından indirin, ardından “Ek bilgi” → “Yine de çalıştır” seçeneğini seçin."
-      },
-      {
-        "q": "Linux dosyası başlamıyor.",
-        "a": "İndirilen bir dosyanın genellikle çalıştırma izni yoktur. İndirme klasöründe `chmod +x ParadoxLocalizationTranslator` komutunu çalıştırın, ardından dosyayı başlatın."
+        "q": "Japonca dışındaki dillerde (Türkçe, Korece, Lehçe vb.) tüm özellikler çalışır mı?",
+        "a": "Evet. Çeviri, çevrilmemiş satır onarımı, QA, arama, sözlükler (Japonca için `glossary.json`, diğer diller için `glossary_<dil>.json` ve otomatik oluşturma), mod tarama, çeviri modu algılama ve fark çevirisi 11 dilin tümünde çalışır. Arayüz de “Ayarlar” → “Arayüz dili” yolundan 11 dil arasında değiştirilir (ilk açılışta sistem dili, listede yoksa İngilizce). Bazı sınırlamalar vardır: Hedef dil İngilizce iken harici çeviri modları eşleştirilmez; Japonca dışındaki dillerde kalite kontrolü daha basittir (karışık alfabe, kaynakla aynı metin ve kalan İngilizce kontrolü); Japonca dışındaki dillerde çeviri modu eşleştirme gerçek verilerle daha az test edildiğinden üzerine yazmadan önce eşlenen modu kontrol edin; Çince tabanlı çeviri Japonca ve Korece için kullanılabilir."
       },
       {
         "q": "Steam Workshop modlarını doğrudan çevirebilir miyim?",
-        "a": "Evet, ancak bir Workshop güncellemesi değişikliklerinizin üzerine yazabilir. Araç yedekleri saklar; önemli çalışmalarınızda çevirinin bir kopyasını da saklayın."
+        "a": "Evet. Normal çeviri önce `翻訳結果/` klasörüne ayrı kaydedilir; “Durum” sekmesinden üzerine yazma yaparken mod adı ve klasör yolu onaylanır ve tüm yerelleştirme klasörü otomatik yedeklenir. “Yedekler” sekmesinde oyun, mod ve geçmiş kaydı seçerek geri dönebilirsiniz (geri yüklemeden önce mevcut klasör de yedeklenir). Ancak Steam Workshop güncellemeleri üzerine yazılan dosyaları silebileceği için önemli çevirilerin bir kopyasını `翻訳結果/` veya başka bir klasörde saklayın."
       },
       {
-        "q": "Bir hatayı nasıl bildiririm?",
-        "a": "GitHub üzerinde bir hata kaydı açın. Mümkünse “Ayarlar” → “Tanılama günlüklerini topla” yoluyla aldığınız tanılama ZIP dosyasını ekleyin ve adımları açıklayın. ZIP dosyası çevirilerinizi veya API anahtarlarınızı içermez."
+        "q": "macOS veya Windows uyarı gösteriyor. İndirilen dosyanın gerçek olduğunu nasıl doğrularım?",
+        "a": "Dağıtılan sürümler Apple onaylı veya Windows kod imzalı olmadığından ilk açılışta uyarı çıkar. macOS'ta bir kez açmayı deneyip Sistem Ayarları → Gizlilik ve Güvenlik → “Yine de Aç” yolunu, Windows'ta “Ek bilgi” → “Yine de çalıştır” seçeneğini kullanın. Gerçekliğini doğrulamak için yalnızca resmî GitHub Releases sayfasından (`github.com/BETA-15/paradox-localization-translator/releases`) indirin ve her dosya için listelenen SHA-256 özetini yerel olarak hesapladığınız özetle karşılaştırın. Kaynak kod ve GitHub Actions derleme akışı (`.github/workflows/build.yml`) da herkese açıktır."
+      },
+      {
+        "q": "Linux dosyası çalışmıyor.",
+        "a": "İndirilen dosyalarda varsayılan olarak çalıştırma izni yoktur. Kaydettiğiniz klasörde `chmod +x ParadoxLocalizationTranslator` komutunu çalıştırıp ardından başlatın."
+      },
+      {
+        "q": "Hata bildirimini nereye yapmalıyım?",
+        "a": "GitHub Issues üzerinden bildirebilirsiniz. “Ayarlar” → “Tanılama günlüklerini topla” ile oluşturulan tanılama ZIP dosyasını ve sorunu oluşturan adımları eklerseniz inceleme çok hızlanır. ZIP dosyası çevirilerinizi veya API anahtarlarınızı içermez."
       }
     ]
   },

@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "AI Mod Translator for CK3, HOI4, Victoria 3 & Stellaris | Paradox Localization Translator",
-    "description": "Free, unofficial tool to translate mods for CK3, HOI4, Victoria 3, Stellaris, EU4, EU5 and Imperator into 11 languages with a local LLM (Ollama, LM Studio) or a cloud AI. Formatting codes stay intact."
+    "title": "Translate Paradox Mods with AI into 11 Languages | CK3, HOI4, Victoria 3, Stellaris | Paradox Localization Translator",
+    "description": "Free, unofficial desktop tool to translate and edit CK3, HOI4, Victoria 3, Stellaris, and EU5 mod localization into all 11 official languages using Ollama, LM Studio, or cloud APIs. Outputs to a separate folder first and keeps formatting codes intact."
   },
   "nav": {
     "features": "Features",
@@ -16,61 +16,62 @@
   "suggest": "This page is also available in English.",
   "suggest_close": "Close",
   "hero": {
-    "eyebrow": "For Paradox grand strategy mods",
-    "title": "Translate Paradox mods into **your language** — with a local LLM or a cloud AI.",
-    "lead": "A free desktop tool that translates a mod's localisation files with AI, keeps the game's formatting codes intact, and lets you check and fix the result side by side.",
+    "eyebrow": "Mod localization translation & editing tool for Paradox games (11 official languages)",
+    "title": "Translate Paradox mods into **11 languages yourself.**",
+    "lead": "A free desktop tool for translating English or Simplified Chinese mods into any of the 11 official Paradox languages and editing the result alongside the source. Translated files go to a separate output folder first, so your original mod is not overwritten right away.",
     "download": "Download for free",
-    "platforms": "Windows · macOS · Linux — no Python needed",
+    "platforms": "Windows · macOS · Linux (no Python required)",
     "badges": [
       "Unofficial",
       "Free, all features",
       "MIT License"
     ],
-    "demo_caption": "Formatting codes stay exactly as they were.",
-    "all_releases": "All releases and release notes"
+    "demo_caption": "Variables and color codes are protected during translation and put back unchanged.",
+    "all_releases": "All releases and release notes (GitHub Releases)"
   },
   "features": {
     "title": "What it does",
     "items": [
       {
-        "title": "Translate whole mods at once",
-        "text": "Add a single file, a localisation folder or an entire mod — or drag and drop it. Queue several mods; pause, resume, or stop and continue next time. You can add translation instructions for all jobs or for individual queue items."
+        "title": "Separate output first, safe overwrite when ready",
+        "text": "Translated YAML files are saved first under the default `Documents/Paradox Localization Translator/翻訳結果/` directory in per-language folders (such as `…_english`, `…_french`, `…_korean`, `…_polish`). Your original mod folder is never changed automatically. Inspect the files with “Open output” or test them in-game inside a copy of the mod before applying. When you pick a mod in the “Status” tab and run an overwrite action (such as “Overwrite mod with completed French translation”), the confirmation dialog shows the target mod name, folder path, and file count, asks for double confirmation, and backs up the entire localization folder automatically."
       },
       {
-        "title": "Keeps game code safe",
-        "text": "Formatting codes such as `[ROOT.Char.GetName]`, `$VALUE$`, `£gold£` and `§Y…§!` are protected during translation and restored afterwards, so the game text does not break."
+        "title": "Protects game formatting codes",
+        "text": "Formatting codes such as `[ROOT.Char.GetName]`, `$VALUE$`, `£gold£`, and `§Y…§!` are protected while translating and restored afterwards. If any variable is missing or a tag does not match, QA flags it as an error."
       },
       {
-        "title": "Repair and update, not just translate",
-        "text": "Finds lines that were left untranslated and translates only those. Each job keeps its own cache: when a mod updates, lines that were already translated are reused, so only new or changed lines go to the AI."
+        "title": "Repair untranslated lines and follow mod updates",
+        "text": "Pulls only the untranslated lines from existing localization files and translates them. Translation caches are kept separately per target language, so when a mod updates, only new or changed lines are sent to the AI. Add a single file, a `localisation` folder, or an entire mod to the queue. You can pause, resume, or save and stop between runs, and set both global instructions and per-item instructions in the queue."
       },
       {
-        "title": "Finds existing translation mods",
-        "text": "Checks whether another mod already translates a mod into your language, and whether that translation is complete. Missing lines can be added to the translation mod instead of the original — with a backup and a confirmation first."
+        "title": "Check existing translation mods and write missing lines",
+        "text": "Scans whether another translation mod already covers a mod and whether lines are missing. Missing lines can be written as a diff overwrite into the translation mod instead of the original mod (after confirming the target mod name and folder path, with a full backup of the localization folder). When the target language is English, external translation mods are not matched. Linking translation mods for languages other than Japanese has been tested less against real data, so double-check the linked mod before overwriting."
       },
       {
-        "title": "Check and polish",
-        "text": "Compare source and translation side by side, run quality checks, search and fix any line directly, and keep a glossary for each language — or build one automatically — so names and terms stay consistent. For alphanumeric terms, glossary matching uses word boundaries, so “Art” does not match “Artillery”."
+        "title": "QA, side-by-side editing, and per-language glossaries",
+        "text": "Compare source and translation side by side, search for any line, and edit it directly. Keep a separate glossary for each of the 11 languages, or build one automatically. Alphanumeric terms match on word boundaries and longer terms take priority (“Art” does not match “Artillery”, and if both `Grand Duke` and `Duke` are registered, `Grand Duke` wins over `Duke` inside it). QA groups missing keys, formatting mismatches, and untranslated text as errors, glossary mismatches as warnings, and proper-noun candidates as notices. Repairable errors can be auto-repaired with a backup, while warnings, notices, and phrasing can be fixed manually side by side."
       },
       {
-        "title": "Your choice of AI",
-        "text": "Run a local model with Ollama or LM Studio — free and private — or use OpenAI, Anthropic, Google Gemini or any OpenAI-compatible API. API keys are never saved to settings, profiles or logs."
+        "title": "Switch between local LLMs and cloud APIs",
+        "text": "Use local models with Ollama or LM Studio (free, text never leaves your PC) or cloud APIs from OpenAI, Anthropic, Google Gemini, or OpenAI-compatible services. API keys are never saved to config files, profiles, logs, or diagnostic ZIPs."
       }
     ]
   },
   "shots": {
     "title": "Screenshots",
+    "intro": "These screenshots show the English interface. You can switch the app interface among all 11 languages under “Settings” → “Display language” (takes effect after a restart), and output folders and glossaries are kept separate per target language. This site can also be switched among 11 languages from the language menu in the top right.",
     "pending": "Screenshot coming soon",
     "items": {
-      "translate": "Translation queue and progress",
-      "qa": "Side-by-side QA and editing",
-      "survey": "Mod translation status survey",
-      "model": "Model and connection settings"
+      "translate": "“Translate” tab: queue multiple mods in order and check output paths and progress",
+      "qa": "“QA / Compare” tab: review errors, warnings, and notices alongside side-by-side editing",
+      "survey": "“Status” tab: check existing translation mods, missing lines, and overwrite targets",
+      "model": "“Models” tab: local LLM and cloud API connection settings and speed tests"
     }
   },
   "games": {
     "title": "Games and languages",
-    "intro": "The tool can translate into all 11 official languages. Each game only reads some of them; if you choose a language the game cannot display, the tool warns you before it starts. Automatic mod detection covers Crusader Kings III, Victoria 3, Hearts of Iron IV, Stellaris and Europa Universalis V; for Europa Universalis IV and Imperator: Rome, add the files or folders yourself.",
+    "intro": "You can translate into all 11 official languages, though each game only supports displaying some of them. If you pick a language a game cannot display, the app warns you before starting. Automatic mod detection covers Crusader Kings III, Victoria 3, Hearts of Iron IV, Stellaris, and Europa Universalis V. For Europa Universalis IV and Imperator: Rome, add the files or folders manually.",
     "game": "Game",
     "count": "{n} languages",
     "all": "all 11",
@@ -82,48 +83,48 @@
     "steps": [
       {
         "title": "Prepare an AI",
-        "text": "Start Ollama or LM Studio and load a model — or have an API key ready for a cloud service."
+        "text": "For local models, start Ollama or LM Studio and load a model. For cloud APIs, get your API key ready and set a spending limit in your provider's dashboard before you begin."
       },
       {
-        "title": "Download and open the app",
-        "text": "Pick the file for your system from the latest release."
+        "title": "Download from official GitHub Releases and launch",
+        "text": "Choose the build for your OS (no Python installation needed). Because release binaries are not code-signed, you can verify your download against the SHA-256 digest listed for each file on GitHub Releases."
       },
       {
-        "title": "Choose the model",
-        "text": "In “Models”, select the provider and the model."
+        "title": "Pick a model and measure speed on your PC",
+        "text": "Select your provider and model in the “Models” tab. Run “Test current LLM speed” or “Compare selected models” (up to 5 models) to check average time, tokens/s, and failure rate on your own hardware before translating a full mod."
       },
       {
-        "title": "Add a mod and translate",
-        "text": "Add a file, folder or mod (drag and drop works), choose the target language, and press “Start translation”."
+        "title": "Test with one small file first",
+        "text": "In the “Translate” tab, choose your target language, add a small mod or a single YAML file, and click “Start translation” (for a first run or tight RAM, “Stable (20 / 1)” is the safest preset). Translated files go first into a per-language folder under `Documents/Paradox Localization Translator/翻訳結果/`, so you can inspect them via “Open output” or test them in a copied mod without touching the original."
       },
       {
-        "title": "Check, then apply",
-        "text": "Review the result in “QA / Compare”, then write the finished translation into the mod. A backup is made first."
+        "title": "Review in QA, then overwrite or restore if needed",
+        "text": "Inspect errors, warnings, and notices side by side in the “QA / Compare” tab. To apply changes to a mod or translation mod, select it in “Status” and run the overwrite action (for example “Overwrite mod with completed French translation”), or use “Overwrite selected items” in “Translate” for several jobs at once. Single-mod overwrite shows the target mod name and folder path with double confirmation, and backs up the whole localization folder to `Documents/Paradox Localization Translator/バックアップ/` beforehand. To revert, choose the game, mod, and history entry in “Backups” (the current localization folder is also backed up before restoring). Note that “Save this translation to the English file” (or your target language) in “QA / Compare” writes directly to the opened YAML and does not pass through that full backup."
       }
     ]
   },
   "needs": {
-    "title": "What you need",
-    "local_title": "Local",
-    "local": "Ollama or LM Studio, and a model that writes your target language well (for example Qwen or Gemma models).",
-    "cloud_title": "Cloud",
-    "cloud": "An API key for OpenAI, Anthropic, Google Gemini, or an OpenAI-compatible service. Usage is billed by that service, not by this tool."
+    "title": "Local vs. cloud requirements and cost",
+    "local_title": "Local (free, stays on your PC)",
+    "local": "Ollama or LM Studio and a model that writes your target language well (such as Qwen or Gemma). For the discovery LLM used in monitoring, a light 3B–8B model is recommended. RAM, disk space, and wait time depend on the model size and mod line count, so run “Test current LLM speed” in “Models” and try one small file on your own machine first. Batch presets include “Stable (20 / 1)” (batch 20, 1 worker), “Standard (40 / 1)” (batch 40, 1 worker), and “Fast (60 / 2)” (batch 60, 2 workers).",
+    "cloud_title": "Cloud API (billed by your provider)",
+    "cloud": "Requires an API key for OpenAI, Anthropic, Google Gemini, or an OpenAI-compatible service. Usage is billed by that provider. **This tool has no pre-run cost estimator and no automatic spending-cap stop.** Set a budget limit in your provider's dashboard before running, and check actual spend on one small file before scaling up. Actions such as “Back up and auto-repair all errors” in “QA / Compare” (retranslating errors that mechanical fixes cannot resolve), “Auto-create Glossary”, AI proofreading, and differential translation also call your selected AI and incur additional token charges on cloud APIs."
   },
   "publish": {
     "title": "Publishing a translated mod",
-    "intro": "If you share a translation made with this tool on Steam Workshop or elsewhere, please:",
+    "intro": "If you share a translation made with this tool on Steam Workshop or elsewhere, please follow these points:",
     "items": [
       {
         "title": "Ask the original mod's author for permission.",
-        "text": "This is the custom in the modding community, and Steam's terms require that you hold the rights to what you upload."
+        "text": "This is standard practice in the modding community, and Steam's terms require that you hold the rights to what you upload."
       },
       {
         "title": "Publish it for free.",
         "text": "Paradox Interactive's User Agreement (Section 5) requires mods and other user-generated content to be free for everyone; they cannot be put behind a paywall. Accepting donations for your time is allowed."
       },
       {
-        "title": "Say that it is machine-translated,",
-        "text": "if it is. It helps players decide."
+        "title": "State that it is machine-translated.",
+        "text": "If you used machine translation, saying so helps players decide."
       }
     ]
   },
@@ -137,44 +138,44 @@
     "items": [
       {
         "q": "Is it really free?",
-        "a": "Yes. Every feature is free for everyone, under the MIT License. There is no paid version."
+        "a": "Yes. Every feature is free under the MIT License, with no paid tier or locked features. Only cloud API token fees are billed by your chosen provider if you use a cloud API."
+      },
+      {
+        "q": "Can I test it safely without overwriting my original mod?",
+        "a": "Yes. Clicking “Start translation” writes YAML files by default to per-language folders under `Documents/Paradox Localization Translator/翻訳結果/` (such as `…_english`, `…_korean`, `…_polish`), leaving your original mod folder untouched. Check the files via “Open output” or copy them manually into a duplicate mod to test in-game, and only run an overwrite action when you want to apply them."
+      },
+      {
+        "q": "Can the tool estimate cloud API costs or stop at a spending limit?",
+        "a": "No. **This tool has no built-in pre-run cost estimator or automatic spending-cap stop.** Set usage limits in your provider's dashboard and test one short file first to see actual cost. Keep in mind that “Back up and auto-repair all errors”, “Auto-create Glossary”, AI proofreading, and differential translation also send requests to the AI and incur cloud API charges."
       },
       {
         "q": "Where is my mod's text sent?",
-        "a": "With a local model (Ollama or LM Studio), the text stays on your computer. With a cloud AI, the lines to translate are sent to the service you chose and handled under its terms. API keys are not saved to settings, profiles or logs."
+        "a": "With a local model (Ollama or LM Studio), your text never leaves your computer. With a cloud API, the lines being translated are sent to the service you chose and handled under its terms. API keys are not saved to settings, profiles, logs, or diagnostic ZIPs."
       },
       {
-        "q": "Does every feature work for every language?",
-        "a": "Yes. Translation, repair, QA, search, glossaries (including automatic building), the mod survey, translation-mod detection and update-only translation work for all 11 target languages, and the interface is available in all 11 as well. A few limits: with English as the target, outside translation mods are not matched, because most mods already contain English; linking translation mods in languages other than Japanese has been tested less, so check the linked mod before overwriting; Chinese-based translation is available for Japanese and Korean."
-      },
-      {
-        "q": "How do I change the app's language?",
-        "a": "Go to Settings → “Display language”. The change takes effect after you restart the app. The first time, the app follows your system language (English if your language is not one of the 11)."
-      },
-      {
-        "q": "macOS says the app cannot be opened.",
-        "a": "The app is not signed by Apple. Try to open it once, then go to System Settings → Privacy & Security and choose “Open Anyway”."
-      },
-      {
-        "q": "Windows shows a SmartScreen warning.",
-        "a": "The app is not code-signed. Download it only from the official GitHub Releases page, then choose “More info” → “Run anyway”."
-      },
-      {
-        "q": "The Linux file does not start.",
-        "a": "A downloaded file is usually not marked as executable. Run `chmod +x ParadoxLocalizationTranslator` in the download folder, then start it."
+        "q": "Do all features work for languages other than Japanese (such as Korean or Polish)?",
+        "a": "Yes. Translation, untranslated repair, QA, search, glossaries (`glossary.json` for Japanese, `glossary_<language>.json` for other languages, plus automatic creation), mod survey, translation-mod detection, and differential translation work for all 11 languages. You can also switch the interface among all 11 languages under “Settings” → “Display language” (follows your OS language on first run, or English if not among the 11). There are a few limits: external translation mods are not matched when the target language is English; quality checks for non-Japanese targets are simpler (mixed-in scripts, text identical to source, and leftover English); linking translation mods in languages other than Japanese has been tested less on real data, so check the linked mod before overwriting; Chinese-based translation is available for Japanese and Korean."
       },
       {
         "q": "Can I translate Steam Workshop mods directly?",
-        "a": "Yes, but a Workshop update can overwrite your changes. The tool keeps backups; for important work, keep a copy of the translation."
+        "a": "Yes. Regular translation outputs separately to `翻訳結果/` first. When you apply it through an overwrite action in the “Status” tab, the app confirms the target mod name and folder path and backs up the entire localization folder automatically. You can roll back in the “Backups” tab by selecting the game, mod, and backup entry (the current localization folder is also backed up before restoring). However, Steam Workshop updates can wipe overwritten files, so keep a separate copy of important translations in `翻訳結果/` or another folder."
       },
       {
-        "q": "How do I report a bug?",
-        "a": "Open an issue on GitHub. If you can, attach the diagnostic ZIP from Settings → “Collect diagnostic logs”, and describe the steps. The ZIP does not include your translations or API keys."
+        "q": "macOS or Windows shows a warning. How can I verify the download is genuine?",
+        "a": "Release builds are not notarized by Apple or code-signed for Windows, so the OS warns you on first launch. On macOS, try opening it once, then go to System Settings → Privacy & Security and click “Open Anyway”. On Windows, click “More info” → “Run anyway”. To verify authenticity, download only from the official GitHub Releases page (`github.com/BETA-15/paradox-localization-translator/releases`) and compare the SHA-256 digest shown for each file against a hash computed locally. Both the source code and the GitHub Actions build workflow (`.github/workflows/build.yml`) are public."
+      },
+      {
+        "q": "The Linux file does not start.",
+        "a": "Downloaded files do not have execute permission by default. Run `chmod +x ParadoxLocalizationTranslator` in the folder where you saved it, then launch it."
+      },
+      {
+        "q": "Where should I report a bug?",
+        "a": "Open an issue on GitHub. Attaching the diagnostic ZIP from “Settings” → “Collect diagnostic logs” along with the steps that triggered the issue makes investigation much faster. The ZIP does not contain translations or API keys."
       }
     ]
   },
   "footer": {
-    "notice": "Paradox Localization Translator is an unofficial tool run by VF Software Co., Ltd. It is not affiliated with or endorsed by Paradox Interactive. Paradox Interactive, Crusader Kings, Victoria, Hearts of Iron, Stellaris and Europa Universalis are trademarks of their respective owners.",
+    "notice": "Paradox Localization Translator is an unofficial tool run by VF Software Co., Ltd. It is not affiliated with or endorsed by Paradox Interactive. Paradox Interactive, Crusader Kings, Victoria, Hearts of Iron, Stellaris, and Europa Universalis are trademarks of their respective owners.",
     "license": "MIT License",
     "source": "Source on GitHub",
     "made_by": "Made by"
