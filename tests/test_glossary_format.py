@@ -234,3 +234,225 @@ def test_load_glossary_handles_list_null_dict_number_and_string_values(tmp_path)
     assert "NonStrList" not in loaded
     assert "NullTerm" not in loaded
     assert "DictTerm" not in loaded
+
+
+def test_save_glossary_preserves_arrays_updates_head_deletes_removed_and_keeps_unloaded(tmp_path):
+    """R1179 規則1・2・3・4・6: 保存直前に生の値と突き合わせ、配列・未読込語・削除・文字列を正しく扱う。"""
+    path = tmp_path / "glossary.json"
+    path.write_text(
+        json.dumps(
+            {
+                "Unchanged": ["公爵", "大公"],
+                "UnchangedPadded": ["", "  ", None, "封臣", "家臣"],
+                "EditedNew": ["公爵", "大公", "大公", "領主"],
+                "EditedToSecond": ["公爵", "大公", "領主"],
+                "RemovedArray": ["消す訳", "副訳"],
+                "RemovedString": "消す文字列",
+                "KeepString": "維持",
+                "EmptyList": [],
+                "BlankList": ["", "   "],
+                "NonStrList": [None, 123, {"a": 1}],
+                "NullTerm": None,
+                "DictTerm": {"primary": "辞書値"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = core.load_glossary(path)
+    loaded["EditedNew"] = "侯爵"
+    loaded["EditedToSecond"] = "大公"
+    del loaded["RemovedArray"]
+    del loaded["RemovedString"]
+    loaded["Added"] = "新規訳"
+
+    core.save_glossary(path, loaded)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+
+    # 規則1: 訳語が変わっていない配列は元の配列そのまま
+    assert saved["Unchanged"] == ["公爵", "大公"]
+    assert saved["UnchangedPadded"] == ["", "  ", None, "封臣", "家臣"]
+    # 規則2: 訳語が変わった配列は新しい値を先頭、元の残りの文字列を後ろ（重複は1つ）
+    assert saved["EditedNew"] == ["侯爵", "大公", "領主"]
+    assert saved["EditedToSecond"] == ["大公", "領主"]
+    # 規則3: 消した語はファイルからも消える
+    assert "RemovedArray" not in saved
+    assert "RemovedString" not in saved
+    # 規則4: 読み込みで除いた語は元の値のまま残る
+    assert saved["EmptyList"] == []
+    assert saved["BlankList"] == ["", "   "]
+    assert saved["NonStrList"] == [None, 123, {"a": 1}]
+    assert saved["NullTerm"] is None
+    assert saved["DictTerm"] == {"primary": "辞書値"}
+    # 規則6: 元から文字列の語・新しく足した語は文字列で書く
+    assert saved["KeepString"] == "維持"
+    assert saved["Added"] == "新規訳"
+
+
+def test_save_paratranz_import_merge_preserves_and_replace_overwrites_arrays(tmp_path):
+    """R1179 経路1（save_paratranz_import）: merge は配列・未読込語を保ち、replace（規則5）は丸ごと置き換える。"""
+    initial = {
+        "Duke": ["公爵", "大公"],
+        "Empire": "帝国",
+        "EmptyList": [],
+        "NullTerm": None,
+        "DictTerm": {"note": "raw"},
+    }
+    classified = core.classify_paratranz_glossary([
+        {"id": 1, "term": "Duke", "translation": "侯爵", "variants": []},
+        {"id": 2, "term": "Protectorate", "translation": "保護国", "variants": []},
+    ])
+
+    merge_path = tmp_path / "merge.json"
+    merge_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
+    result = core.save_paratranz_import(merge_path, classified, "merge")
+    assert result["counts"]["conflicts"] == 1
+    saved_merge = json.loads(merge_path.read_text(encoding="utf-8"))
+    assert saved_merge["Duke"] == ["公爵", "大公"]
+    assert saved_merge["Empire"] == "帝国"
+    assert saved_merge["Protectorate"] == "保護国"
+    assert saved_merge["EmptyList"] == []
+    assert saved_merge["NullTerm"] is None
+    assert saved_merge["DictTerm"] == {"note": "raw"}
+
+    replace_path = tmp_path / "replace.json"
+    replace_path.write_text(json.dumps(initial, ensure_ascii=False), encoding="utf-8")
+    core.save_paratranz_import(replace_path, classified, "replace")
+    saved_replace = json.loads(replace_path.read_text(encoding="utf-8"))
+    assert saved_replace == {"Duke": "侯爵", "Protectorate": "保護国"}
+
+
+def test_save_auto_glossary_candidates_preserves_arrays_and_unloaded_entries(tmp_path):
+    """R1179 経路2（save_auto_glossary_candidates）: preserve_existing=True で既存配列と未読込語を保つ。"""
+    path = tmp_path / "glossary.json"
+    path.write_text(
+        json.dumps(
+            {
+                "Duke": ["公爵", "大公"],
+                "Keep": "維持",
+                "EmptyList": [],
+                "NullTerm": None,
+                "DictTerm": {"k": "v"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    core.save_auto_glossary_candidates(
+        path,
+        [
+            {"source": "Duke", "preferred": "別訳", "term_kind": "term"},
+            {"source": "Baron", "preferred": "男爵", "term_kind": "term"},
+        ],
+        preserve_existing=True,
+    )
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["Duke"] == ["公爵", "大公"]
+    assert saved["Keep"] == "維持"
+    assert saved["Baron"] == "男爵"
+    assert saved["EmptyList"] == []
+    assert saved["NullTerm"] is None
+    assert saved["DictTerm"] == {"k": "v"}
+
+
+def test_save_review_glossary_term_preserves_other_arrays_and_updates_edited_head(tmp_path, monkeypatch):
+    """R1179 経路3（main.App.save_review_glossary_term）: 別語保存で既存配列を保ち、配列語上書きで先頭のみ更新する。"""
+    path = tmp_path / "glossary.json"
+    path.write_text(
+        json.dumps(
+            {
+                "Duke": ["公爵", "大公", "領主"],
+                "Count": ["伯爵", "カウント"],
+                "NullTerm": None,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class FakeText:
+        def __init__(self, value=""):
+            self.value = value
+
+        def get(self, *_args):
+            return self.value
+
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *args: True)
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *args: None)
+
+    state = SimpleNamespace(
+        review_dst_var=FakeVar("sample_l_japanese.yml"),
+        review_target_path="sample_l_japanese.yml",
+        review_target_lang="japanese",
+        glossary_path_var=FakeVar(str(path)),
+        progress_text=FakeVar(),
+        review_source_entries={"k_new": "Baron", "k_edit": "Duke"},
+        dst_text=FakeText("男爵"),
+        _selected_review_key=lambda: "k_new",
+        load_glossary_ui=lambda silent=False: None,
+    )
+    state.save_review_glossary_term = main.App.save_review_glossary_term.__get__(state)
+
+    # 別語を登録しても既存配列・未読込語が保たれる（規則1・4・6）
+    state.save_review_glossary_term()
+    saved1 = json.loads(path.read_text(encoding="utf-8"))
+    assert saved1["Duke"] == ["公爵", "大公", "領主"]
+    assert saved1["Count"] == ["伯爵", "カウント"]
+    assert saved1["NullTerm"] is None
+    assert saved1["Baron"] == "男爵"
+
+    # 配列語を上書き登録すると先頭だけ変わり、2つ目以降が残る（規則2）
+    state._selected_review_key = lambda: "k_edit"
+    state.dst_text = FakeText("侯爵")
+    state.save_review_glossary_term()
+    saved2 = json.loads(path.read_text(encoding="utf-8"))
+    assert saved2["Duke"] == ["侯爵", "大公", "領主"]
+    assert saved2["Count"] == ["伯爵", "カウント"]
+    assert saved2["NullTerm"] is None
+    assert saved2["Baron"] == "男爵"
+
+
+def test_glossary_tab_ui_save_preserves_arrays_edits_head_deletes_removed_and_keeps_unloaded(ui, tmp_path):
+    """R1179 経路4（load_glossary_ui → save_glossary_ui）: 規則1・2・3・4・6を画面保存経路で一気通貫確認。"""
+    state, errors, _records = ui
+    path = tmp_path / "glossary.json"
+    path.write_text(
+        json.dumps(
+            {
+                "Unchanged": ["公爵", "大公"],
+                "Edited": ["伯爵", "カウント", "領主"],
+                "Removed": ["削除対象", "副訳"],
+                "Keep": "維持",
+                "EmptyList": [],
+                "NullTerm": None,
+                "DictTerm": {"raw": 1},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    state.glossary_path_var.set(str(path))
+    state.load_glossary_ui()
+    assert errors == []
+
+    # 画面ツリー上で Edited を変更、Removed を削除、Added を追加
+    for row_id, vals in list(state.glossary_tree.rows.items()):
+        if vals[0] == "Edited":
+            state.glossary_tree.rows[row_id] = ("Edited", "カウント")
+        elif vals[0] == "Removed":
+            state.glossary_tree.delete(row_id)
+    state.glossary_tree.insert("", "end", values=("Added", "新語"))
+
+    state.save_glossary_ui()
+    assert errors == []
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["Unchanged"] == ["公爵", "大公"]
+    assert saved["Edited"] == ["カウント", "領主"]
+    assert "Removed" not in saved
+    assert saved["Keep"] == "維持"
+    assert saved["Added"] == "新語"
+    assert saved["EmptyList"] == []
+    assert saved["NullTerm"] is None
+    assert saved["DictTerm"] == {"raw": 1}

@@ -503,8 +503,66 @@ def load_glossary(path: Optional[Path]) -> dict:
     return out
 
 
-def save_glossary(path: Path, glossary: dict):
-    save_json(path, glossary)
+def _glossary_first_usable_string(values: list) -> Optional[str]:
+    return next((item for item in values if isinstance(item, str) and item.strip()), None)
+
+
+def _glossary_entry_is_loaded(key, value) -> bool:
+    if not str(key).strip():
+        return False
+    if isinstance(value, str):
+        return True
+    if isinstance(value, list):
+        return _glossary_first_usable_string(value) is not None
+    if value is None or isinstance(value, dict):
+        return False
+    return True
+
+
+def _merge_glossary_with_raw(raw: dict, glossary: dict) -> dict:
+    """Merge updated glossary entries against existing raw JSON values before saving."""
+    out = {}
+    handled = set()
+    for raw_k, raw_v in raw.items():
+        if raw_k in glossary:
+            handled.add(raw_k)
+            new_val = glossary[raw_k]
+            if isinstance(raw_v, list) and isinstance(new_val, str):
+                first_idx = next(
+                    (idx for idx, item in enumerate(raw_v) if isinstance(item, str) and item.strip()),
+                    None,
+                )
+                if first_idx is None:
+                    out[raw_k] = new_val
+                elif new_val == raw_v[first_idx]:
+                    out[raw_k] = raw_v
+                else:
+                    merged_list = [new_val]
+                    seen = {new_val}
+                    for item in raw_v[first_idx + 1 :]:
+                        if isinstance(item, str) and item.strip() and item not in seen:
+                            merged_list.append(item)
+                            seen.add(item)
+                    out[raw_k] = merged_list
+            else:
+                out[raw_k] = new_val
+        elif not _glossary_entry_is_loaded(raw_k, raw_v):
+            out[raw_k] = raw_v
+    for k, v in glossary.items():
+        if k not in handled:
+            out[k] = v
+    return out
+
+
+def save_glossary(path: Path, glossary: dict, *, preserve_raw: bool = True):
+    path = Path(path)
+    if not preserve_raw:
+        save_json(path, glossary)
+        return
+    with _JSON_SAVE_LOCK:
+        existing_raw = load_json(path, {})
+        payload = _merge_glossary_with_raw(existing_raw, glossary) if isinstance(existing_raw, dict) else glossary
+        save_json(path, payload)
 
 
 def read_localization_text_with_encoding(path: Path) -> tuple[str, str]:
@@ -4328,7 +4386,7 @@ def save_paratranz_import(glossary_path, classified, mode) -> dict:
                 if entry not in entries:
                     entries.append(entry)
             notation[key] = entries
-        save_glossary(glossary_path, glossary)
+        save_glossary(glossary_path, glossary, preserve_raw=(mode == "merge"))
         save_json(glossary_variants_path(glossary_path), metadata)
         save_json(rules_path, notation)
     return {"added": added, "updated": updated, "conflicts": conflicts,
@@ -4378,7 +4436,7 @@ def save_auto_glossary_candidates(glossary_path: Path, candidates: List[dict], p
             "source_kind": c.get("source_kind", "auto"),
             "term_kind": term_kind,
         }
-    save_glossary(glossary_path, glossary)
+    save_glossary(glossary_path, glossary, preserve_raw=preserve_existing)
     save_json(glossary_variants_path(glossary_path), variants)
     return {"added": added, "total": len(candidates), "conflicts": conflicts, "glossary_size": len(glossary),
             "term_kind_counts": term_kind_counts, "include_phrases": include_phrases}
