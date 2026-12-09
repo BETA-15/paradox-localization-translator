@@ -483,9 +483,24 @@ def load_glossary(path: Optional[Path]) -> dict:
     if not path:
         return {}
     data = load_json(path, {})
-    if isinstance(data, dict):
-        return {str(k): str(v) for k, v in data.items() if str(k).strip()}
-    return {}
+    if not isinstance(data, dict):
+        return {}
+    out = {}
+    for k, v in data.items():
+        key = str(k)
+        if not key.strip():
+            continue
+        if isinstance(v, str):
+            out[key] = v
+        elif isinstance(v, list):
+            first = next((item for item in v if isinstance(item, str) and item.strip()), None)
+            if first is not None:
+                out[key] = first
+        elif v is None or isinstance(v, dict):
+            continue
+        else:
+            out[key] = str(v)
+    return out
 
 
 def save_glossary(path: Path, glossary: dict):

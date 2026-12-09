@@ -192,3 +192,45 @@ def test_save_to_new_name_is_allowed_after_bad_load(ui, tmp_path, paratranz_file
     assert len(errors) == 1
     assert core.load_glossary(path) == {"Existing": "既存", "Automatic": "自動"}
     assert paratranz_file.read_bytes() == original
+
+
+def test_load_glossary_handles_list_null_dict_number_and_string_values(tmp_path):
+    """R1176: 配列は空白でない最初の文字列を採用し、空配列・null・辞書は除外、文字列と数値は維持する。"""
+    path = tmp_path / "mixed_values.json"
+    path.write_text(
+        json.dumps(
+            {
+                "Empire": "帝国",
+                "EmptyStr": "",
+                "Duke": ["公爵", "大公"],
+                "Vassal": ["", "   ", None, 42, {"ja": "無視"}, ["入れ子"], "封臣", "家臣"],
+                "EmptyList": [],
+                "BlankList": ["", "   ", "\t\n"],
+                "NonStrList": [None, 123, {"ja": "辞書"}, ["配列"]],
+                "NullTerm": None,
+                "DictTerm": {"primary": "訳語"},
+                "Year": 1836,
+                "Rate": 1.5,
+                "": "空キー",
+                "   ": ["空白キー"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    loaded = core.load_glossary(path)
+
+    assert loaded == {
+        "Empire": "帝国",
+        "EmptyStr": "",
+        "Duke": "公爵",
+        "Vassal": "封臣",
+        "Year": "1836",
+        "Rate": "1.5",
+    }
+    assert "EmptyList" not in loaded
+    assert "BlankList" not in loaded
+    assert "NonStrList" not in loaded
+    assert "NullTerm" not in loaded
+    assert "DictTerm" not in loaded
