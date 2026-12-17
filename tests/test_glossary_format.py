@@ -586,3 +586,105 @@ def test_r1344_restore_then_add(restored_ui, tmp_path, monkeypatch):
     main.App.add_glossary_term(state)
     assert core.load_glossary(mine) == {"King": "王", "Queen": "女王", "New": "新"}
     assert core.load_glossary(default) == {"Old": "旧"}
+
+
+@pytest.mark.parametrize("content", ["{broken", '[{"term":"King"}]'])
+@pytest.mark.parametrize("route", ["review", "import", "worker", "generation"])
+def test_r1368_invalid_destination(ui, tmp_path, monkeypatch, route, content):
+    state, errors, _ = ui
+    path = tmp_path / "terms.json"
+    path.write_text(content)
+    variants = core.glossary_variants_path(path)
+    variants.write_text('{"New":{"preferred":"旧"}}')
+    before = variants.read_bytes()
+    raw_path = str(tmp_path) + "/./terms.json"
+    state.glossary_path_var.set(raw_path)
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *args: None)
+    candidates = [{"source": "New", "preferred": "新"}]
+    events = []
+    state.events = SimpleNamespace(put=events.append)
+    state.auto_glossary_status_var = FakeVar()
+    if route == "review":
+        state.review_target_lang = "japanese"
+        state.review_dst_var = FakeVar("sample_l_japanese.yml")
+        state.review_source_entries = {"key": "New"}
+        state._selected_review_key = lambda: "key"
+        state.dst_text = SimpleNamespace(get=lambda *args: "新")
+        main.App.save_review_glossary_term(state)
+    elif route == "import":
+        main.App._save_imported_glossary_candidates(state, candidates, "test")
+    elif route == "worker":
+        state.glossary_import_target_path = str(path)
+        main.App._finish_import_candidates_in_worker(state, candidates, "test")
+    else:
+        state._closing = state.glossary_import_busy = False
+        state.auto_glossary_controller = None
+        state._auto_glossary_pairs_from_origin = lambda origin: [("New", "新")]
+        state.provider_var = state.url_var = state.model_var = state.preset_var = state.api_key_var = FakeVar()
+        monkeypatch.setattr(main.threading, "Thread", lambda target, **kw: SimpleNamespace(start=target))
+        monkeypatch.setattr(core, "build_auto_glossary_candidates", lambda *a, **kw: candidates)
+        monkeypatch.setattr(core, "resolve_auto_glossary_conflicts", lambda *a: candidates)
+        main.App.start_auto_glossary_generation(state, "review", "japanese")
+    assert path.read_text() == content
+    assert variants.read_bytes() == before
+    assert state.glossary_path_var.get() == raw_path
+    if route in ("review", "import"):
+        assert errors == [(main.i18n.t("u4.save_error"), main.i18n.t("u4.unsupported_save"))]
+    else:
+        kind = "glossary_import_save_error" if route == "worker" else "auto_glossary_save_error"
+        assert events == [(kind, main.i18n.t("u4.unsupported_save"))]
+
+
+@pytest.fixture
+def manual_and_auto(ui, tmp_path, monkeypatch):
+    state, _, _ = ui
+    path = tmp_path / "terms.json"
+    core.save_json(path, {"Manual": "手動", "Auto": "自動"})
+    core.save_json(core.glossary_variants_path(path), {
+        "Auto": {"term_kind": "term", "preferred": "自動"},
+        "Phrase": {"term_kind": "phrase", "preferred": "候補"},
+    })
+    state.glossary_path_var.set(str(path))
+    state.auto_glossary_kind_filter_vars = {"term": FakeVar(False)}
+    for name in ("_glossary_variant_metadata", "_glossary_kind_label", "_refresh_auto_glossary_tree",
+                 "_run_glossary_action", "edit_glossary_term", "add_glossary_term"):
+        setattr(state, name, getattr(main.App, name).__get__(state))
+    state.glossary_tree.selection = state.glossary_tree.get_children
+    state.load_glossary_ui(silent=True)
+    state._refresh_auto_glossary_tree()
+    assert [row[0] for row in state.auto_glossary_tree.rows.values()] == ["Phrase"]
+    return state, path
+
+
+@pytest.mark.parametrize("action", ["add_glossary_term", "edit_glossary_term"])
+def test_r1368_manual_wins(manual_and_auto, monkeypatch, action):
+    state, path = manual_and_auto
+    answers = iter(["Auto", "新訳"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    state._run_glossary_action(getattr(state, action))
+    expected = {"Auto": "新訳"}
+    if action == "add_glossary_term":
+        expected["Manual"] = "手動"
+    assert core.load_glossary(path) == expected
+    assert "Auto" not in core.load_json(core.glossary_variants_path(path), {})
+    assert dict(state.glossary_tree.rows.values()) == expected
+
+
+def test_r1368_double_click_preserves_hidden_terms(manual_and_auto, monkeypatch):
+    import ast
+    import inspect
+    import textwrap
+
+    state, path = manual_and_auto
+    answers = iter(["Manual", "新訳"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    # Execute the actual binding against a fake tree without constructing Tk widgets.
+    callbacks = {}
+    state.glossary_tree.bind = callbacks.__setitem__
+    tree = ast.parse(textwrap.dedent(inspect.getsource(main.App._build_glossary_tab)))
+    binding, = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                and ast.unparse(node.func) == "self.glossary_tree.bind"
+                and ast.literal_eval(node.args[0]) == "<Double-1>"]
+    eval(compile(ast.Expression(binding), "<binding>", "eval"), {"self": state})
+    callbacks["<Double-1>"](None)
+    assert core.load_glossary(path) == {"Manual": "新訳", "Auto": "自動"}

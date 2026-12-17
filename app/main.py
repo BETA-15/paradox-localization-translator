@@ -292,6 +292,22 @@ def _reload_restored_glossary(app):
             record_error(i18n.t('u4.load_context'),exc)
 
 
+def _show_unsupported_glossary_save():
+    messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unsupported_save'))
+
+
+def _make_glossary_term_manual(app, source):
+    variants=app._glossary_variant_metadata()
+    if source not in variants:
+        return
+    variants.pop(source)
+    core.save_json(core.glossary_variants_path(_selected_glossary_path(app)),variants)
+    tree=app.auto_glossary_tree
+    for row in tree.get_children():
+        if str(tree.item(row,"values")[0])==source:
+            tree.delete(row)
+
+
 def _glossary_table_ready(app, *, adding=False, save_as=False):
     path=_selected_glossary_path(app)
     if path.resolve()==getattr(app,"_glossary_unsafe_path",None) or core.glossary_file_problem(path):
@@ -3427,7 +3443,7 @@ class App(BaseTk):
         self.glossary_tree.configure(yscrollcommand=my.set,xscrollcommand=mx.set)
         fit_tree_headings(self.glossary_tree)
         self.glossary_tree.pack(fill="both",expand=True); mx.pack(fill="x")
-        self.glossary_tree.bind("<Double-1>",lambda e:self.edit_glossary_term())
+        self.glossary_tree.bind("<Double-1>",lambda e:self._run_glossary_action(self.edit_glossary_term))
 
         gbar=FlowRow(generated); gbar.pack(fill="x",pady=(0,6))
         self.glossary_base_import_btn=ttk.Button(gbar,text=i18n.t('u4.import_base'),command=self.import_glossary_from_base_game)
@@ -11948,6 +11964,9 @@ class App(BaseTk):
             messagebox.showinfo(APP_NAME, i18n.t('u4.enter_translation', target_name=i18n.t("lang." + target_lang)))
             return
         p=core.glossary_path_for_language(self.glossary_path_var.get() or DEFAULT_GLOSSARY,target_lang)
+        if core.glossary_file_problem(p):
+            _show_unsupported_glossary_save()
+            return
         gl=core.load_glossary(p)
         old=gl.get(src)
         if old is not None and old != dst:
@@ -12103,6 +12122,9 @@ class App(BaseTk):
                 candidates=core.build_auto_glossary_candidates(pairs,target_lang=target_lang)
                 if candidates and target_lang == "japanese":
                     candidates=core.resolve_auto_glossary_conflicts(settings["provider"],settings["url"],settings["model"],candidates,settings["preset"],settings["api_key"],self.auto_glossary_controller)
+                if core.glossary_file_problem(glossary_path):
+                    self.events.put(("auto_glossary_save_error",i18n.t('u4.unsupported_save')))
+                    return
                 result=core.save_auto_glossary_candidates(glossary_path,candidates,preserve_existing=True,include_phrases=include_phrases)
                 self.events.put(("auto_glossary_done",result))
             except core.StopRequested:
@@ -12254,6 +12276,9 @@ class App(BaseTk):
             self.events.put(("glossary_import_done",{"label":label,"empty":True,"stats":stats or {}}))
             return
         glossary_path=Path(getattr(self,"glossary_import_target_path",str(DEFAULT_GLOSSARY)))
+        if core.glossary_file_problem(glossary_path):
+            self.events.put(("glossary_import_save_error",i18n.t('u4.unsupported_save')))
+            return
         result=core.save_auto_glossary_candidates(glossary_path,candidates,preserve_existing=True)
         self.events.put(("glossary_import_done",{"label":label,"result":result,"stats":stats or {}}))
 
@@ -12368,7 +12393,11 @@ class App(BaseTk):
                              english=stats.get('english',0), chinese=stats.get('chinese',0), unmatched=stats.get('unmatched',0))
             messagebox.showinfo(APP_NAME,msg)
             return
-        result=core.save_auto_glossary_candidates(core.glossary_path_for_language(self.glossary_path_var.get() or DEFAULT_GLOSSARY,_glossary_language(self)),candidates,preserve_existing=True)
+        path=_selected_glossary_path(self)
+        if core.glossary_file_problem(path):
+            _show_unsupported_glossary_save()
+            return
+        result=core.save_auto_glossary_candidates(path,candidates,preserve_existing=True)
         self.load_glossary_ui(silent=True)
         if hasattr(self,"_refresh_auto_glossary_tree"): self._refresh_auto_glossary_tree()
         self.auto_glossary_status_var.set(i18n.t('u4.import_result', label=label, added=result.get('added',0), total=result.get('total',0)))
@@ -12653,9 +12682,8 @@ class App(BaseTk):
         dst=simpledialog.askstring(i18n.t('u4.add_term'),i18n.t('u4.fixed_translation', source=src, target_name=i18n.t("lang." + _glossary_language(self))))
         if dst:
             # 手動追加した語は自動分類メタデータから外し、左側へ表示する。
-            p=_selected_glossary_path(self)
             if not _glossary_table_ready(self,adding=True): return
-            variants=self._glossary_variant_metadata(); variants.pop(src,None); core.save_json(core.glossary_variants_path(p),variants)
+            _make_glossary_term_manual(self,src)
             self.glossary_tree.insert("","end",values=(src,dst)); self.save_glossary_ui(); self.load_glossary_ui(silent=True)
 
     def edit_glossary_term(self):
@@ -12666,7 +12694,10 @@ class App(BaseTk):
         nsrc=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t('u4.source'),initialvalue=src)
         if not nsrc: return
         ndst=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t("lang." + _glossary_language(self)),initialvalue=dst)
-        if ndst is not None: self.glossary_tree.item(sel[0],values=(nsrc,ndst)); self.save_glossary_ui()
+        if ndst is not None:
+            if nsrc!=src:
+                _make_glossary_term_manual(self,nsrc)
+            self.glossary_tree.item(sel[0],values=(nsrc,ndst)); self.save_glossary_ui()
 
     def delete_glossary_term(self):
         if not _glossary_table_ready(self): return
@@ -13448,11 +13479,12 @@ class App(BaseTk):
                     kind_summary=App._auto_glossary_kind_summary(payload)
                     self.auto_glossary_status_var.set(i18n.t('p0.added_candidates_variants', added=payload.get('added',0), total=payload.get('total',0), conflicts=payload.get('conflicts',0), kind_summary=kind_summary))
                     if not self._closing: messagebox.showinfo(APP_NAME, i18n.t('p0.auto_glossary_completed_candidates_new', total=payload.get('total',0), added=payload.get('added',0), conflicts=payload.get('conflicts',0), kind_summary=kind_summary))
-                elif kind=="auto_glossary_error":
+                elif kind in ("auto_glossary_error","auto_glossary_save_error"):
                     self.auto_glossary_controller=None; self.auto_glossary_thread=None
                     self._set_llm_idle(i18n.t('p0.llm_idle'),i18n.t('p0.auto_glossary_stopped'))
                     self.auto_glossary_status_var.set(i18n.t('p0.auto_glossary_2', value=str(payload)))
-                    if str(payload)!=i18n.t("p0.event.stopped") and not self._closing: messagebox.showerror(APP_NAME,i18n.t('p0.auto_glossary_error', value=str(payload)))
+                    if kind=="auto_glossary_save_error" and not self._closing: _show_unsupported_glossary_save()
+                    elif str(payload)!=i18n.t("p0.event.stopped") and not self._closing: messagebox.showerror(APP_NAME,i18n.t('p0.auto_glossary_error', value=str(payload)))
                 elif kind=="glossary_import_status":
                     self.auto_glossary_status_var.set(str(payload))
                 elif kind=="glossary_import_needs_fallback":
@@ -13489,10 +13521,11 @@ class App(BaseTk):
                             lines += ["",i18n.t('u4.target_keys', target_name=i18n.t("lang." + getattr(self,"glossary_import_target_lang","japanese")), count=stats.get('japanese_keys',0)),i18n.t('p0.english_matches', english=stats.get('english',0)),i18n.t('p0.chinese_matches', chinese=stats.get('chinese',0)),i18n.t('p0.unmatched', unmatched=stats.get('unmatched',0))]
                             if stats.get("unmatched",0): lines.append(i18n.t('p0.skipped_entries_with_no_matching', unmatched=stats.get('unmatched',0)))
                         if not self._closing: messagebox.showinfo(APP_NAME,"\n".join(lines))
-                elif kind=="glossary_import_error":
+                elif kind in ("glossary_import_error","glossary_import_save_error"):
                     self.glossary_import_thread=None
                     self._set_glossary_import_busy(False,i18n.t('p0.glossary_import_error'))
-                    if not self._closing: messagebox.showerror(APP_NAME,i18n.t('p0.glossary_import_error_2', value=str(payload)))
+                    if kind=="glossary_import_save_error" and not self._closing: _show_unsupported_glossary_save()
+                    elif not self._closing: messagebox.showerror(APP_NAME,i18n.t('p0.glossary_import_error_2', value=str(payload)))
                 elif kind=="proofread_progress":
                     if payload.get("kind")=="llm_activity": self._handle_llm_activity(payload,i18n.t('p0.ai_spelling_and_typo_check'))
                     elif payload.get("kind")=="llm_response": self._show_llm_response(payload, monitor=False)
