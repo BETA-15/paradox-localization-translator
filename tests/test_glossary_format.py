@@ -45,6 +45,8 @@ class FakeTree:
 
     def item(self, row_id, option=None, *, values=None):
         if values is not None:
+            if row_id not in self.rows:
+                raise KeyError(row_id)
             self.rows[row_id] = values
             return
         assert option == "values"
@@ -66,6 +68,7 @@ def ui(monkeypatch):
     )
     state.load_glossary_ui = main.App.load_glossary_ui.__get__(state)
     state.save_glossary_ui = main.App.save_glossary_ui.__get__(state)
+    state._refresh_auto_glossary_tree = main.App._refresh_auto_glossary_tree.__get__(state)
     return state, errors, records
 
 
@@ -773,3 +776,66 @@ def test_r1380_failed_save(manual_and_auto, monkeypatch, action, failure):
     state._run_glossary_action(state.save_glossary_ui)
     assert core.load_glossary(path) == original
     assert sidecar.read_bytes() == before[1]
+
+
+@pytest.mark.parametrize("action", ["add_glossary_term", "edit_glossary_term"])
+@pytest.mark.parametrize("event", ["auto_glossary_done", "glossary_import_done"])
+@pytest.mark.parametrize("filtered", [False, True])
+def test_completion_during_glossary_dialog(manual_and_auto, monkeypatch, action, event, filtered):
+    import queue
+
+    state, path = manual_and_auto
+    state.auto_glossary_kind_filter_vars["term"].set(not filtered)
+    state.events = queue.Queue()
+    state._closing = False
+    state._set_llm_idle = state._set_glossary_import_busy = state.after = lambda *args: None
+    state._refresh_operation_states = lambda: None
+    state.auto_glossary_status_var = FakeVar()
+    state._poll_events = main.App._poll_events.__get__(state)
+    monkeypatch.setattr(main.messagebox, "showinfo", lambda *args: None)
+    old_ids = state.glossary_tree.get_children()
+    answers = iter(["New", "新訳"])
+
+    def ask(*args, **kwargs):
+        answer = next(answers)
+        if answer == "新訳":
+            result = core.save_auto_glossary_candidates(path, [
+                {"source": "Added", "preferred": "追加", "term_kind": "term"}])
+            state.events.put((event, result if event == "auto_glossary_done" else {"result": result}))
+            state._poll_events()
+            assert not set(old_ids).intersection(state.glossary_tree.get_children())
+            visible = {row[0] for row in state.auto_glossary_tree.rows.values()}
+            assert visible == ({"Phrase"} if filtered else {"Auto", "Added", "Phrase"})
+        return answer
+
+    monkeypatch.setattr(main.simpledialog, "askstring", ask)
+    state._run_glossary_action(getattr(state, action))
+    expected = {"Auto": "自動", "Added": "追加", "New": "新訳"}
+    if action == "add_glossary_term":
+        expected["Manual"] = "手動"
+    assert core.load_glossary(path) == expected
+    assert dict(state.glossary_tree.rows.values()) == {k: v for k, v in expected.items() if k in ("Manual", "New")}
+    assert state._glossary_loaded_path == path.resolve()
+
+
+@pytest.mark.parametrize("target", ["Manual", "New", "Alpha", "Zed"])
+def test_glossary_edit_keeps_selected_row_and_order(manual_and_auto, monkeypatch, target):
+    state, path = manual_and_auto
+    original = {"Manual": "手動", "Alpha": "甲", "Zed": "乙", "Auto": "自動"}
+    core.save_json(path, original)
+    state.load_glossary_ui(silent=True)
+    tree = state.glossary_tree
+    tree.rows = dict(reversed(list(tree.rows.items())))
+    selected = next(k for k, row in tree.rows.items() if row[0] == "Manual")
+    tree.selection = lambda: (selected,) if selected in tree.rows else ()
+    expected_rows = [(k, (target, "新訳") if k == selected else row)
+                     for k, row in tree.rows.items() if k == selected or row[0] != target]
+    answers = iter([target, "新訳"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *a: True)
+    state._run_glossary_action(state.edit_glossary_term)
+    del original["Manual"]
+    assert core.load_glossary(path) == {**original, target: "新訳"}
+    assert list(tree.rows.items()) == expected_rows
+    assert tree.selection() == (selected,)
+    assert state._glossary_loaded_path == path.resolve()

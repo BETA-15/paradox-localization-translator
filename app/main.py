@@ -12647,9 +12647,12 @@ class App(BaseTk):
         self._glossary_loaded_path=loaded_path
         return True
 
-    def save_glossary_ui(self, *, manual_term=None, previous_source=None):
+    def save_glossary_ui(self, *, manual_term=None, previous_source=None, edited_row=None):
         p=_selected_glossary_path(self)
         if not _glossary_table_ready(self,save_as=True): return
+        if manual_term is not None:
+            # 入力中の作成・取り込み完了で、表示用の絞り込みと候補が戻ることがある。
+            self._refresh_auto_glossary_tree(display_only=False)
         gl={}
         if hasattr(self,"glossary_tree"):
             for iid in self.glossary_tree.get_children():
@@ -12672,7 +12675,15 @@ class App(BaseTk):
             if source in variants:
                 variants.pop(source)
                 core.save_json(core.glossary_variants_path(p),variants)
-            self.load_glossary_ui(silent=True)
+            tree=self.glossary_tree
+            if edited_row is not None and edited_row in tree.get_children():
+                for row in tree.get_children():
+                    if row!=edited_row and str(tree.item(row,"values")[0])==source:
+                        tree.delete(row)
+                tree.item(edited_row,values=manual_term)
+                self._glossary_loaded_path=p.resolve()
+            else:
+                self.load_glossary_ui(silent=True)
         else:
             self._glossary_loaded_path=p.resolve()
         if _glossary_language(self) == core.DEFAULT_TARGET_LANG: self.glossary_path_var.set(str(p))
@@ -12702,7 +12713,7 @@ class App(BaseTk):
                 APP_NAME,i18n.t('u4.overwrite_manual',source=nsrc,old=old,target=ndst)
             ):
                 return
-        self.save_glossary_ui(manual_term=(nsrc,ndst),previous_source=src)
+        self.save_glossary_ui(manual_term=(nsrc,ndst),previous_source=src,edited_row=sel[0])
 
     def delete_glossary_term(self):
         if not _glossary_table_ready(self): return
