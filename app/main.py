@@ -284,6 +284,17 @@ def _selected_glossary_path(app):
                                            _glossary_language(app))
 
 
+def _glossary_table_ready(app, *, adding=False, save_as=False):
+    path=_selected_glossary_path(app)
+    if path.resolve()==getattr(app,"_glossary_unsafe_path",None) or core.glossary_file_problem(path):
+        messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unsupported_save'))
+        return False
+    if path.resolve()==getattr(app,"_glossary_loaded_path",None) or (save_as and not path.exists()):
+        return True
+    loaded=app.load_glossary_ui(silent=False)
+    return adding and loaded
+
+
 def _existing_language_glossary(base_path, target_lang):
     if not base_path:
         return None
@@ -3559,6 +3570,7 @@ class App(BaseTk):
                 self.glossary_path_var.set(str(DATA_ROOT/rel) if rel is not None else str(DEFAULT_GLOSSARY))
             except Exception:
                 if not current_glossary or current_glossary==str(old_root/'設定'/'glossary.json'): self.glossary_path_var.set(str(DEFAULT_GLOSSARY))
+            if hasattr(self,"glossary_tree"): self.load_glossary_ui(silent=True)
             self.model_stats=load_persistent_json(STATS_PATH,{},i18n.t('u5.model_stats')); self.model_profiles=load_persistent_json(PROFILES_PATH,{},i18n.t('u5.model_profiles'))
             _reset_invalid_memory_urls_for_new_data_root(self)
             # Large status cache is intentionally not decoded here; its worker does that.
@@ -10659,6 +10671,7 @@ class App(BaseTk):
             q=data.get("qa_review") or {}; self.review_src_var.set(remap(q.get("source","")) or ""); self.review_dst_var.set(remap(q.get("target","")) or "")
             d=data.get("diff") or {}; self.diff_src_var.set(remap(d.get("source","")) or ""); self.diff_dst_var.set(remap(d.get("target","")) or "")
             g=data.get("glossary") or {}; self.glossary_path_var.set(remap(g.get("path",str(DEFAULT_GLOSSARY))) or str(DEFAULT_GLOSSARY))
+            if hasattr(self,"glossary_tree"): self.load_glossary_ui(silent=True)
 
             m=data.get("models") or {}
             self.provider_var.set(m.get("provider",self.provider_var.get())); self.url_var.set(m.get("url",self.url_var.get())); self.model_var.set(m.get("model",self.model_var.get()))
@@ -10900,6 +10913,7 @@ class App(BaseTk):
         self.extra_rules_var.set(s.get("extra_rules", self.extra_rules_var.get()))
         self.normalize_spacing_var.set(bool(s.get("normalize_spacing", True)))
         self.batch_var.set(s.get("batch",40)); self.workers_var.set(s.get("workers",1)); self.repair_var.set(s.get("repair",True)); self.dual_var.set(s.get("dual",False)); self.autoqa_var.set(s.get("autoqa",True)); self.glossary_path_var.set(s.get("glossary",str(DEFAULT_GLOSSARY)))
+        if hasattr(self,"glossary_tree"): self.load_glossary_ui(silent=True)
         for item in self.queue_items:
             self._ensure_item_cache(item)
             if item.get("status") == "翻訳中": item["status"]=status_value("interrupted_resumable")
@@ -12603,12 +12617,12 @@ class App(BaseTk):
             elif hasattr(self,"glossary_tree"):
                 self.glossary_tree.insert("","end",values=(src,dst))
         if not silent: self.progress_text.set(i18n.t('u4.loaded', count=len(gl)))
+        self._glossary_loaded_path=p.resolve()
+        return True
 
     def save_glossary_ui(self):
         p=_selected_glossary_path(self)
-        if p.resolve()==getattr(self,"_glossary_unsafe_path",None) or core.glossary_file_problem(p):
-            messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unsupported_save'))
-            return
+        if not _glossary_table_ready(self,save_as=True): return
         gl={}
         if hasattr(self,"glossary_tree"):
             for iid in self.glossary_tree.get_children():
@@ -12619,6 +12633,7 @@ class App(BaseTk):
                 vals=self.auto_glossary_tree.item(iid,"values")
                 if len(vals)>=2: gl[str(vals[0])]=str(vals[1])
         core.save_glossary(p,gl)
+        self._glossary_loaded_path=p.resolve()
         if _glossary_language(self) == core.DEFAULT_TARGET_LANG: self.glossary_path_var.set(str(p))
         self.progress_text.set(i18n.t('u4.saved', path=p))
 
@@ -12629,10 +12644,12 @@ class App(BaseTk):
         if dst:
             # 手動追加した語は自動分類メタデータから外し、左側へ表示する。
             p=_selected_glossary_path(self)
+            if not _glossary_table_ready(self,adding=True): return
             variants=self._glossary_variant_metadata(); variants.pop(src,None); core.save_json(core.glossary_variants_path(p),variants)
             self.glossary_tree.insert("","end",values=(src,dst)); self.save_glossary_ui(); self.load_glossary_ui(silent=True)
 
     def edit_glossary_term(self):
+        if not _glossary_table_ready(self): return
         sel=self.glossary_tree.selection()
         if not sel: return
         src,dst=self.glossary_tree.item(sel[0],"values")
@@ -12642,6 +12659,7 @@ class App(BaseTk):
         if ndst is not None: self.glossary_tree.item(sel[0],values=(nsrc,ndst)); self.save_glossary_ui()
 
     def delete_glossary_term(self):
+        if not _glossary_table_ready(self): return
         for x in self.glossary_tree.selection(): self.glossary_tree.delete(x)
         self.save_glossary_ui()
 

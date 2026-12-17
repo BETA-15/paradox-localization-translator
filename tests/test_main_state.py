@@ -1930,3 +1930,22 @@ def test_workspace_restore_rejects_invalid_queue_index_values_and_continues(tmp_
         assert restarted.current_queue_index == -1
         assert restarted.chinese_queue_index == 3
         assert restarted.model_var.get() == "restored-after-bad-index"
+
+
+def test_r1344_restore_reloads_glossary(tmp_path, monkeypatch):
+    state = _workspace_status_stub(tmp_path)
+    state.glossary_tree = object()
+    loaded = []
+    state.load_glossary_ui = lambda silent: loaded.append(state.glossary_path_var.get())
+    workspace = tmp_path / "workspace.json"
+    monkeypatch.setattr(main, "WORKSPACE_STATE_PATH", workspace)
+    mine = str(tmp_path / "mine.json")
+    main.core.save_json(workspace, {"glossary": {"path": mine}})
+    main.App._restore_workspace_state(state)
+    assert loaded == [mine]
+    state._write_session_file = lambda **kwargs: None
+    state._save_workspace_state = lambda reason: None
+    state.progress_text = FakeVar("")
+    other = str(tmp_path / "other.json")
+    main.App.restore_session(state, {"settings": {"glossary": other}})
+    assert loaded == [mine, other]

@@ -43,7 +43,10 @@ class FakeTree:
         self.rows[row_id] = values
         return row_id
 
-    def item(self, row_id, option):
+    def item(self, row_id, option=None, *, values=None):
+        if values is not None:
+            self.rows[row_id] = values
+            return
         assert option == "values"
         return self.rows[row_id]
 
@@ -456,3 +459,42 @@ def test_glossary_tab_ui_save_preserves_arrays_edits_head_deletes_removed_and_ke
     assert saved["EmptyList"] == []
     assert saved["NullTerm"] is None
     assert saved["DictTerm"] == {"raw": 1}
+
+
+@pytest.mark.parametrize("action", ["save_glossary_ui", "edit_glossary_term", "delete_glossary_term", "add_glossary_term"])
+def test_r1344_changed_destination(ui, tmp_path, monkeypatch, action):
+    state, _, _ = ui
+    base = tmp_path / "terms.json"
+    base.write_text('{"Old":"旧"}')
+    state.glossary_path_var.set(str(base))
+    state.load_glossary_ui(silent=True)
+    state.glossary_tree.selection = state.glossary_tree.get_children
+    mine = tmp_path / "terms_french.json"
+    mine.write_text('{"King":"Roi"}')
+    original = mine.read_bytes()
+    state.glossary_lang_var = FakeVar(main._target_lang_choice("french"))
+    answers = iter(["New", "Nouveau"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    getattr(main.App, action)(state)
+    expected = {"King": "Roi"}
+    if action == "add_glossary_term":
+        expected["New"] = "Nouveau"
+    else:
+        assert mine.read_bytes() == original
+    assert core.load_glossary(mine) == expected
+    assert dict(state.glossary_tree.rows.values()) == expected
+
+
+def test_r1344_broken_add_preserves_variants(ui, tmp_path, monkeypatch):
+    state, _, _ = ui
+    path = tmp_path / "broken.json"
+    path.write_text("{broken")
+    variants = core.glossary_variants_path(path)
+    variants.write_text('{"New": {"kind":"name"}}')
+    original = variants.read_bytes()
+    state.glossary_path_var.set(str(path))
+    answers = iter(["New", "新"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    main.App.add_glossary_term(state)
+    assert variants.read_bytes() == original
+    assert path.read_text() == "{broken"
