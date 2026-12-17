@@ -658,6 +658,7 @@ def manual_and_auto(ui, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("action", ["add_glossary_term", "edit_glossary_term"])
 def test_r1368_manual_wins(manual_and_auto, monkeypatch, action):
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *args: True)
     state, path = manual_and_auto
     answers = iter(["Auto", "新訳"])
     monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
@@ -688,3 +689,87 @@ def test_r1368_double_click_preserves_hidden_terms(manual_and_auto, monkeypatch)
     eval(compile(ast.Expression(binding), "<binding>", "eval"), {"self": state})
     callbacks["<Double-1>"](None)
     assert core.load_glossary(path) == {"Manual": "新訳", "Auto": "自動"}
+
+
+@pytest.mark.parametrize("target", ["Alpha", "Zed", "Auto"])
+@pytest.mark.parametrize("accept", [False, True])
+def test_r1380_rename_collision(manual_and_auto, monkeypatch, target, accept):
+    state, path = manual_and_auto
+    original = {"Manual": "手動", "Auto": "自動", "Alpha": "甲", "Zed": "乙"}
+    core.save_json(path, original)
+    state.load_glossary_ui(silent=True)
+    state._refresh_auto_glossary_tree()
+    manual = state.glossary_tree
+    selected = next(k for k, row in manual.rows.items() if row[0] == "Manual")
+    manual.selection = lambda: (selected,)
+    rows = list(manual.rows.values()), list(state.auto_glossary_tree.rows.values())
+    sidecar = core.glossary_variants_path(path)
+    before = path.read_bytes(), sidecar.read_bytes()
+    questions = []
+    answers = iter([target, "新訳"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda title, msg: questions.append(msg) or accept)
+    state._run_glossary_action(state.edit_glossary_term)
+    if accept:
+        expected = {**original, target: "新訳"}
+        del expected["Manual"]
+        assert core.load_glossary(path) == expected
+        variants = json.loads(before[1])
+        variants.pop(target, None)
+        assert core.load_json(sidecar, {}) == variants
+        assert list(manual.rows.values()) == sorted((k, v) for k, v in expected.items() if k not in variants)
+    else:
+        assert (path.read_bytes(), sidecar.read_bytes()) == before
+        assert (list(manual.rows.values()), list(state.auto_glossary_tree.rows.values())) == rows
+    assert questions == [main.i18n.t("u4.overwrite_manual", source=target, old=original[target], target="新訳")]
+
+
+@pytest.mark.parametrize("target", ["Manual", "Unused", "Phrase"])
+def test_r1380_edit_without_collision(manual_and_auto, monkeypatch, target):
+    state, path = manual_and_auto
+    answers = iter([target, "新訳"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *a: pytest.fail("unexpected confirmation"))
+    state._run_glossary_action(state.edit_glossary_term)
+    assert core.load_glossary(path) == {target: "新訳", "Auto": "自動"}
+    assert target not in core.load_json(core.glossary_variants_path(path), {})
+
+
+@pytest.mark.parametrize("action", ["add_glossary_term", "edit_glossary_term"])
+@pytest.mark.parametrize("failure", ["exception", "invalid"])
+def test_r1380_failed_save(manual_and_auto, monkeypatch, action, failure):
+    state, path = manual_and_auto
+    sidecar = core.glossary_variants_path(path)
+    before = path.read_bytes(), sidecar.read_bytes()
+    original = core.load_glossary(path)
+    answers = iter(["Auto", "新訳"])
+    questions = []
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *a: questions.append(a) or True)
+    save = state.save_glossary_ui
+
+    def invalidate(*args, **kwargs):
+        path.write_text("{broken")
+        return save(*args, **kwargs)
+
+    def fail(*args, **kwargs):
+        raise OSError("save failed")
+
+    with monkeypatch.context() as patch:
+        if failure == "exception":
+            patch.setattr(core, "save_glossary", fail)
+            with pytest.raises(OSError, match="save failed"):
+                state._run_glossary_action(getattr(state, action))
+            assert path.read_bytes() == before[0]
+        else:
+            patch.setattr(state, "save_glossary_ui", invalidate)
+            state._run_glossary_action(getattr(state, action))
+            assert path.read_text() == "{broken"
+            path.write_bytes(before[0])
+    assert sidecar.read_bytes() == before[1]
+    assert len(questions) == int(action == "edit_glossary_term")
+    assert dict(state.glossary_tree.rows.values()) == {"Manual": "手動"}
+    assert state._glossary_loaded_path == path.resolve()
+    state._run_glossary_action(state.save_glossary_ui)
+    assert core.load_glossary(path) == original
+    assert sidecar.read_bytes() == before[1]

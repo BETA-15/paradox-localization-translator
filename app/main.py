@@ -296,18 +296,6 @@ def _show_unsupported_glossary_save():
     messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unsupported_save'))
 
 
-def _make_glossary_term_manual(app, source):
-    variants=app._glossary_variant_metadata()
-    if source not in variants:
-        return
-    variants.pop(source)
-    core.save_json(core.glossary_variants_path(_selected_glossary_path(app)),variants)
-    tree=app.auto_glossary_tree
-    for row in tree.get_children():
-        if str(tree.item(row,"values")[0])==source:
-            tree.delete(row)
-
-
 def _glossary_table_ready(app, *, adding=False, save_as=False):
     path=_selected_glossary_path(app)
     if path.resolve()==getattr(app,"_glossary_unsafe_path",None) or core.glossary_file_problem(path):
@@ -12659,7 +12647,7 @@ class App(BaseTk):
         self._glossary_loaded_path=loaded_path
         return True
 
-    def save_glossary_ui(self):
+    def save_glossary_ui(self, *, manual_term=None, previous_source=None):
         p=_selected_glossary_path(self)
         if not _glossary_table_ready(self,save_as=True): return
         gl={}
@@ -12671,8 +12659,22 @@ class App(BaseTk):
             for iid in self.auto_glossary_tree.get_children():
                 vals=self.auto_glossary_tree.item(iid,"values")
                 if len(vals)>=2: gl[str(vals[0])]=str(vals[1])
+        if manual_term is not None:
+            # 表は保存が成功するまで変えず、重複する行の順序に関係なく手動訳を採用する。
+            source,target=manual_term
+            if previous_source is not None:
+                gl.pop(previous_source,None)
+            gl[source]=target
         core.save_glossary(p,gl)
-        self._glossary_loaded_path=p.resolve()
+        if manual_term is not None:
+            self._glossary_loaded_path=None
+            variants=self._glossary_variant_metadata()
+            if source in variants:
+                variants.pop(source)
+                core.save_json(core.glossary_variants_path(p),variants)
+            self.load_glossary_ui(silent=True)
+        else:
+            self._glossary_loaded_path=p.resolve()
         if _glossary_language(self) == core.DEFAULT_TARGET_LANG: self.glossary_path_var.set(str(p))
         self.progress_text.set(i18n.t('u4.saved', path=p))
 
@@ -12683,8 +12685,7 @@ class App(BaseTk):
         if dst:
             # 手動追加した語は自動分類メタデータから外し、左側へ表示する。
             if not _glossary_table_ready(self,adding=True): return
-            _make_glossary_term_manual(self,src)
-            self.glossary_tree.insert("","end",values=(src,dst)); self.save_glossary_ui(); self.load_glossary_ui(silent=True)
+            self.save_glossary_ui(manual_term=(src,dst))
 
     def edit_glossary_term(self):
         if not _glossary_table_ready(self): return
@@ -12694,10 +12695,14 @@ class App(BaseTk):
         nsrc=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t('u4.source'),initialvalue=src)
         if not nsrc: return
         ndst=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t("lang." + _glossary_language(self)),initialvalue=dst)
-        if ndst is not None:
-            if nsrc!=src:
-                _make_glossary_term_manual(self,nsrc)
-            self.glossary_tree.item(sel[0],values=(nsrc,ndst)); self.save_glossary_ui()
+        if ndst is None: return
+        if nsrc!=src:
+            old=core.load_glossary(_selected_glossary_path(self)).get(nsrc)
+            if old is not None and not messagebox.askyesno(
+                APP_NAME,i18n.t('u4.overwrite_manual',source=nsrc,old=old,target=ndst)
+            ):
+                return
+        self.save_glossary_ui(manual_term=(nsrc,ndst),previous_source=src)
 
     def delete_glossary_term(self):
         if not _glossary_table_ready(self): return
