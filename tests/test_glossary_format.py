@@ -498,3 +498,91 @@ def test_r1344_broken_add_preserves_variants(ui, tmp_path, monkeypatch):
     main.App.add_glossary_term(state)
     assert variants.read_bytes() == original
     assert path.read_text() == "{broken"
+
+
+def test_r1344_file_appears_after_empty_load(ui, tmp_path):
+    state, _, _ = ui
+    path = tmp_path / "later.json"
+    state.glossary_path_var.set(str(path))
+    state.load_glossary_ui(silent=True)
+    path.write_text('{"King":"王"}')
+    state.save_glossary_ui()
+    assert core.load_glossary(path) == {"King": "王"}
+    assert dict(state.glossary_tree.rows.values()) == {"King": "王"}
+
+
+def test_r1344_save_as_new_file(ui, tmp_path):
+    state, _, _ = ui
+    source = tmp_path / "original.json"
+    source.write_text('{"King":"王"}')
+    state.glossary_path_var.set(str(source))
+    state.load_glossary_ui(silent=True)
+    copy = tmp_path / "copy.json"
+    state.glossary_path_var.set(str(copy))
+    state.save_glossary_ui()
+    assert core.load_glossary(copy) == {"King": "王"}
+
+
+def _broken_metadata(state, tmp_path):
+    path = tmp_path / "broken_meta.json"
+    path.write_text('{"Alpha":"甲","Zed":"乙"}')
+    core.glossary_variants_path(path).write_text('{"Zed":"x"}')
+    state._glossary_variant_metadata = main.App._glossary_variant_metadata.__get__(state)
+    state._glossary_kind_label = main.App._glossary_kind_label.__get__(state)
+    return path
+
+
+def test_r1344_partial_load_cannot_overwrite_previous(ui, tmp_path):
+    state, _, _ = ui
+    first = tmp_path / "first.json"
+    first.write_text('{"King":"王"}')
+    state.glossary_path_var.set(str(first))
+    state.load_glossary_ui(silent=True)
+    state.glossary_path_var.set(str(_broken_metadata(state, tmp_path)))
+    with pytest.raises(AttributeError):
+        state.load_glossary_ui(silent=True)
+    state.glossary_path_var.set(str(first))
+    state.save_glossary_ui()
+    assert core.load_glossary(first) == {"King": "王"}
+
+
+@pytest.fixture
+def restored_ui(ui, tmp_path, monkeypatch):
+    from test_main_state import _workspace_status_stub
+
+    state, _, records = ui
+    workspace = tmp_path / "workspace.json"
+    monkeypatch.setattr(main, "WORKSPACE_STATE_PATH", workspace)
+    stub = _workspace_status_stub(tmp_path)
+    for name, value in vars(stub).items():
+        if not hasattr(state, name):
+            setattr(state, name, value)
+    return state, workspace, records
+
+
+def test_r1344_metadata_failure_allows_model_restore(restored_ui, tmp_path):
+    state, workspace, records = restored_ui
+    path = _broken_metadata(state, tmp_path)
+    core.save_json(workspace, {"glossary": {"path": str(path)}, "models": {"model": "restored"}})
+    main.App._restore_workspace_state(state)
+    assert state.model_var.get() == "restored"
+    assert records
+    assert core.load_glossary(path) == {"Alpha": "甲", "Zed": "乙"}
+
+
+def test_r1344_restore_then_add(restored_ui, tmp_path, monkeypatch):
+    state, workspace, _ = restored_ui
+    default = tmp_path / "default.json"
+    default.write_text('{"Old":"旧"}')
+    state.glossary_path_var.set(str(default))
+    state.load_glossary_ui(silent=True)
+    mine = tmp_path / "mine.json"
+    mine.write_text('{"King":"王","Queen":"女王"}')
+    core.save_json(workspace, {"glossary": {"path": str(mine)}})
+    main.App._restore_workspace_state(state)
+    assert dict(state.glossary_tree.rows.values()) == {"King": "王", "Queen": "女王"}
+    answers = iter(["New", "新"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    main.App.add_glossary_term(state)
+    assert core.load_glossary(mine) == {"King": "王", "Queen": "女王", "New": "新"}
+    assert core.load_glossary(default) == {"Old": "旧"}

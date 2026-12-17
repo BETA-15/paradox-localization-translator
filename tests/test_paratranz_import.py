@@ -96,11 +96,17 @@ def test_save_ui_retains_metadata_and_french_target(tmp_path, classified, monkey
             self.value = value
 
     class Tree:
+        def __init__(self):
+            self.rows = {}
+
         def get_children(self):
-            return tuple(classified["terms"])
+            return tuple(self.rows)
+
+        def insert(self, parent, position, *, values):
+            self.rows[values[0]] = values
 
         def item(self, term, option):
-            return (term, classified["terms"][term])
+            return self.rows[term]
 
     state = SimpleNamespace(glossary_path_var=Variable(str(tmp_path / "glossary.json")),
         glossary_lang_var=Variable(main._target_lang_choice("french")), progress_text=Variable(),
@@ -109,7 +115,10 @@ def test_save_ui_retains_metadata_and_french_target(tmp_path, classified, monkey
     assert path.name == "glossary_french.json"
     core.save_paratranz_import(path, classified, "replace")
     before = core.load_json(core.glossary_variants_path(path), {})
-    state.save_glossary_ui = main.App.save_glossary_ui.__get__(state)
+    for name in ("load_glossary_ui", "save_glossary_ui", "_glossary_variant_metadata", "_glossary_kind_label"):
+        setattr(state, name, getattr(main.App, name).__get__(state))
+    state.load_glossary_ui(silent=True)
+    assert set(state.auto_glossary_tree.rows) == set(classified["terms"])
     state.save_glossary_ui()
     assert core.load_json(core.glossary_variants_path(path), {}) == before
     assert core.load_glossary(path) == classified["terms"]
