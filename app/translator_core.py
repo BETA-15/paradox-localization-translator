@@ -554,17 +554,24 @@ def _merge_glossary_with_raw(raw: dict, glossary: dict) -> dict:
     return out
 
 
-def save_glossary(path: Path, glossary: dict, *, preserve_raw: bool = True, rename=None):
+def save_glossary(path: Path, glossary: dict, *, preserve_raw: bool = True, rename=None, removed=None):
+    """With removed supplied, apply only the given edits to the latest file."""
     path = Path(path)
     if not preserve_raw:
         save_json(path, glossary)
         return
     with _JSON_SAVE_LOCK:
-        existing_raw = load_json(path, {})
+        existing_raw = load_json(path, {} if removed is None else None)
+        if removed is not None and not isinstance(existing_raw, dict):
+            return False
         if rename and isinstance(existing_raw, dict):
             old, new = rename
             if isinstance(existing_raw.get(old), list):
                 existing_raw[new] = existing_raw.pop(old)
+        if removed is not None:
+            for key in removed:
+                existing_raw.pop(key, None)
+            glossary = {**existing_raw, **glossary}
         payload = _merge_glossary_with_raw(existing_raw, glossary) if isinstance(existing_raw, dict) else glossary
         save_json(path, payload)
 

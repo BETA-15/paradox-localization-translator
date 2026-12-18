@@ -868,3 +868,46 @@ def test_r1411_unreadable_sidecar(manual_and_auto, ui, monkeypatch, damage, acti
     assert ui[1] and ui[1][-1][1] == main.i18n.t("u4.unreadable_glossary")
     assert (path.read_bytes(), side.read_bytes() if side.exists() else None) == before
     assert dict(state.glossary_tree.rows.values()) == {"Manual": "手動"}
+
+
+@pytest.mark.parametrize("action", ["add", "edit", "delete", "rename", "save"])
+def test_r1411_external_changes(manual_and_auto, monkeypatch, action):
+    state, path = manual_and_auto
+    core.save_json(path, {"Manual": "手動", "Other": "旧", "Auto": "自動", "Gone": "削除予定"})
+    state.load_glossary_ui(silent=True)
+    tree = state.glossary_tree
+    tree.selection = lambda: tuple(k for k, v in tree.rows.items() if v[0] == "Manual")
+    external = {"Manual": "外", "Other": ["変更", "別"], "Extra": "追加", "Auto": "更新"}
+    core.save_json(path, external)
+    answers = iter(["New" if action in ("rename", "add") else "Manual", "今回"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    if action == "delete":
+        main.App.delete_glossary_term(state)
+    elif action == "save":
+        state.save_glossary_ui()
+    elif action == "add":
+        state.add_glossary_term()
+    else:
+        state.edit_glossary_term()
+    if action in ("delete", "rename"):
+        del external["Manual"]
+    if action in ("rename", "edit", "add"):
+        external["Manual" if action == "edit" else "New"] = "今回"
+    assert core.load_json(path, {}) == external
+    state.save_glossary_ui()
+    assert core.load_json(path, {}) == external
+
+
+def test_r1411_invalid_at_final_read(manual_and_auto, ui, monkeypatch):
+    state, path = manual_and_auto
+    save = core.save_glossary
+
+    def invalidate(*args, **kwargs):
+        path.write_text("{")
+        return save(*args, **kwargs)
+
+    monkeypatch.setattr(core, "save_glossary", invalidate)
+    state.save_glossary_ui(manual_term=("Auto", "今回"))
+    assert path.read_text() == "{"
+    assert ui[1] and ui[1][-1][1] == main.i18n.t("u4.unreadable_glossary")
+    assert "Auto" in core.load_json(core.glossary_variants_path(path), {})

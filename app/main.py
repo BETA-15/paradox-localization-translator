@@ -296,6 +296,14 @@ def _show_unsupported_glossary_save():
     messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unsupported_save'))
 
 
+def _manual_glossary_rows(app):
+    tree=getattr(app,"glossary_tree",None)
+    if tree is None:
+        return {}
+    return {str(row[0]):str(row[1]) for iid in tree.get_children()
+            if len(row:=tree.item(iid,"values"))>=2}
+
+
 def _glossary_table_ready(app, *, adding=False, save_as=False):
     path=_selected_glossary_path(app)
     if path.resolve()==getattr(app,"_glossary_unsafe_path",None) or core.glossary_file_problem(path):
@@ -12644,6 +12652,7 @@ class App(BaseTk):
             elif hasattr(self,"glossary_tree"):
                 self.glossary_tree.insert("","end",values=(src,dst))
         if not silent: self.progress_text.set(i18n.t('u4.loaded', count=len(gl)))
+        self._glossary_manual_snapshot=_manual_glossary_rows(self)
         self._glossary_loaded_path=loaded_path
         self._glossary_sidecar_seen=p.resolve() if core.glossary_variants_path(p).exists() else None
         return True
@@ -12660,25 +12669,35 @@ class App(BaseTk):
         if manual_term is not None:
             # 入力中の作成・取り込み完了で、表示用の絞り込みと候補が戻ることがある。
             self._refresh_auto_glossary_tree(display_only=False)
-        gl={}
-        if hasattr(self,"glossary_tree"):
-            for iid in self.glossary_tree.get_children():
-                vals=self.glossary_tree.item(iid,"values")
-                if len(vals)>=2: gl[str(vals[0])]=str(vals[1])
-        if hasattr(self,"auto_glossary_tree"):
-            for iid in self.auto_glossary_tree.get_children():
-                vals=self.auto_glossary_tree.item(iid,"values")
-                if len(vals)>=2: gl[str(vals[0])]=str(vals[1])
+        manual=_manual_glossary_rows(self)
+        rename=None
+        if not p.exists() and getattr(self,"_glossary_loaded_path",None)!=p.resolve():
+            # 新しい名前で保存する場合だけ、表全体を写す。
+            gl=manual.copy()
+            if hasattr(self,"auto_glossary_tree"):
+                for iid in self.auto_glossary_tree.get_children():
+                    vals=self.auto_glossary_tree.item(iid,"values")
+                    if len(vals)>=2: gl[str(vals[0])]=str(vals[1])
+            removed=None
+        else:
+            # 保存ボタンでは読み込み後に手動の表で変えた分だけを反映する。
+            before=self._glossary_manual_snapshot
+            gl={k:v for k,v in manual.items() if before.get(k)!=v}
+            removed=before.keys()-manual.keys()
         if manual_term is not None:
-            # 表は保存が成功するまで変えず、重複する行の順序に関係なく手動訳を採用する。
             source,target=manual_term
-            if previous_source is not None:
+            if previous_source is not None and previous_source!=source:
+                rename=(previous_source,source)
                 gl.pop(previous_source,None)
+                if removed is not None: removed.add(previous_source)
             gl[source]=target
         for row in deleted_rows:
-            gl.pop(str(self.glossary_tree.item(row,"values")[0]),None)
-        rename=(previous_source,source) if previous_source is not None and previous_source!=source else None
-        core.save_glossary(p,gl,rename=rename)
+            key=str(self.glossary_tree.item(row,"values")[0])
+            gl.pop(key,None)
+            if removed is not None: removed.add(key)
+        if core.save_glossary(p,gl,rename=rename,removed=removed) is False:
+            messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unreadable_glossary'))
+            return
         self._glossary_sidecar_seen=p.resolve() if sidecar.exists() else None
         for row in deleted_rows:
             self.glossary_tree.delete(row)
@@ -12698,6 +12717,7 @@ class App(BaseTk):
                 self.load_glossary_ui(silent=True)
         else:
             self._glossary_loaded_path=p.resolve()
+        self._glossary_manual_snapshot=_manual_glossary_rows(self)
         if _glossary_language(self) == core.DEFAULT_TARGET_LANG: self.glossary_path_var.set(str(p))
         self.progress_text.set(i18n.t('u4.saved', path=p))
 
