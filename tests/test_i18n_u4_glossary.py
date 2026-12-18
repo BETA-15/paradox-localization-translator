@@ -953,3 +953,15 @@ def test_selected_note_preserves_empty_note_fallback(note):
     i18n.set_ui_language("english")
     method(application, tree)
     assert messages[-1] == f"Duke — note: {note or 'None'}"
+
+
+def test_r1411_drop_hint_and_save_caption():
+    source = (ROOT / "app/main.py").read_text(encoding="utf-8")
+    hint = next(n.value for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Assign)
+                and getattr(n.targets[0], "attr", "") == "auto_glossary_drop_hint")
+    wrap = next((k.value for k in hint.keywords if k.arg == "wraplength"), None)
+    assert isinstance(wrap, ast.IfExp)
+    assert wrap.body.value == 0 and 0 < wrap.orelse.value < 527
+    for lang, caption in {"french": "Enregistrer la traduction", "german": "Übersetzung speichern",
+                          "russian": "Сохранить перевод"}.items():
+        assert i18n.lookup("u3.save_japanese", lang) == caption

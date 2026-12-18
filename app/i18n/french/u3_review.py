@@ -69,7 +69,7 @@ STRINGS = {
     'u3.search_scope': 'La recherche porte uniquement sur les mods sélectionnés. Sans sélection, tous les mods déjà trouvés pour le jeu cible sont parcourus.',
     'u3.japanese_translation': 'Traduction japonaise',
     'u3.select_result': 'Sélectionnez un résultat de recherche',
-    'u3.save_japanese': 'Enregistrer cette traduction japonaise',
+    'u3.save_japanese': 'Enregistrer la traduction',
     'u3.research_running': 'Une analyse est déjà en cours.',
     'u3.research_progress': 'Analyse en arrière-plan : 0/{count}',
     'u3.research_start': '● Exploration des mods non traduits démarrée — 0/{count}',

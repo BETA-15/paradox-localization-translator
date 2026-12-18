@@ -3445,7 +3445,7 @@ class App(BaseTk):
         self.glossary_base_help_label.pack(fill="x",anchor="w",pady=(0,4))
         self.glossary_generated_help_label=WrappingLabel(generated,text=i18n.t('u4.target_generated_help', target_name=i18n.t("lang." + _glossary_language(self))),foreground="#666",justify="left")
         self.glossary_generated_help_label.pack(fill="x",anchor="w",pady=(0,4))
-        self.auto_glossary_drop_hint=ttk.Label(generated,text=(i18n.t('u4.target_drop_help', target_name=i18n.t("lang." + _glossary_language(self))) if DND_AVAILABLE else i18n.t('u4.drop_unavailable')),foreground="#555")
+        self.auto_glossary_drop_hint=ttk.Label(generated,text=(i18n.t('u4.target_drop_help', target_name=i18n.t("lang." + _glossary_language(self))) if DND_AVAILABLE else i18n.t('u4.drop_unavailable')),wraplength=0 if i18n.get_ui_language()=="japanese" else 500,foreground="#555")
         self.auto_glossary_drop_hint.pack(fill="x",anchor="w",pady=(0,6))
         self.auto_glossary_include_phrases_var=tk.BooleanVar(value=False)
         _wrapping_check(generated,text=i18n.t('u4.include_phrases'),variable=self.auto_glossary_include_phrases_var).pack(anchor="w",pady=(0,4))
