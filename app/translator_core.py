@@ -554,13 +554,17 @@ def _merge_glossary_with_raw(raw: dict, glossary: dict) -> dict:
     return out
 
 
-def save_glossary(path: Path, glossary: dict, *, preserve_raw: bool = True):
+def save_glossary(path: Path, glossary: dict, *, preserve_raw: bool = True, rename=None):
     path = Path(path)
     if not preserve_raw:
         save_json(path, glossary)
         return
     with _JSON_SAVE_LOCK:
         existing_raw = load_json(path, {})
+        if rename and isinstance(existing_raw, dict):
+            old, new = rename
+            if isinstance(existing_raw.get(old), list):
+                existing_raw[new] = existing_raw.pop(old)
         payload = _merge_glossary_with_raw(existing_raw, glossary) if isinstance(existing_raw, dict) else glossary
         save_json(path, payload)
 

@@ -12668,7 +12668,8 @@ class App(BaseTk):
             if previous_source is not None:
                 gl.pop(previous_source,None)
             gl[source]=target
-        core.save_glossary(p,gl)
+        rename=(previous_source,source) if previous_source is not None and previous_source!=source else None
+        core.save_glossary(p,gl,rename=rename)
         if manual_term is not None:
             self._glossary_loaded_path=None
             variants=self._glossary_variant_metadata()

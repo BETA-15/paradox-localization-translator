@@ -839,3 +839,14 @@ def test_glossary_edit_keeps_selected_row_and_order(manual_and_auto, monkeypatch
     assert list(tree.rows.items()) == expected_rows
     assert tree.selection() == (selected,)
     assert state._glossary_loaded_path == path.resolve()
+
+
+@pytest.mark.parametrize("target,expected", [("手動", ["手動", "別", "他"]), ("別", ["別", "他"])])
+def test_r1411_rename_array(manual_and_auto, monkeypatch, target, expected):
+    state, path = manual_and_auto
+    core.save_json(path, {"Manual": ["手動", "別", "他"], "Auto": "自動"})
+    state.load_glossary_ui(silent=True)
+    answers = iter(["New", target])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    state.edit_glossary_term()
+    assert core.load_json(path, {}) == {"New": expected, "Auto": "自動"}
