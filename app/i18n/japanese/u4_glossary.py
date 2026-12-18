@@ -129,6 +129,7 @@ STRINGS = {
     'u4.load_error': '用語集読込エラー',
     'u4.loaded': '用語集 {count}件を読み込みました',
     'u4.save_error': '用語集保存エラー',
+    'u4.unreadable_glossary': '用語集または付属情報を読み込めなかったため、保存しませんでした。',
     'u4.unsupported_save': '対応していない形式のファイルなので上書きしません。別の名前で保存してください。',
     'u4.saved': '用語集保存: {path}',
     'u4.source_languages': '原語（英語/中国語）',

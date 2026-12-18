@@ -129,6 +129,7 @@ STRINGS = {
     'u4.load_error': 'Błąd wczytywania glosariusza',
     'u4.loaded': 'Wczytano {count} terminów glosariusza',
     'u4.save_error': 'Błąd zapisu glosariusza',
+    'u4.unreadable_glossary': 'Nie można odczytać glosariusza lub jego metadanych. Nic nie zapisano.',
     'u4.unsupported_save': 'Ten format pliku nie jest obsługiwany i plik nie zostanie nadpisany. Zapisz pod inną nazwą.',
     'u4.saved': 'Zapisano Glosariusz: {path}',
     'u4.source_languages': 'Termin źródłowy (angielski / chiński)',

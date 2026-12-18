@@ -129,6 +129,7 @@ STRINGS = {
     'u4.load_error': 'Glossary load error',
     'u4.loaded': 'Loaded {count} Glossary terms',
     'u4.save_error': 'Glossary save error',
+    'u4.unreadable_glossary': 'Could not read the glossary or its metadata. Nothing was saved.',
     'u4.unsupported_save': 'This file format is unsupported and will not be overwritten. Save under a different name.',
     'u4.saved': 'Glossary saved: {path}',
     'u4.source_languages': 'Source term (English/Chinese)',

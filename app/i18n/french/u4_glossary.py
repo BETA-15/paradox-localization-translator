@@ -129,6 +129,7 @@ STRINGS = {
     'u4.load_error': 'Erreur de chargement du Glossaire',
     'u4.loaded': '{count} termes du Glossaire chargés',
     'u4.save_error': 'Erreur d’enregistrement du Glossaire',
+    'u4.unreadable_glossary': 'Impossible de lire le glossaire ou ses métadonnées. Rien n’a été enregistré.',
     'u4.unsupported_save': 'Ce format de fichier n’est pas pris en charge et ne sera pas écrasé. Enregistrez sous un autre nom.',
     'u4.saved': 'Glossaire enregistré : {path}',
     'u4.source_languages': 'Terme source (anglais/chinois)',

@@ -129,6 +129,7 @@ STRINGS = {
     'u4.load_error': 'Sözlük yükleme hatası',
     'u4.loaded': '{count} Sözlük terimi yüklendi',
     'u4.save_error': 'Sözlük kaydetme hatası',
+    'u4.unreadable_glossary': 'Sözlük veya üst verileri okunamadı. Hiçbir şey kaydedilmedi.',
     'u4.unsupported_save': 'Bu dosya biçimi desteklenmediğinden üzerine yazılmayacak. Farklı bir adla kaydedin.',
     'u4.saved': 'Sözlük kaydedildi: {path}',
     'u4.source_languages': 'Kaynak terim (İngilizce/Çince)',

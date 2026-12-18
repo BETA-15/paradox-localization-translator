@@ -283,6 +283,7 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     for p in sorted((root/'app/i18n/japanese').glob('*.py')):
         new.update(strings(p.read_text()))
     assert {k:new.get(k) for k in expected}==expected
+    assert new.pop("u4.unreadable_glossary") == "用語集または付属情報を読み込めなかったため、保存しませんでした。"
     old={k:v for k,v in new.items() if k not in expected}
     digest=hashlib.sha256(json.dumps(old,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
     assert digest==BASELINE_JAPANESE_STRINGS_SHA256

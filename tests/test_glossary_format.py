@@ -850,3 +850,21 @@ def test_r1411_rename_array(manual_and_auto, monkeypatch, target, expected):
     monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
     state.edit_glossary_term()
     assert core.load_json(path, {}) == {"New": expected, "Auto": "自動"}
+
+
+@pytest.mark.parametrize("damage", ["missing", "broken", "list"])
+@pytest.mark.parametrize("action", ["add", "edit", "delete", "save"])
+def test_r1411_unreadable_sidecar(manual_and_auto, ui, monkeypatch, damage, action):
+    state, path = manual_and_auto
+    side = core.glossary_variants_path(path)
+    if damage == "missing":
+        side.rename(path.with_suffix(".aside"))
+    else:
+        side.write_text("{" if damage == "broken" else "[]")
+    before = path.read_bytes(), side.read_bytes() if side.exists() else None
+    answers = iter(["Manual", "変更"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    getattr(main.App, action + "_glossary_" + ("ui" if action == "save" else "term"))(state)
+    assert ui[1] and ui[1][-1][1] == main.i18n.t("u4.unreadable_glossary")
+    assert (path.read_bytes(), side.read_bytes() if side.exists() else None) == before
+    assert dict(state.glossary_tree.rows.values()) == {"Manual": "手動"}

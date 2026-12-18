@@ -826,7 +826,7 @@ def test_english_keys_are_complete_and_render(key):
 
 
 def test_snapshots_cover_every_u4_dictionary_key():
-    assert set(TEMPLATES) | NEW_TARGET_KEYS == set(JAPANESE) == set(ENGLISH)
+    assert set(TEMPLATES) | NEW_TARGET_KEYS | {"u4.unreadable_glossary"} == set(JAPANESE) == set(ENGLISH)
 
 
 def load_method(name):

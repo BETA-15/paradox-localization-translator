@@ -129,6 +129,7 @@ STRINGS = {
     'u4.load_error': 'Erro ao carregar o Glossário',
     'u4.loaded': '{count} termos do Glossário carregados',
     'u4.save_error': 'Erro ao salvar o Glossário',
+    'u4.unreadable_glossary': 'Não foi possível ler o glossário ou seus metadados. Nada foi salvo.',
     'u4.unsupported_save': 'O formato deste arquivo não é compatível, por isso ele não será sobrescrito. Salve com outro nome.',
     'u4.saved': 'Glossário salvo: {path}',
     'u4.source_languages': 'Termo original (inglês/chinês)',

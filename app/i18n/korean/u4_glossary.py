@@ -129,6 +129,7 @@ STRINGS = {
     'u4.load_error': '용어집 불러오기 오류',
     'u4.loaded': '용어집의 용어 {count}개를 불러왔습니다',
     'u4.save_error': '용어집 저장 오류',
+    'u4.unreadable_glossary': '용어집 또는 메타데이터를 읽을 수 없어 저장하지 않았습니다.',
     'u4.unsupported_save': '지원하지 않는 파일 형식이므로 덮어쓰지 않습니다. 다른 이름으로 저장하세요.',
     'u4.saved': '용어집 저장됨: {path}',
     'u4.source_languages': '원어 (영어/중국어)',

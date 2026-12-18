@@ -129,6 +129,7 @@ STRINGS = {
     'u4.load_error': 'Fehler beim Laden des Glossars',
     'u4.loaded': '{count} Glossarbegriffe geladen',
     'u4.save_error': 'Fehler beim Speichern des Glossars',
+    'u4.unreadable_glossary': 'Glossar oder Metadaten konnten nicht gelesen werden. Es wurde nichts gespeichert.',
     'u4.unsupported_save': 'Dieses Dateiformat wird nicht unterstützt und nicht überschrieben. Unter anderem Namen speichern.',
     'u4.saved': 'Glossar gespeichert: {path}',
     'u4.source_languages': 'Originalbegriff (Englisch/Chinesisch)',

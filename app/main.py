@@ -12645,11 +12645,18 @@ class App(BaseTk):
                 self.glossary_tree.insert("","end",values=(src,dst))
         if not silent: self.progress_text.set(i18n.t('u4.loaded', count=len(gl)))
         self._glossary_loaded_path=loaded_path
+        self._glossary_sidecar_seen=p.resolve() if core.glossary_variants_path(p).exists() else None
         return True
 
-    def save_glossary_ui(self, *, manual_term=None, previous_source=None, edited_row=None):
+    def save_glossary_ui(self, *, manual_term=None, previous_source=None, edited_row=None, deleted_rows=()):
         p=_selected_glossary_path(self)
         if not _glossary_table_ready(self,save_as=True): return
+        sidecar=core.glossary_variants_path(p)
+        required=getattr(self,"_glossary_sidecar_seen",None)==p.resolve()
+        variants=core.load_json(sidecar,None) if required or sidecar.exists() else {}
+        if not isinstance(variants,dict) or any(not isinstance(v,dict) for v in variants.values()):
+            messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unreadable_glossary'))
+            return
         if manual_term is not None:
             # 入力中の作成・取り込み完了で、表示用の絞り込みと候補が戻ることがある。
             self._refresh_auto_glossary_tree(display_only=False)
@@ -12668,11 +12675,15 @@ class App(BaseTk):
             if previous_source is not None:
                 gl.pop(previous_source,None)
             gl[source]=target
+        for row in deleted_rows:
+            gl.pop(str(self.glossary_tree.item(row,"values")[0]),None)
         rename=(previous_source,source) if previous_source is not None and previous_source!=source else None
         core.save_glossary(p,gl,rename=rename)
+        self._glossary_sidecar_seen=p.resolve() if sidecar.exists() else None
+        for row in deleted_rows:
+            self.glossary_tree.delete(row)
         if manual_term is not None:
             self._glossary_loaded_path=None
-            variants=self._glossary_variant_metadata()
             if source in variants:
                 variants.pop(source)
                 core.save_json(core.glossary_variants_path(p),variants)
@@ -12718,8 +12729,7 @@ class App(BaseTk):
 
     def delete_glossary_term(self):
         if not _glossary_table_ready(self): return
-        for x in self.glossary_tree.selection(): self.glossary_tree.delete(x)
-        self.save_glossary_ui()
+        self.save_glossary_ui(deleted_rows=self.glossary_tree.selection())
 
     # ---------------- global LLM activity ----------------
     def _show_llm_response(self, payload, monitor=False):

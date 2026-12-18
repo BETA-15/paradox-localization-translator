@@ -129,6 +129,7 @@ STRINGS = {
     "u4.load_error": "术语表加载错误",
     "u4.loaded": "已加载 {count} 条术语表条目",
     "u4.save_error": "术语表保存错误",
+    'u4.unreadable_glossary': '无法读取术语表或其元数据，未保存任何内容。',
     "u4.unsupported_save": "此文件格式不受支持，不会覆盖。请另存为其他名称。",
     "u4.saved": "已保存术语表：{path}",
     "u4.source_languages": "原词（英语/中文）",
