@@ -911,3 +911,22 @@ def test_r1411_invalid_at_final_read(manual_and_auto, ui, monkeypatch):
     assert path.read_text() == "{"
     assert ui[1] and ui[1][-1][1] == main.i18n.t("u4.unreadable_glossary")
     assert "Auto" in core.load_json(core.glossary_variants_path(path), {})
+
+
+@pytest.mark.parametrize("replacement", [None, "{", "[]", "null"])
+def test_r1381_edit_after_external_removal_or_damage(manual_and_auto, ui, monkeypatch, replacement):
+    state, path = manual_and_auto
+    if replacement is None:
+        path.rename(path.with_suffix(".aside"))
+    else:
+        path.write_text(replacement)
+    answers = iter(["Manual", "更新"])
+    monkeypatch.setattr(main.simpledialog, "askstring", lambda *a, **kw: next(answers))
+    state.edit_glossary_term()
+    if replacement is None:
+        assert path.is_file()
+        assert core.load_json(path, None) == {"Manual": "更新"}
+        assert not ui[1]
+    else:
+        assert path.read_text() == replacement
+        assert ui[1]

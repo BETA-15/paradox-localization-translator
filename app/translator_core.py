@@ -561,9 +561,18 @@ def save_glossary(path: Path, glossary: dict, *, preserve_raw: bool = True, rena
         save_json(path, glossary)
         return
     with _JSON_SAVE_LOCK:
-        existing_raw = load_json(path, {} if removed is None else None)
-        if removed is not None and not isinstance(existing_raw, dict):
-            return False
+        if removed is None:
+            existing_raw = load_json(path, {})
+        else:
+            try:
+                text, _encoding = decode_text_bytes(path.read_bytes())
+                existing_raw = json.loads(text)
+            except FileNotFoundError:
+                existing_raw = {}
+            except (OSError, ValueError, RecursionError):
+                return False
+            if not isinstance(existing_raw, dict):
+                return False
         if rename and isinstance(existing_raw, dict):
             old, new = rename
             if isinstance(existing_raw.get(old), list):
