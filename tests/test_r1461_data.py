@@ -60,3 +60,32 @@ def test_unicode_inside_value(tmp_path, newline, sep):
     assert value in core.read_localization_text(path)
     assert core.upsert_localization_values(path, {"C": "new"}) == 1
     assert core.parse_localization_file(path)[1] == {"A": value, "B": "edited", "C": "new"}
+
+
+@pytest.mark.parametrize("content", [b"{", b"null", b"[]", b""])
+@pytest.mark.parametrize("chinese", [False, True])
+def test_bad_cache_preserved(tmp_path, content, chinese):
+    cache = tmp_path / "cache.json"
+    cache.write_bytes(content)
+    lang = "simp_chinese" if chinese else "english"
+    source = tmp_path / f"a_l_{lang}.yml"
+    source.write_text(f"l_{lang}:\n")
+    translate = core.run_chinese_basis_translation if chinese else core.run_translation
+    with pytest.raises(ValueError) as error:
+        translate(source, tmp_path / "out", cache_path=cache, auto_qa=False)
+    assert core.i18n.t("u9.cache_unreadable") in str(error.value)
+    assert cache.read_bytes() == content
+
+
+def test_cache_read_error(tmp_path, monkeypatch):
+    cache = tmp_path / "cache.json"
+    assert core.load_cache(cache) == {}
+    core.save_cache(cache, {"a": "b"})
+    assert core.load_cache(cache) == {"a": "b"}
+
+    def fail(path):
+        raise PermissionError()
+
+    monkeypatch.setattr(Path, "read_bytes", fail)
+    with pytest.raises(ValueError):
+        core.load_cache(cache)

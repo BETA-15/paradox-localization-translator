@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（english）。"""
 
 STRINGS = {
+    'u9.cache_unreadable': 'Could not read the translation cache. Operation stopped.',
     'u9.empty_source': 'Empty source skipped. No output was written.',
     "u9.column_translation_match.target": "Match ({target_name} translation mod)",
     "u9.column_translation_weighted.target": "Weighted match ({target_name} translation mod)",

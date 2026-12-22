@@ -467,7 +467,16 @@ def save_json(path: Path, data):
 
 
 def load_cache(path: Path) -> dict:
-    return load_json(path, {})
+    try:
+        text, _ = decode_text_bytes(Path(path).read_bytes())
+        cache = json.loads(text)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(i18n.t("u9.cache_unreadable")) from exc
+    if not isinstance(cache, dict):
+        raise ValueError(i18n.t("u9.cache_unreadable"))
+    return cache
 
 
 def save_cache(path: Path, cache: dict):
@@ -3069,7 +3078,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
         cdir = Path(cache_dir); cdir.mkdir(parents=True, exist_ok=True); cache_file = cdir / CACHE_FILE_NAME
     else:
         cache_file = output_path / CACHE_FILE_NAME
-    cache = load_cache(cache_file) if (resume or cache_file.exists()) else {}
+    cache = load_cache(cache_file)
     current_manifest = build_source_manifest(input_path, None if include_target_files else target_lang)
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
@@ -4631,7 +4640,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     output_path.mkdir(parents=True, exist_ok=True)
     cache_file = Path(cache_path) if cache_path else output_path / "chinese_basis_translate_cache.json"
     cache_file.parent.mkdir(parents=True, exist_ok=True)
-    cache = load_cache(cache_file) if cache_file.exists() else {}
+    cache = load_cache(cache_file)
     current_manifest = build_source_manifest_for_language(input_path, "simp_chinese")
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang

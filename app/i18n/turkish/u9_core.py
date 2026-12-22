@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.cache_unreadable': 'Çeviri önbelleği okunamadığı için işlem durduruldu.',
     'u9.empty_source': 'Boş kaynak dosyası atlandı. Çıktı yazılmadı.',
     'u9.column_translation_match.target': 'Eşleşme ({target_name} çeviri modu)',
     'u9.column_translation_weighted.target': 'Ağırlıklı eşleşme ({target_name} çeviri modu)',

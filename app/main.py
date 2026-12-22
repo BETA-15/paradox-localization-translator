@@ -9611,7 +9611,11 @@ class App(BaseTk):
         if not item:
             return
         cache_path = Path(item["cache"])
-        cache = core.load_cache(cache_path) if cache_path.exists() else {}
+        try:
+            cache = core.load_cache(cache_path)
+        except ValueError as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+            return
         win = tk.Toplevel(self)
         win.title(i18n.t('u5.cache_title', filename=Path(item['input']).name))
         win.geometry("900x600")
@@ -9627,7 +9631,11 @@ class App(BaseTk):
         self._reload_cache_view(text, cache_path)
 
     def _reload_cache_view(self, text_widget, cache_path: Path):
-        cache = core.load_cache(cache_path) if cache_path.exists() else {}
+        try:
+            cache = core.load_cache(cache_path)
+        except ValueError as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+            return
         text_widget.config(state="normal")
         text_widget.delete("1.0", "end")
         text_widget.insert("1.0", json.dumps(cache, ensure_ascii=False, indent=2))
@@ -9645,7 +9653,7 @@ class App(BaseTk):
             imported = core.load_cache(Path(src))
             if not isinstance(imported, dict):
                 raise ValueError(i18n.t('u5.cache_not_dictionary'))
-            dst_path = Path(item["cache"]); dst = core.load_cache(dst_path) if dst_path.exists() else {}
+            dst_path = Path(item["cache"]); dst = core.load_cache(dst_path)
             overwrite = messagebox.askyesno(APP_NAME, i18n.t('u5.confirm_import_cache', count=len(imported)))
             if overwrite:
                 dst.update(imported)

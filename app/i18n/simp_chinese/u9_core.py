@@ -1,6 +1,7 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u9.cache_unreadable': '无法读取翻译缓存，操作已停止。',
     'u9.empty_source': '已跳过空源文件，未写入输出。',
     "u9.column_translation_match.target": "匹配率（{target_name}翻译模组侧）",
     "u9.column_translation_weighted.target": "加权匹配率（{target_name}翻译模组侧）",

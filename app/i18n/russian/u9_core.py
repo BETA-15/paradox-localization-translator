@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（russian）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.cache_unreadable': 'Не удалось прочитать кэш переводов. Операция остановлена.',
     'u9.empty_source': 'Пустой исходный файл пропущен. Результат не записан.',
     "u9.column_translation_match.target": "Доля совпадений со стороны мода перевода на {target_name}",
     "u9.column_translation_weighted.target": 'Взвешенная доля совпадений (со стороны мода перевода на {target_name})',

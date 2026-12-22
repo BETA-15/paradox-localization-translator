@@ -1,6 +1,7 @@
 """Traduction française — notifications du moteur."""
 
 STRINGS = {
+    'u9.cache_unreadable': 'Impossible de lire le cache de traduction. Opération interrompue.',
     'u9.empty_source': 'Source vide ignorée. Aucun fichier écrit.',
     'u9.column_translation_match.target': 'Correspondance (mod de traduction en {target_name})',
     'u9.column_translation_weighted.target': 'Correspondance pondérée (mod de traduction en {target_name})',
