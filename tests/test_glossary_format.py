@@ -652,6 +652,8 @@ def manual_and_auto(ui, tmp_path, monkeypatch):
     for name in ("_glossary_variant_metadata", "_glossary_kind_label", "_refresh_auto_glossary_tree",
                  "_run_glossary_action", "edit_glossary_term", "add_glossary_term"):
         setattr(state, name, getattr(main.App, name).__get__(state))
+    state.glossary_note_var = FakeVar()
+    state.show_selected_glossary_note = main.App.show_selected_glossary_note.__get__(state)
     state.glossary_tree.selection = state.glossary_tree.get_children
     state.load_glossary_ui(silent=True)
     state._refresh_auto_glossary_tree()
@@ -828,6 +830,9 @@ def test_glossary_edit_keeps_selected_row_and_order(manual_and_auto, monkeypatch
     tree.rows = dict(reversed(list(tree.rows.items())))
     selected = next(k for k, row in tree.rows.items() if row[0] == "Manual")
     tree.selection = lambda: (selected,) if selected in tree.rows else ()
+    state.show_selected_glossary_note(tree)
+    if target == "Manual":
+        state.glossary_note_var.set(main.i18n.t("u4.selected_note", source=target, note="old note"))
     expected_rows = [(k, (target, "新訳") if k == selected else row)
                      for k, row in tree.rows.items() if k == selected or row[0] != target]
     answers = iter([target, "新訳"])
@@ -838,6 +843,8 @@ def test_glossary_edit_keeps_selected_row_and_order(manual_and_auto, monkeypatch
     assert core.load_glossary(path) == {**original, target: "新訳"}
     assert list(tree.rows.items()) == expected_rows
     assert tree.selection() == (selected,)
+    assert state.glossary_note_var.get() == main.i18n.t(
+        "u4.selected_note", source=target, note=main.i18n.t("u4.none"))
     assert state._glossary_loaded_path == path.resolve()
 
 

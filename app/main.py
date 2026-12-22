@@ -12720,6 +12720,7 @@ class App(BaseTk):
                     if row!=edited_row and str(tree.item(row,"values")[0])==source:
                         tree.delete(row)
                 tree.item(edited_row,values=manual_term)
+                self.show_selected_glossary_note(tree)
                 self._glossary_loaded_path=p.resolve()
             else:
                 self.load_glossary_ui(silent=True)
