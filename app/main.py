@@ -679,9 +679,9 @@ def _app_container_dir() -> Path:
 def _is_writable_dir(path: Path) -> bool:
     try:
         path.mkdir(parents=True, exist_ok=True)
-        probe = path / ".write_test"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path, prefix=".write_test-") as probe:
+            probe.write(b"ok")
+            probe.flush()
         return True
     except Exception:
         return False

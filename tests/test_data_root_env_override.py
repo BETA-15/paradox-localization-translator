@@ -81,3 +81,11 @@ def test_r1546_copy_failure(tmp_path, monkeypatch):
     assert i18n.t("u9.storage_partial") in str(error.value)
     assert (new / "existing").read_text() == "safe"
     assert (old / "a").read_text() == "original"
+
+
+def test_r1546_probe(tmp_path):
+    probe = tmp_path / ".write_test"
+    probe.write_text("keep")
+    assert main._is_writable_dir(tmp_path)
+    assert list(tmp_path.iterdir()) == [probe]
+    assert probe.read_text() == "keep"
