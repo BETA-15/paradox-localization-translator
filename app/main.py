@@ -3633,7 +3633,7 @@ class App(BaseTk):
         old_root=Path(old_root_raw); new_root=Path(new_root_raw)
         try:
             _save_data_root_preference(new_root); _configure_data_root(new_root); _organize_existing_logs(LOG_ROOT)
-            for i,item in enumerate(self.queue_items):
+            for item in (*self.queue_items, *self.chinese_queue_items):
                 if not isinstance(item,dict): continue
                 for key in ('cache','output','previous_cache'):
                     raw=item.get(key)

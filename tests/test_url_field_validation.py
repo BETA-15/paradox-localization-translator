@@ -720,7 +720,12 @@ def test_data_root_switch_without_copy_does_not_leak_legacy_urls_to_new_root(
         assert state.monitor_url_var.get() == legacy_mon_url
 
         # コピーを辞退して保存先 Y へ切替: メモリ上の不正 URL は既定 URL へ戻される
+        state.chinese_queue_items = [{"cache": str(root_x / "cache"), "output": str(root_x / "out"),
+                                      "previous_cache": str(tmp_path / "external")}]
         main.App._apply_data_root_change(state, str(root_x), str(root_y), False, "", [])
+        assert state.chinese_queue_items == [{"cache": str(root_y.resolve() / "cache"),
+                                              "output": str(root_y.resolve() / "out"),
+                                              "previous_cache": str(tmp_path / "external")}]
         assert main.DATA_ROOT.resolve() == root_y.resolve()
         assert state.url_var.get() == core.default_url_for_provider("OpenAI")
         assert state.monitor_url_var.get() == core.default_url_for_provider("OpenAI")
