@@ -1,6 +1,8 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u9.storage_partial': '存储位置未更改，目标位置可能留有未完成的副本。',
+    'u9.storage_conflict': '目标位置已有同名项，已取消复制。',
     'u9.restore_recovery': '无法撤销恢复。备份位置',
     'u9.invalid_source_rows': '无法解析原文条目，已跳过。请检查文件格式。',
     'u9.cache_unreadable': '无法读取翻译缓存，操作已停止。',

@@ -345,6 +345,16 @@ def test_legacy_migration_and_data_root_relocation_copy_logs_as_0600_without_tou
         assert state.data_root_move_thread is not None
         state.data_root_move_thread.join(timeout=10)
         kind, _payload = events.get(timeout=2)
+        assert kind == "data_root_copy_error"
+        assert reloc_existing.read_text() == "existing 0600 before reloc\n"
+        assert stat.S_IMODE(reloc_existing.stat().st_mode) == 0o600
+        assert not (reloc_target_root / "設定").exists()
+        reloc_target_parent = tmp_path / "empty_parent"
+        reloc_target_root = reloc_target_parent / main.DATA_FOLDER_NAME
+        state.data_root_move_thread = None
+        main.App.change_data_root(state)
+        state.data_root_move_thread.join(timeout=10)
+        kind, _payload = events.get(timeout=2)
         assert kind == "data_root_copy_done"
 
         reloc_dst_log = reloc_target_root / "ログ" / "エラー" / "reloc_0644.log"

@@ -50,3 +50,34 @@ def test_env_override_note_exists_in_every_language():
     for lang in i18n.UI_LANGUAGES:
         text = i18n.strings(lang).get('u5.storage_env_override', '')
         assert "{env}" in text, lang
+
+
+def test_r1546_collision_before_any_copy(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    (old / "first").write_text("first")
+    (old / "second").write_text("old")
+    (new / "second").write_text("new")
+    with pytest.raises(FileExistsError):
+        main._copy_data_root_tree(old, new)
+    assert not (new / "first").exists()
+    assert (new / "second").read_text() == "new"
+
+
+def test_r1546_copy_failure(tmp_path, monkeypatch):
+    old, new = tmp_path / "old", tmp_path / "new"
+    old.mkdir()
+    new.mkdir()
+    (old / "a").write_text("original")
+    (new / "existing").write_text("safe")
+
+    def fail(*args):
+        raise PermissionError()
+
+    monkeypatch.setattr(main.shutil, "copy2", fail)
+    with pytest.raises(OSError) as error:
+        main._copy_data_root_tree(old, new)
+    assert i18n.t("u9.storage_partial") in str(error.value)
+    assert (new / "existing").read_text() == "safe"
+    assert (old / "a").read_text() == "original"

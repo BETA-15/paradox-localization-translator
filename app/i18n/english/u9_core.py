@@ -1,6 +1,8 @@
 """U9 translator_core の見せる文（english）。"""
 
 STRINGS = {
+    'u9.storage_partial': 'Storage location unchanged. Partial copies may remain at the destination.',
+    'u9.storage_conflict': 'An item with the same name exists at the destination. Copy cancelled.',
     'u9.restore_recovery': 'Rollback failed. Recovery files:',
     'u9.invalid_source_rows': 'Skipped because no source entries could be parsed. Check the file format.',
     'u9.cache_unreadable': 'Could not read the translation cache. Operation stopped.',

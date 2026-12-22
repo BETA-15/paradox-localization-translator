@@ -1030,23 +1030,31 @@ def _copy_private_log_file(src, dst):
 
 def _copy_data_root_tree(old_root: Path, new_root: Path):
     """Copy a data root on relocation, keeping copied files under LOG_ROOT at 0o600 on POSIX."""
-    if not _use_posix_private_mode():
-        shutil.copytree(old_root, new_root, dirs_exist_ok=True)
-        return
-    old_root_path = Path(old_root)
-    log_dir_name = LOG_ROOT.name
+    old_root, new_root = Path(old_root), Path(new_root)
+    sources = list(old_root.iterdir())
+    for src in sources:
+        dst = new_root / src.name
+        if os.path.lexists(dst) or src == new_root or src in new_root.parents or old_root == new_root:
+            raise FileExistsError(f"{i18n.t('u9.storage_conflict')} {dst}")
 
-    def _copy_entry(src, dst):
-        try:
-            rel = Path(src).relative_to(old_root_path)
-            is_log = bool(rel.parts) and rel.parts[0] == log_dir_name
-        except ValueError:
-            is_log = False
-        if is_log:
+    def copy_entry(src, dst):
+        # Reserve each destination exclusively, including files created after preflight.
+        with open(dst, "xb"):
+            pass
+        if _use_posix_private_mode() and Path(src).relative_to(old_root).parts[0] == LOG_ROOT.name:
             return _copy_private_log_file(src, dst)
         return shutil.copy2(src, dst)
 
-    shutil.copytree(old_root_path, new_root, dirs_exist_ok=True, copy_function=_copy_entry)
+    try:
+        new_root.mkdir(parents=True, exist_ok=True)
+        for src in sources:
+            dst = new_root / src.name
+            if src.is_dir():
+                shutil.copytree(src, dst, copy_function=copy_entry)
+            else:
+                copy_entry(src, dst)
+    except OSError as exc:
+        raise OSError(f"{i18n.t('u9.storage_partial')} {new_root}: {exc}") from exc
 
 
 def _copy_newer_file(src: Path, dst: Path, *, private_log: bool = False) -> bool:

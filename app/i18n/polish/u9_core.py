@@ -1,6 +1,8 @@
 """U9 translator_core の見せる文（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.storage_partial': 'Nie zmieniono miejsca zapisu. W miejscu docelowym mogą pozostać częściowe kopie.',
+    'u9.storage_conflict': 'W miejscu docelowym istnieje element o tej samej nazwie. Anulowano kopiowanie.',
     'u9.restore_recovery': 'Nie udało się cofnąć przywracania. Kopie zapasowe:',
     'u9.invalid_source_rows': 'Nie udało się odczytać wpisów źródłowych. Pominięto plik. Sprawdź jego format.',
     'u9.cache_unreadable': 'Nie można odczytać pamięci podręcznej tłumaczeń. Przerwano operację.',

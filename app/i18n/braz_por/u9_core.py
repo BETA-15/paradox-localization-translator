@@ -1,6 +1,8 @@
 """U9 translator_core の見せる文（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.storage_partial': 'O local não mudou. Podem restar cópias parciais no destino.',
+    'u9.storage_conflict': 'Já existe um item com o mesmo nome no destino. Cópia cancelada.',
     'u9.restore_recovery': 'Não foi possível desfazer a restauração. Cópias de segurança:',
     'u9.invalid_source_rows': 'Não foi possível ler as entradas de origem. O arquivo foi ignorado. Verifique o formato.',
     'u9.cache_unreadable': 'Não foi possível ler o cache de tradução. Operação interrompida.',

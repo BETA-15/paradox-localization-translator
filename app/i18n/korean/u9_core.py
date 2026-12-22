@@ -1,6 +1,8 @@
 """U9 translator_core 표시 문자열 (korean)."""
 
 STRINGS = {
+    'u9.storage_partial': '저장 위치는 변경되지 않았습니다. 대상에 일부 복사본이 남아 있을 수 있습니다.',
+    'u9.storage_conflict': '대상에 같은 이름의 항목이 있어 복사를 취소했습니다.',
     'u9.restore_recovery': '복원을 되돌리지 못했습니다. 백업 위치',
     'u9.invalid_source_rows': '원문 항목을 읽을 수 없어 건너뛰었습니다. 파일 형식을 확인하세요.',
     'u9.cache_unreadable': '번역 캐시를 읽을 수 없어 작업을 중단했습니다.',

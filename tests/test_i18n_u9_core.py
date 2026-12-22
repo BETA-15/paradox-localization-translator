@@ -12,6 +12,8 @@ import ui_status
 
 SNAPSHOTS = json.loads(r'''
 [
+  ["u9.storage_partial", "保存場所は変更していません。コピー途中のファイルが保存先に残っている可能性があります。", {}],
+  ["u9.storage_conflict", "保存先に同名の項目があります。コピーを中止しました。", {}],
   ["u9.restore_recovery", "復元を元に戻せませんでした。退避先", {}],
   ["u9.invalid_source_rows", "原文の項目を読み取れないため、処理をスキップしました。ファイルの形式を確認してください。", {}],
   ["u9.cache_unreadable", "翻訳キャッシュを読み込めないため、処理を中止しました。", {}],
