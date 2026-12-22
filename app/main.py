@@ -1029,7 +1029,12 @@ def _copy_private_log_file(src, dst):
 def _copy_data_root_tree(old_root: Path, new_root: Path):
     """Copy a data root on relocation, keeping copied files under LOG_ROOT at 0o600 on POSIX."""
     old_root, new_root = Path(old_root), Path(new_root)
-    sources = list(old_root.iterdir())
+    ignored_names = {".ds_store", "thumbs.db", "desktop.ini"}
+
+    def ignore_metadata(_directory, names):
+        return {name for name in names if name.casefold() in ignored_names}
+
+    sources = [src for src in old_root.iterdir() if src.name.casefold() not in ignored_names]
     for src in sources:
         dst = new_root / src.name
         if os.path.lexists(dst) or src == new_root or src in new_root.parents or old_root == new_root:
@@ -1048,7 +1053,7 @@ def _copy_data_root_tree(old_root: Path, new_root: Path):
         for src in sources:
             dst = new_root / src.name
             if src.is_dir():
-                shutil.copytree(src, dst, copy_function=copy_entry)
+                shutil.copytree(src, dst, copy_function=copy_entry, ignore=ignore_metadata)
             else:
                 copy_entry(src, dst)
     except OSError as exc:

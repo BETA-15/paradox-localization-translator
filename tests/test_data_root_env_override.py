@@ -52,17 +52,36 @@ def test_env_override_note_exists_in_every_language():
         assert "{env}" in text, lang
 
 
-def test_r1546_collision_before_any_copy(tmp_path):
+def test_r1546_ignore_os_metadata(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    nested = old / "data" / "nested"
+    nested.mkdir(parents=True)
+    new.mkdir()
+    (new / ".DS_Store").write_bytes(b"keep")
+    for folder in (old, nested):
+        for name in (".DS_Store", "THUMBS.DB", "Desktop.INI"):
+            (folder / name).write_bytes(b"ignore")
+    (nested / ".settings").write_bytes(b"copy")
+    main._copy_data_root_tree(old, new)
+    assert (new / ".DS_Store").read_bytes() == b"keep"
+    assert {p.name for p in new.iterdir()} == {".DS_Store", "data"}
+    copied = new / "data" / "nested"
+    assert [p.name for p in copied.iterdir()] == [".settings"]
+    assert (copied / ".settings").read_bytes() == b"copy"
+
+
+@pytest.mark.parametrize("conflict", ["second", ".settings"])
+def test_r1546_collision_before_any_copy(tmp_path, conflict):
     old, new = tmp_path / "old", tmp_path / "new"
     old.mkdir()
     new.mkdir()
     (old / "first").write_text("first")
-    (old / "second").write_text("old")
-    (new / "second").write_text("new")
+    (old / conflict).write_text("old")
+    (new / conflict).write_text("new")
     with pytest.raises(FileExistsError):
         main._copy_data_root_tree(old, new)
     assert not (new / "first").exists()
-    assert (new / "second").read_text() == "new"
+    assert (new / conflict).read_text() == "new"
 
 
 def test_r1546_copy_failure(tmp_path, monkeypatch):
