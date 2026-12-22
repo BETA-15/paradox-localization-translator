@@ -42,7 +42,7 @@
       },
       {
         "title": "Unübersetzte Zeilen nachholen und Mod-Updates mitgehen",
-        "text": "Greift aus bestehenden Übersetzungsdateien gezielt nur noch unübersetzte Zeilen heraus. Der Übersetzungscache bleibt je Zielsprache getrennt: Nach einem Mod-Update gehen nur geänderte oder neue Zeilen an die KI. Du kannst einzelne Dateien, einen `localisation`-Ordner oder ganze Mods in die Warteschlange legen, pausieren, fortsetzen oder speichern und abbrechen. Es lassen sich allgemeine Anweisungen und eigene Anweisungen pro Warteschlangeneintrag festlegen."
+        "text": "Greift aus bestehenden Übersetzungsdateien gezielt nur noch unübersetzte Zeilen heraus. Der Cache ist nach Zielsprache getrennt. Bei gleichen Einstellungen werden gültige Einträge nach einem Mod-Update wiederverwendet. Wenn du das Modell oder das Glossar wechselst, können auch unveränderte Zeilen erneut an die KI gesendet werden. Du kannst einzelne Dateien, einen `localisation`-Ordner oder ganze Mods in die Warteschlange legen, pausieren, fortsetzen oder speichern und abbrechen. Es lassen sich allgemeine Anweisungen und eigene Anweisungen pro Warteschlangeneintrag festlegen."
       },
       {
         "title": "Vorhandene Übersetzungsmods prüfen und fehlende Zeilen ergänzen",
@@ -150,7 +150,7 @@
       },
       {
         "q": "Wohin wird der Text meines Mods gesendet?",
-        "a": "Bei einem lokalen Modell (Ollama oder LM Studio) verlässt kein Text deinen Rechner. Bei einer Cloud-API werden die zu übersetzenden Zeilen an den gewählten Dienst gesendet und nach dessen Bedingungen verarbeitet. API-Schlüssel werden nie in Einstellungen, Profilen, Protokollen oder Diagnose-ZIPs gespeichert."
+        "a": "Bei einem lokalen Modell (Ollama oder LM Studio) verlässt kein Text deinen Rechner. Bei einer Cloud-API werden die zu übersetzenden Zeilen an den gewählten Dienst gesendet und nach dessen Bedingungen verarbeitet. Je nach Einstellungen werden auch passende Glossarbegriffe mit ihren Übersetzungen, zusätzliche Anweisungen und chinesische Referenztexte übermittelt. API-Schlüssel werden nie in Einstellungen, Profilen, Protokollen oder Diagnose-ZIPs gespeichert."
       },
       {
         "q": "Funktionieren alle Funktionen auch für andere Sprachen als Japanisch (z. B. Deutsch, Koreanisch, Polnisch)?",

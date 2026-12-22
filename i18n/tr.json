@@ -42,7 +42,7 @@
       },
       {
         "title": "Çevrilmeyen satırları onarır ve mod güncellemelerini izler",
-        "text": "Mevcut çeviri dosyalarındaki yalnızca çevrilmemiş satırları bulup yeniden çevirir. Çeviri önbelleği her hedef dil için ayrı tutulur; mod güncellendiğinde yalnızca değişen veya yeni eklenen satırlar yapay zekâya gönderilir. Tek bir dosya, `localisation` klasörü veya modun tamamını kuyruğa ekleyebilir; duraklatma, sürdürme veya kaydedip durdurma kullanabilirsiniz. Hem genel talimatlar hem de kuyruk öğesi başına ek talimatlar yazılabilir."
+        "text": "Mevcut çeviri dosyalarındaki yalnızca çevrilmemiş satırları bulup yeniden çevirir. Her hedef dilin ayrı bir çeviri önbelleği vardır. Mod güncellendiğinde ayarlar aynıysa önbellekteki geçerli çeviriler yeniden kullanılır. Modeli veya sözlüğü değiştirirseniz değişmeyen satırlar da yapay zekâya tekrar gönderilebilir. Tek bir dosya, `localisation` klasörü veya modun tamamını kuyruğa ekleyebilir; duraklatma, sürdürme veya kaydedip durdurma kullanabilirsiniz. Hem genel talimatlar hem de kuyruk öğesi başına ek talimatlar yazılabilir."
       },
       {
         "title": "Mevcut çeviri modlarını tarar ve eksikleri uygular",
@@ -150,7 +150,7 @@
       },
       {
         "q": "Mod metinleri nereye gönderilir?",
-        "a": "Yerel bir modelde (Ollama veya LM Studio) metin bilgisayarınızdan çıkmaz. Bulut API'de çevrilecek satırlar seçtiğiniz hizmete gönderilir ve onun koşullarına göre işlenir. API anahtarları ayarlara, profillere, günlüklere veya tanılama ZIP'ine kaydedilmez."
+        "a": "Yerel bir modelde (Ollama veya LM Studio) metin bilgisayarınızdan çıkmaz. Bulut API'de çevrilecek satırlar seçtiğiniz hizmete gönderilir ve onun koşullarına göre işlenir. Ayarlarınıza bağlı olarak sözlükteki eşleşen terimler ve çevirileri, ek talimatlar ve Çince referans metni de gönderilebilir. API anahtarları ayarlara, profillere, günlüklere veya tanılama ZIP'ine kaydedilmez."
       },
       {
         "q": "Japonca dışındaki dillerde (Türkçe, Korece, Lehçe vb.) tüm özellikler çalışır mı?",

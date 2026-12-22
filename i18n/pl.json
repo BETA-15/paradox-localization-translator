@@ -42,7 +42,7 @@
       },
       {
         "title": "Uzupełnianie nieprzetłumaczonych wierszy i aktualizacje modów",
-        "text": "Wyciąga z istniejących plików tłumaczeń tylko nieprzetłumaczone wiersze i tłumaczy je ponownie. Pamięć podręczna tłumaczeń jest rozdzielona według języka docelowego: po aktualizacji moda do AI trafiają wyłącznie wiersze zmienione lub dodane. Do kolejki dodasz pojedynczy plik, folder `localisation` albo cały mod; działają pauza, wznawianie oraz zapis z przerwaniem pracy. Możesz też wpisać instrukcje ogólne i osobne dla każdej pozycji w kolejce."
+        "text": "Wyciąga z istniejących plików tłumaczeń tylko nieprzetłumaczone wiersze i tłumaczy je ponownie. Każdy język docelowy ma osobną pamięć podręczną. Po aktualizacji moda przy tych samych ustawieniach program ponownie wykorzystuje aktualne tłumaczenia z pamięci podręcznej. Po zmianie modelu lub glosariusza nawet niezmienione wiersze mogą ponownie trafić do AI. Do kolejki dodasz pojedynczy plik, folder `localisation` albo cały mod; działają pauza, wznawianie oraz zapis z przerwaniem pracy. Możesz też wpisać instrukcje ogólne i osobne dla każdej pozycji w kolejce."
       },
       {
         "title": "Sprawdzanie istniejących modów z tłumaczeniem i dopisywanie braków",
@@ -150,7 +150,7 @@
       },
       {
         "q": "Dokąd wysyłany jest tekst mojego moda?",
-        "a": "Przy modelu lokalnym (Ollama lub LM Studio) tekst nie opuszcza Twojego komputera. Przy API w chmurze tłumaczone wiersze są wysyłane do wybranej usługi i przetwarzane według jej regulaminu. Klucze API nie zapisują się w ustawieniach, profilach, dziennikach ani ZIP-ach diagnostycznych."
+        "a": "Przy modelu lokalnym (Ollama lub LM Studio) tekst nie opuszcza Twojego komputera. Przy API w chmurze tłumaczone wiersze są wysyłane do wybranej usługi i przetwarzane według jej regulaminu. W zależności od ustawień program może też wysłać pasujące terminy z glosariusza wraz z tłumaczeniami, dodatkowe instrukcje i chiński tekst pomocniczy. Klucze API nie zapisują się w ustawieniach, profilach, dziennikach ani ZIP-ach diagnostycznych."
       },
       {
         "q": "Czy wszystkie funkcje działają dla języków innych niż japoński (np. polskiego lub koreańskiego)?",

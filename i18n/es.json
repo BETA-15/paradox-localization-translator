@@ -42,7 +42,7 @@
       },
       {
         "title": "Repara líneas sin traducir y sigue las actualizaciones del mod",
-        "text": "Extrae solo las líneas que quedaron sin traducir en archivos existentes y las vuelve a traducir. La caché se guarda separada por cada idioma de destino: cuando el mod se actualiza, solo se envían a la IA las líneas nuevas o modificadas. Puedes añadir a la cola un archivo, una carpeta `localisation` o un mod entero, pausar, reanudar o guardar para detener. Admite instrucciones generales e instrucciones adicionales por elemento de la cola."
+        "text": "Extrae solo las líneas que quedaron sin traducir en archivos existentes y las vuelve a traducir. Cada idioma de destino tiene su propia caché. Al actualizar el mod con los mismos ajustes, se reutilizan las traducciones válidas de la caché. Si cambias el modelo o el glosario, pueden volver a enviarse a la IA incluso líneas sin cambios. Puedes añadir a la cola un archivo, una carpeta `localisation` o un mod entero, pausar, reanudar o guardar para detener. Admite instrucciones generales e instrucciones adicionales por elemento de la cola."
       },
       {
         "title": "Comprueba mods de traducción existentes y añade lo que falta",
@@ -150,7 +150,7 @@
       },
       {
         "q": "¿Adónde se envía el texto de mi mod?",
-        "a": "Con un modelo local (Ollama o LM Studio), el texto nunca sale de tu ordenador. Con una API en la nube, las líneas a traducir se envían al servicio elegido y se rigen por sus condiciones. Las claves API no se guardan en ajustes, perfiles, registros ni en el ZIP de diagnóstico."
+        "a": "Con un modelo local (Ollama o LM Studio), el texto nunca sale de tu ordenador. Con una API en la nube, las líneas a traducir se envían al servicio elegido y se rigen por sus condiciones. Según tus ajustes, también pueden enviarse los términos pertinentes del glosario con sus traducciones, instrucciones adicionales y texto de referencia en chino. Las claves API no se guardan en ajustes, perfiles, registros ni en el ZIP de diagnóstico."
       },
       {
         "q": "¿Funcionan todas las funciones en idiomas distintos del japonés (español, coreano, polaco, etc.)?",

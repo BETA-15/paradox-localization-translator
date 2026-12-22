@@ -42,7 +42,7 @@
       },
       {
         "title": "Repair untranslated lines and follow mod updates",
-        "text": "Pulls only the untranslated lines from existing localization files and translates them. Translation caches are kept separately per target language, so when a mod updates, only new or changed lines are sent to the AI. Add a single file, a `localisation` folder, or an entire mod to the queue. You can pause, resume, or save and stop between runs, and set both global instructions and per-item instructions in the queue."
+        "text": "Pulls only the untranslated lines from existing localization files and translates them. Each target language has its own cache. After a mod update, valid cached translations are reused with the same settings. Changing the model or glossary may send unchanged lines to the AI again. Add a single file, a `localisation` folder, or an entire mod to the queue. You can pause, resume, or save and stop between runs, and set both global instructions and per-item instructions in the queue."
       },
       {
         "title": "Check existing translation mods and write missing lines",
@@ -150,7 +150,7 @@
       },
       {
         "q": "Where is my mod's text sent?",
-        "a": "With a local model (Ollama or LM Studio), your text never leaves your computer. With a cloud API, the lines being translated are sent to the service you chose and handled under its terms. API keys are not saved to settings, profiles, logs, or diagnostic ZIPs."
+        "a": "With a local model (Ollama or LM Studio), your text never leaves your computer. With a cloud API, the lines being translated are sent to the service you chose and handled under its terms. Depending on your settings, the app may also send matching glossary terms and their translations, extra instructions, and Chinese reference text. API keys are not saved to settings, profiles, logs, or diagnostic ZIPs."
       },
       {
         "q": "Do all features work for languages other than Japanese (such as Korean or Polish)?",

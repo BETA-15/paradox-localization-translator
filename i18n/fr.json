@@ -42,7 +42,7 @@
       },
       {
         "title": "Reprise des lignes non traduites et suivi des mises à jour",
-        "text": "L’outil récupère uniquement les lignes encore non traduites dans les fichiers existants pour les traduire. Le cache est conservé séparément pour chaque langue cible : quand un mod est mis à jour, seules les lignes ajoutées ou modifiées sont envoyées à l’IA. Vous pouvez mettre en file un fichier, un dossier `localisation` ou un mod entier, mettre en pause, reprendre, ou enregistrer pour arrêter. Il est possible d’ajouter des consignes générales et des consignes propres à chaque élément de la file."
+        "text": "L’outil récupère uniquement les lignes encore non traduites dans les fichiers existants pour les traduire. Chaque langue cible a son propre cache. Après une mise à jour du mod, les traductions en cache encore valides sont réutilisées si les paramètres restent identiques. Si vous changez de modèle ou modifiez le glossaire, même les lignes inchangées peuvent être renvoyées à l’IA. Vous pouvez mettre en file un fichier, un dossier `localisation` ou un mod entier, mettre en pause, reprendre, ou enregistrer pour arrêter. Il est possible d’ajouter des consignes générales et des consignes propres à chaque élément de la file."
       },
       {
         "title": "Détection des mods de traduction existants et ajout des lignes manquantes",
@@ -150,7 +150,7 @@
       },
       {
         "q": "Où le texte de mon mod est-il envoyé ?",
-        "a": "Avec un modèle local (Ollama ou LM Studio), le texte ne quitte pas votre ordinateur. Avec une API cloud, les lignes à traduire sont envoyées au service choisi et traitées selon ses conditions. Les clés API ne sont enregistrées ni dans les paramètres, ni dans les profils, les journaux ou le ZIP de diagnostic."
+        "a": "Avec un modèle local (Ollama ou LM Studio), le texte ne quitte pas votre ordinateur. Avec une API cloud, les lignes à traduire sont envoyées au service choisi et traitées selon ses conditions. Selon vos paramètres, l’outil peut aussi envoyer les termes pertinents du glossaire et leurs traductions, des consignes supplémentaires et du texte de référence en chinois. Les clés API ne sont enregistrées ni dans les paramètres, ni dans les profils, les journaux ou le ZIP de diagnostic."
       },
       {
         "q": "Toutes les fonctions marchent-elles pour les langues autres que le japonais (français, coréen, polonais, etc.) ?",

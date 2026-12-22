@@ -42,7 +42,7 @@
       },
       {
         "title": "Repara linhas sem tradução e acompanha atualizações do mod",
-        "text": "Seleciona apenas as linhas que ficaram sem tradução em arquivos existentes e traduz só essas. O cache de tradução fica separado por idioma de destino: quando o mod recebe atualização, apenas as linhas novas ou alteradas vão para a IA. Você pode colocar na fila um arquivo, uma pasta `localisation` ou o mod inteiro, além de pausar, retomar ou salvar e parar. Também aceita instruções gerais e instruções extras por item da fila."
+        "text": "Seleciona apenas as linhas que ficaram sem tradução em arquivos existentes e traduz só essas. Cada idioma de destino tem seu próprio cache. Após uma atualização do mod, as traduções válidas do cache são reutilizadas se as configurações forem as mesmas. Se você mudar o modelo ou o glossário, até linhas sem alterações podem ser enviadas novamente à IA. Você pode colocar na fila um arquivo, uma pasta `localisation` ou o mod inteiro, além de pausar, retomar ou salvar e parar. Também aceita instruções gerais e instruções extras por item da fila."
       },
       {
         "title": "Verifica mods de tradução existentes e aplica diferenças",
@@ -150,7 +150,7 @@
       },
       {
         "q": "Para onde o texto do meu mod é enviado?",
-        "a": "Com um modelo local (Ollama ou LM Studio), o texto não sai do seu computador. Com uma API na nuvem, as linhas traduzidas são enviadas ao serviço escolhido e seguem os termos dele. Chaves de API não são salvas em configurações, perfis, logs ou ZIPs de diagnóstico."
+        "a": "Com um modelo local (Ollama ou LM Studio), o texto não sai do seu computador. Com uma API na nuvem, as linhas a traduzir são enviadas ao serviço escolhido e seguem os termos dele. Dependendo das configurações, o aplicativo também pode enviar os termos correspondentes do glossário e suas traduções, instruções adicionais e texto de referência em chinês. Chaves de API não são salvas em configurações, perfis, logs ou ZIPs de diagnóstico."
       },
       {
         "q": "Todos os recursos funcionam em outros idiomas além do japonês (como português, coreano ou polonês)?",
