@@ -426,11 +426,11 @@ def _replace_translation(path: Path, *, text=None, backup=None):
                     shutil.copyfileobj(source, stream)
             else:
                 stream.write(text)
+        if path.exists() and not os.access(path, os.W_OK):
+            raise PermissionError(str(path))
         if backup is not None:
             shutil.copystat(backup, temp)
         elif path.exists():
-            if not os.access(path, os.W_OK):
-                raise PermissionError(str(path))
             shutil.copymode(path, temp)
         temp.replace(path)
     finally:

@@ -315,3 +315,20 @@ def test_r1546_unreadable_patch(tmp_path, monkeypatch):
     main.App._merge_missing_only_output(_state(), item, loc, mod, False, False)
     assert "# keep\nunknown\n" in main.core.read_localization_text(patch)
     assert _entries(patch)["b"] == "added"
+
+
+def test_r1546_refused_replace(tmp_path, monkeypatch):
+    import pytest
+    dst = tmp_path / "existing.yml"
+    dst.write_bytes(b"original")
+
+    def reject(*args):
+        raise PermissionError()
+
+    monkeypatch.setattr(Path, "replace", reject)
+    for lang in ("japanese", "english"):
+        src = tmp_path / f"a_l_{lang}.yml"
+        src.write_text(f'l_{lang}:\n a: "added"\n')
+        with pytest.raises(PermissionError):
+            main._copy_target_output(src, dst, lang, set())
+        assert dst.read_bytes() == b"original"

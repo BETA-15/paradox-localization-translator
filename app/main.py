@@ -228,7 +228,7 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root):
 
 def _copy_target_output(src, dst, target_lang, existing_keys, replaceable_files=None):
     if target_lang == core.DEFAULT_TARGET_LANG:
-        shutil.copy2(src, dst)
+        core._replace_translation(dst, backup=src)
         return True
     language, entries, _ = core.parse_localization_file(src)
     if language != target_lang:
@@ -245,7 +245,7 @@ def _copy_target_output(src, dst, target_lang, existing_keys, replaceable_files=
         text += "\n"
     for key, value in missing.items():
         text += f' {key}: "{core.escape_localization_value(value)}"\n'
-    dst.write_text("\ufeff" + text.lstrip("\ufeff"), encoding="utf-8")
+    core._replace_translation(dst, text="\ufeff" + text.lstrip("\ufeff"))
     existing_keys.update(missing)
     return True
 
@@ -4914,7 +4914,7 @@ class App(BaseTk):
             manifest["target_lang"] = target_lang
         if backup_kind_id and target_lang and target_lang != core.DEFAULT_TARGET_LANG:
             manifest["backup_kind_id"] = backup_kind_id
-        (root / 'backup_manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
+        core.save_json(root / 'backup_manifest.json', manifest)
         return root, manifest
 
     def _build_backup_restore_tab(self):
@@ -7959,7 +7959,7 @@ class App(BaseTk):
                             rel = Path(target.name)
                         bdst = backup_root / rel
                         bdst.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(target, bdst); backed.add(target)
+                        core._replace_translation(bdst, backup=target); backed.add(target)
                     if core.update_localization_value(target, key, value):
                         updated += 1
                 else:
@@ -7973,7 +7973,7 @@ class App(BaseTk):
                             rel = Path(patch_file.name)
                         bdst = backup_root / rel
                         bdst.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(patch_file, bdst); backed.add(patch_file)
+                        core._replace_translation(bdst, backup=patch_file); backed.add(patch_file)
                 core.upsert_localization_values(patch_file, added_values, target_lang)
             source_mod_root = Path(item.get("mod_root", ""))
             validation_text = i18n.t('u1.validation_unknown')
@@ -8269,7 +8269,7 @@ class App(BaseTk):
                 if target not in backed and target.exists():
                     rel=target.relative_to(ext_root)
                     bdst=backup_root / rel; bdst.parent.mkdir(parents=True,exist_ok=True)
-                    shutil.copy2(target,bdst); backed.add(target)
+                    core._replace_translation(bdst, backup=target); backed.add(target)
                 if core.update_localization_value(target, key, value):
                     updated += 1
             missing = [(k,v) for k,v in patch_values.items() if k not in existing_key_file]
@@ -8277,7 +8277,7 @@ class App(BaseTk):
                 if patch_file.exists() and patch_file not in backed:
                     rel=patch_file.relative_to(ext_root)
                     bdst=backup_root / rel; bdst.parent.mkdir(parents=True,exist_ok=True)
-                    shutil.copy2(patch_file,bdst); backed.add(patch_file)
+                    core._replace_translation(bdst, backup=patch_file); backed.add(patch_file)
                 patch_file.parent.mkdir(parents=True,exist_ok=True)
                 if patch_file.exists():
                     text=core.read_localization_text(patch_file)
@@ -8288,7 +8288,7 @@ class App(BaseTk):
                     escaped_value = core.escape_localization_value(value)
                     text += f' {key}: "{escaped_value}"\n'
                     added += 1
-                patch_file.write_text("\ufeff"+text.lstrip("\ufeff"),encoding="utf-8")
+                core._replace_translation(patch_file, text="\ufeff"+text.lstrip("\ufeff"))
             _, source_mod_root = self._infer_mod_target_for_item(item)
             validation_text = i18n.t('u6.post_overwrite_check_cannot_identify_assessment')
             validation_warning = False
@@ -8361,7 +8361,7 @@ class App(BaseTk):
                     if target_lang == core.DEFAULT_TARGET_LANG:
                         bdst=backup_root / rel
                         bdst.parent.mkdir(parents=True,exist_ok=True)
-                        shutil.copy2(dst,bdst)
+                        core._replace_translation(bdst, backup=dst)
                     backed += 1
                 dst.parent.mkdir(parents=True,exist_ok=True)
                 copied += int(_copy_target_output(src, dst, target_lang, existing_keys, replaceable_files))
