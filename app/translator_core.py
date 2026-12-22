@@ -4432,6 +4432,26 @@ def glossary_notation_rules_path(glossary_path: Path) -> Path:
     return glossary_path.with_name(glossary_path.stem + "_notation_rules.json")
 
 
+def _read_import_sidecar(path):
+    try:
+        text, _ = decode_text_bytes(path.read_bytes())
+        data = json.loads(text)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError(i18n.t("u4.unreadable_glossary")) from exc
+    if not isinstance(data, dict):
+        raise ValueError(i18n.t("u4.unreadable_glossary"))
+    return data
+
+
+def _import_variants(path):
+    variants = _read_import_sidecar(glossary_variants_path(path))
+    if any(not isinstance(row, dict) for row in variants.values()):
+        raise ValueError(i18n.t("u9.invalid_terms_sidecar"))
+    return variants
+
+
 def save_paratranz_import(glossary_path, classified, mode) -> dict:
     if mode not in ("merge", "replace"):
         raise ValueError(i18n.t('u9.import_mode_required'))
@@ -4442,9 +4462,7 @@ def save_paratranz_import(glossary_path, classified, mode) -> dict:
             raise ValueError(problem + i18n.t('u9.unsupported_overwrite'))
         existing = load_glossary(glossary_path)
         glossary = dict(existing) if mode == "merge" else {}
-        metadata = load_json(glossary_variants_path(glossary_path), {})
-        if not isinstance(metadata, dict):
-            raise ValueError(i18n.t('u9.invalid_terms_sidecar'))
+        metadata = _import_variants(glossary_path)
         if mode == "replace":
             metadata = {source: value for source, value in metadata.items() if source in classified["terms"]}
         added, updated, conflicts = [], [], []
@@ -4460,9 +4478,11 @@ def save_paratranz_import(glossary_path, classified, mode) -> dict:
             previous = metadata.get(source, {})
             metadata[source] = {**(previous if isinstance(previous, dict) else {}), **classified["meta"][source]}
         rules_path = glossary_notation_rules_path(glossary_path)
-        notation = load_json(rules_path, {}) if mode == "merge" else {}
-        if not isinstance(notation, dict) or any(not isinstance(notation.get(key, []), list) for key in ("rules", "note_rules")):
+        notation = _read_import_sidecar(rules_path)
+        if any(not isinstance(notation.get(key, []), list) for key in ("rules", "note_rules")):
             raise ValueError(i18n.t('u9.invalid_rules_sidecar'))
+        if mode == "replace":
+            notation = {}
         for key in ("rules", "note_rules"):
             entries = list(notation.get(key, []))
             for entry in classified[key]:
@@ -4481,9 +4501,7 @@ def save_auto_glossary_candidates(glossary_path: Path, candidates: List[dict], p
     """Merge generated terminology into the normal glossary and save variant metadata."""
     glossary_path = Path(glossary_path)
     glossary = load_glossary(glossary_path) if preserve_existing else {}
-    variants = load_json(glossary_variants_path(glossary_path), {})
-    if not isinstance(variants, dict):
-        variants = {}
+    variants = _import_variants(glossary_path)
     added = 0
     conflicts = 0
     term_kind_counts = {"proper": 0, "term": 0, "phrase": 0}

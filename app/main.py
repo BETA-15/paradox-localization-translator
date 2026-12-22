@@ -12442,7 +12442,11 @@ class App(BaseTk):
         if core.glossary_file_problem(path):
             _show_unsupported_glossary_save()
             return
-        result=core.save_auto_glossary_candidates(path,candidates,preserve_existing=True)
+        try:
+            result=core.save_auto_glossary_candidates(path,candidates,preserve_existing=True)
+        except (ValueError, OSError) as exc:
+            messagebox.showerror(i18n.t('u4.save_error'),str(exc))
+            return
         self.load_glossary_ui(silent=True)
         if hasattr(self,"_refresh_auto_glossary_tree"): self._refresh_auto_glossary_tree()
         self.auto_glossary_status_var.set(i18n.t('u4.import_result', label=label, added=result.get('added',0), total=result.get('total',0)))

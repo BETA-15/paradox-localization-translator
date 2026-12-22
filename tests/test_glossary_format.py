@@ -966,3 +966,21 @@ def test_r1520_parent_and_cancel(manual_and_auto, monkeypatch, method, cancel):
         assert saved[0]["New"]["label"] == ""
     else:
         assert not saved and not state.model_profiles
+
+
+@pytest.mark.parametrize("mode", ["auto", "merge", "replace"])
+@pytest.mark.parametrize("damage", ["{", "[]", "null"])
+def test_r1546_bad_import_sidecars(tmp_path, mode, damage):
+    path = tmp_path / "terms.json"
+    variants = core.glossary_variants_path(path)
+    rules = core.glossary_notation_rules_path(path)
+    for bad in ([variants] if mode == "auto" else [variants, rules]):
+        for file in (path, variants, rules):
+            file.write_text(damage if file == bad else "{ }")
+        before = [file.read_bytes() for file in (path, variants, rules)]
+        with pytest.raises(ValueError):
+            if mode == "auto":
+                core.save_auto_glossary_candidates(path, [])
+            else:
+                core.save_paratranz_import(path, core.classify_paratranz_glossary([]), mode)
+        assert [file.read_bytes() for file in (path, variants, rules)] == before
