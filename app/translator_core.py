@@ -20,6 +20,7 @@ from functools import lru_cache
 import json
 import math
 import os
+import uuid
 import re
 import shutil
 import sys
@@ -410,6 +411,29 @@ def load_json(path: Path, default):
         return json.loads(text)
     except Exception:
         return default
+
+
+def _replace_translation(path: Path, *, text=None, backup=None):
+    """Finish writing beside the destination before replacing it."""
+    path = Path(path).resolve()
+    temp = path.with_name(f".plt-{uuid.uuid4().hex}.tmp")
+    stream = temp.open("xb" if backup is not None else "x", encoding=None if backup is not None else "utf-8")
+    try:
+        with stream:
+            if backup is not None:
+                with Path(backup).open("rb") as source:
+                    shutil.copyfileobj(source, stream)
+            else:
+                stream.write(text)
+        if backup is not None:
+            shutil.copystat(backup, temp)
+        elif path.exists():
+            if not os.access(path, os.W_OK):
+                raise PermissionError(str(path))
+            shutil.copymode(path, temp)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def save_json(path: Path, data):
@@ -3003,7 +3027,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         escaped_translated = escape_localization_value(translated)
         out_lines.append(f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped_translated}"{m.group("trailing") or ""}')
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("\ufeff" + "\n".join(out_lines) + "\n", encoding="utf-8")
+    _replace_translation(out_path, text="\ufeff" + "\n".join(out_lines) + "\n")
     failed_jobs = [
         {
             "key": j["key"],
@@ -3793,7 +3817,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
     rolled_back = False
     if repaired_keys and len(final_errors) >= len(initial_errors) and backup_path and backup_path.exists():
         notify("rollback",final_errors=len(final_errors),initial_errors=len(initial_errors))
-        shutil.copy2(backup_path, target_path)
+        _replace_translation(target_path, backup=backup_path)
         rolled_back = True
         events.append({"pass": attempts, "key": "", "issue_type": "file",
                        "action": "rollback", "result": "restored",
@@ -3889,7 +3913,7 @@ def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
                 raise FileNotFoundError(i18n.t('u9.source_file_missing', source_path=source))
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(f"\ufeffl_{pair_target}:\n", encoding="utf-8")
+                _replace_translation(target, text=f"\ufeffl_{pair_target}:\n")
                 created_target = True
             result = qa_file_with_auto_repair(
                 target, source, source_lang=source_lang,
@@ -4544,7 +4568,7 @@ def update_localization_value(path: Path, key: str, new_value: str) -> bool:
         else:
             out.append(line)
     if changed:
-        Path(path).write_text("\ufeff" + "\n".join(out) + "\n", encoding="utf-8")
+        _replace_translation(Path(path), text="\ufeff" + "\n".join(out) + "\n")
     return changed
 
 
@@ -4857,7 +4881,7 @@ def upsert_localization_values(path: Path, values: Dict[str, str], target_lang: 
             escaped = escape_localization_value(val)
             out.append(f' {key}: "{escaped}"')
             changed += 1
-    path.write_text("\ufeff" + "\n".join(out) + "\n", encoding="utf-8")
+    _replace_translation(path, text="\ufeff" + "\n".join(out) + "\n")
     return changed
 
 # ---------------------------------------------------------------------------
