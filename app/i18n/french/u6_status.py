@@ -115,7 +115,7 @@ STRINGS = {
     'u6.multi_mod_translations_use_a_separate': '  • Les traductions combinées de plusieurs mods utilisent un seuil distinct : au moins 200 correspondances pour chacun d’au moins deux mods d’origine et au moins 70 % de couverture par l’union des clés effectives du candidat',
     'u6.structure_scores_names_and_dependencies_are': '  • Les scores de structure, noms et dependencies servent uniquement à classer après validation des liens par les données réelles',
     'u6.manual_translation_mod_source_mod_source': '  • La classification manuelle des mods de traduction en {target_name} / mods d’origine ordinaires et leurs sources prévaut sur l’évaluation automatique',
-    'u6.legacy_japanese_translations_in_l_english': '  • Les anciennes traductions en {target_name} contenant du japonais dans l_english et les formats de mods de traduction en {target_name} sans source identifiée donnent uniquement des avertissements',
+    'u6.legacy_japanese_translations_in_l_english': '  • Les anciennes traductions contenant du japonais dans l_english et les formats de mods de traduction en {target_name} sans source identifiée donnent uniquement des avertissements',
     'u6.identical_relative_localization_paths_in_effective': '  • Les chemins relatifs localization identiques dans les mods effectifs chargés ensuite sont enregistrés séparément comme conflits d’écrasement de fichiers',
     'u6.the_same_path_translation_related_names': '  • Même chemin, noms/tags de type Translation et au moins une clé commune : ancienne traduction candidate en {target_name}',
     'u6.the_audit_also_compares_current_japanese': '  • Le journal d’audit compare aussi les mods actuels en {target_name} exclus par leur classification initiale',

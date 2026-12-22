@@ -115,7 +115,7 @@ STRINGS = {
     'u6.multi_mod_translations_use_a_separate': '  ・総合和訳は2つ以上の元Modで各200件以上、候補有効キー和集合率70%以上を別ゲートとして使用',
     'u6.structure_scores_names_and_dependencies_are': '  ・構成点・名前・dependenciesは実データ関係ゲート通過後の順位付けだけに使用',
     'u6.manual_translation_mod_source_mod_source': '  ・手動の{target_name}化Mod / 通常Mod / 対応元指定は自動判定より優先',
-    'u6.legacy_japanese_translations_in_l_english': '  ・l_english内に日本語文を収録する旧式{target_name}化と、対応元未特定の{target_name}化Mod形式は警告のみ表示',
+    'u6.legacy_japanese_translations_in_l_english': '  ・l_english内に日本語文を収録する旧式の日本語化と、対応元未特定の{target_name}化Mod形式は警告のみ表示',
     'u6.identical_relative_localization_paths_in_effective': '  ・有効な後順位Modに同一localization相対パスがある場合、ファイル単位の上書き競合として別途記録',
     'u6.the_same_path_translation_related_names': '  ・同一パス、Translation系名前・タグ、1件以上の共通キーが揃う場合は旧版{target_name}化候補として提示',
     'u6.the_audit_also_compares_current_japanese': '  ・監査ログでは、初回分類で候補外になった現在の{target_name}Modも比較対象として表示',

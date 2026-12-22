@@ -109,7 +109,7 @@ STRINGS = {
     "u1.translation_target": "翻訳先: {target_name}（{glossary}）",
     "u1.processing_result": "処理結果: {mod} / ファイル {processed} / LLMジョブ {jobs} / 失敗 {failed} / スキップ {skipped} / 警告 {warnings}",
     "u1.spaces_removed": "半角スペース除去: {count}個",
-    "u1.auto_qa_result": "自動QA・修正: error {errors} / warning {warnings} / notice {notices} / 修正 {repaired}",
+    "u1.auto_qa_result": "自動QA・修正: エラー {errors} / 警告 {warnings} / お知らせ {notices} / 修正 {repaired}",
     "u1.qa_report": "QA修正ログ: {path}",
     "u1.qa_backup": "QA修復前バックアップ: {path}",
     "u1.encoding_repaired": "自動修復: {mod} / 文字コード {count}ファイル",

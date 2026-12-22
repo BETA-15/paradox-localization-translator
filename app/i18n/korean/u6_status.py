@@ -115,7 +115,7 @@ STRINGS = {
     'u6.multi_mod_translations_use_a_separate': '  • 여러 모드의 통합 번역은 원본 모드 2개 이상에서 각각 200개 이상 일치하고 후보 유효 키의 합집합 포함률이 70% 이상인지 별도로 판정',
     'u6.structure_scores_names_and_dependencies_are': '  • 구조 점수·이름·dependencies는 실제 데이터 관계 기준 통과 후 순위 결정에만 사용',
     'u6.manual_translation_mod_source_mod_source': '  • 수동 {target_name} 번역 모드 / 원본 모드 / 원본 연결 지정은 자동 판정보다 우선',
-    'u6.legacy_japanese_translations_in_l_english': '  • l_english에 일본어 문장을 넣는 구형 {target_name} 번역과 원본을 찾지 못한 {target_name} 번역 모드 형식은 경고만 표시',
+    'u6.legacy_japanese_translations_in_l_english': '  • l_english에 일본어 문장을 넣는 구형 일본어 번역과 원본을 찾지 못한 {target_name} 번역 모드 형식은 경고만 표시',
     'u6.identical_relative_localization_paths_in_effective': '  • 활성화된 후순위 모드에 같은 localization 상대 경로가 있으면 파일 단위 덮어쓰기 충돌로 별도 기록',
     'u6.the_same_path_translation_related_names': '  • 같은 경로, Translation 관련 이름·태그, 공통 키 1개 이상이 있으면 {target_name} 구버전 번역 후보로 표시',
     'u6.the_audit_also_compares_current_japanese': '  • 감사 로그에서는 초기 분류에서 후보에서 제외된 현재 {target_name} 모드도 비교 대상으로 표시',

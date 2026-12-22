@@ -115,7 +115,7 @@ STRINGS = {
     "u6.multi_mod_translations_use_a_separate": '  ・综合翻译使用单独门槛：至少两个原模组各有至少 200 个匹配键，且候选有效键的并集覆盖率至少 70%。',
     "u6.structure_scores_names_and_dependencies_are": "  ・结构分数、名称及 dependencies 仅用于通过实际数据关联门槛后的排序。",
     "u6.manual_translation_mod_source_mod_source": "  ・手动指定的{target_name}翻译模组 / 常规模组 / 对应原模组优先于自动判断。",
-    "u6.legacy_japanese_translations_in_l_english": "  ・对于在 l_english 中收录日语文本的旧式{target_name}翻译，以及未确定对应原模组的{target_name}翻译模组形式，仅显示警告。",
+    "u6.legacy_japanese_translations_in_l_english": "  ・对于在 l_english 中收录日语文本的旧式日语翻译，以及未确定对应原模组的{target_name}翻译模组形式，仅显示警告。",
     "u6.identical_relative_localization_paths_in_effective": "  ・有效的后加载模组中存在相同 localization 相对路径时，另行记录为文件级覆盖冲突。",
     "u6.the_same_path_translation_related_names": "  ・相同路径、Translation 类名称 / 标签及至少一个共有键均满足时，显示为旧版翻译候选（{target_name}）。",
     "u6.the_audit_also_compares_current_japanese": "  ・审计也包含初始分类时被排除的现有{target_name}模组。",
