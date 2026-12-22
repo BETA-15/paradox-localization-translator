@@ -8843,9 +8843,9 @@ class App(BaseTk):
         safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
         if not ok:
             return False
-        name=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_name'))
+        name=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_name'),parent=self)
         if not name: return False
-        label=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_purpose'),initialvalue=self.model_profiles.get(name,{}).get("label","")) or ""
+        label=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_purpose'),initialvalue=self.model_profiles.get(name,{}).get("label",""),parent=self) or ""
         safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
         if not ok:
             return False
@@ -12731,9 +12731,9 @@ class App(BaseTk):
         self.progress_text.set(i18n.t('u4.saved', path=p))
 
     def add_glossary_term(self):
-        src=simpledialog.askstring(i18n.t('u4.add_term'),i18n.t('u4.source_languages'))
+        src=simpledialog.askstring(i18n.t('u4.add_term'),i18n.t('u4.source_languages'),parent=self)
         if not src: return
-        dst=simpledialog.askstring(i18n.t('u4.add_term'),i18n.t('u4.fixed_translation', source=src, target_name=i18n.t("lang." + _glossary_language(self))))
+        dst=simpledialog.askstring(i18n.t('u4.add_term'),i18n.t('u4.fixed_translation', source=src, target_name=i18n.t("lang." + _glossary_language(self))),parent=self)
         if dst:
             # 手動追加した語は自動分類メタデータから外し、左側へ表示する。
             if not _glossary_table_ready(self,adding=True): return
@@ -12744,9 +12744,9 @@ class App(BaseTk):
         sel=self.glossary_tree.selection()
         if not sel: return
         src,dst=self.glossary_tree.item(sel[0],"values")
-        nsrc=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t('u4.source'),initialvalue=src)
+        nsrc=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t('u4.source'),initialvalue=src,parent=self)
         if not nsrc: return
-        ndst=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t("lang." + _glossary_language(self)),initialvalue=dst)
+        ndst=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t("lang." + _glossary_language(self)),initialvalue=dst,parent=self)
         if ndst is None: return
         if nsrc!=src:
             old=core.load_glossary(_selected_glossary_path(self)).get(nsrc)

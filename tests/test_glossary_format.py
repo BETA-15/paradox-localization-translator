@@ -937,3 +937,32 @@ def test_r1381_edit_after_external_removal_or_damage(manual_and_auto, ui, monkey
     else:
         assert path.read_text() == replacement
         assert ui[1]
+
+
+@pytest.mark.parametrize("method", ["add_glossary_term", "edit_glossary_term", "save_current_profile"])
+@pytest.mark.parametrize("cancel", [1, 2])
+def test_r1520_parent_and_cancel(manual_and_auto, monkeypatch, method, cancel):
+    state, path = manual_and_auto
+    before = path.read_bytes()
+    state.model_profiles = {}
+    saved = []
+    for name in ("provider", "model", "batch", "workers", "preset", "profile"):
+        setattr(state, name + "_var", FakeVar())
+    state.refresh_profiles_ui = lambda: None
+    monkeypatch.setattr(main, "_validate_endpoint_url_field", lambda *a, **kw: ("url", True))
+    monkeypatch.setattr(main, "_save_model_profiles_safely", saved.append)
+    parents = []
+
+    def ask(*args, **kwargs):
+        parents.append(kwargs.get("parent"))
+        return None if len(parents) == cancel else "New"
+
+    monkeypatch.setattr(main.simpledialog, "askstring", ask)
+    getattr(main.App, method)(state)
+    assert len(parents) == cancel and all(parent is state for parent in parents)
+    assert path.read_bytes() == before
+    if method == "save_current_profile" and cancel == 2:
+        assert saved == [state.model_profiles]
+        assert saved[0]["New"]["label"] == ""
+    else:
+        assert not saved and not state.model_profiles
