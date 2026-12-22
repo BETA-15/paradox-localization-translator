@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（japanese）。"""
 
 STRINGS = {
+    'u9.storage_copy_unregistered': '{root} へのコピーは完了しましたが、新しい保存場所を記録できませんでした。',
     'u9.storage_partial': '保存場所は変更していません。コピー途中のファイルが保存先に残っている可能性があります。',
     'u9.storage_conflict': '保存先に同名の項目があります。コピーを中止しました。',
     'u9.restore_recovery': '復元を元に戻せませんでした。退避先',

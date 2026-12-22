@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（english）。"""
 
 STRINGS = {
+    'u9.storage_copy_unregistered': 'Files were copied to {root}, but the new storage location could not be saved.',
     'u9.storage_partial': 'Storage location unchanged. Partial copies may remain at the destination.',
     'u9.storage_conflict': 'An item with the same name exists at the destination. Copy cancelled.',
     'u9.restore_recovery': 'Rollback failed. Recovery files:',

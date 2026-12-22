@@ -1,6 +1,7 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u9.storage_copy_unregistered': '文件已复制到 {root}，但未能记录新的存储位置。',
     'u9.storage_partial': '存储位置未更改，目标位置可能留有未完成的副本。',
     'u9.storage_conflict': '目标位置已有同名项，已取消复制。',
     'u9.restore_recovery': '无法撤销恢复。备份位置',

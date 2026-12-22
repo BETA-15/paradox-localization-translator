@@ -732,20 +732,18 @@ def _save_data_root_preference(path: Path):
     if _data_root_env_override():
         return
     path = path.expanduser().resolve()
-    try:
-        if os.name == "nt":
-            import winreg
-            key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\BETA-15\ParadoxLocalizationTranslator")
-            with key:
-                winreg.SetValueEx(key, "DataRoot", 0, winreg.REG_SZ, str(path))
-        elif sys.platform == "darwin":
-            subprocess.run(["defaults", "write", PREF_DOMAIN, "DataRoot", str(path)], check=False, capture_output=True)
-        else:
-            locator = Path.home() / ".config" / "paradox-localization-translator" / "location.json"
-            locator.parent.mkdir(parents=True, exist_ok=True)
-            locator.write_text(json.dumps({"data_root": str(path)}, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception:
-        pass
+    if os.name == "nt":
+        import winreg
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\BETA-15\ParadoxLocalizationTranslator")
+        with key:
+            winreg.SetValueEx(key, "DataRoot", 0, winreg.REG_SZ, str(path))
+    elif sys.platform == "darwin":
+        subprocess.run(["defaults", "write", PREF_DOMAIN, "DataRoot", str(path)], check=True, capture_output=True)
+    else:
+        locator = Path.home() / ".config" / "paradox-localization-translator" / "location.json"
+        locator.parent.mkdir(parents=True, exist_ok=True)
+        core.save_json(locator, {"data_root": str(path)})
+
 
 
 def _automatic_data_root() -> Path:
@@ -3632,7 +3630,14 @@ class App(BaseTk):
         self.data_root_move_thread=None
         old_root=Path(old_root_raw); new_root=Path(new_root_raw)
         try:
-            _save_data_root_preference(new_root); _configure_data_root(new_root); _organize_existing_logs(LOG_ROOT)
+            _save_data_root_preference(new_root)
+        except Exception as exc:
+            record_error(i18n.t('u5.storage_apply_error'), exc)
+            detail = i18n.t('u9.storage_copy_unregistered', root=str(new_root)) if copied else ""
+            messagebox.showerror(APP_NAME, (detail + "\n" if detail else "") + i18n.t('u5.storage_failed', exc=exc))
+            return
+        try:
+            _configure_data_root(new_root); _organize_existing_logs(LOG_ROOT)
             for item in (*self.queue_items, *self.chinese_queue_items):
                 if not isinstance(item,dict): continue
                 for key in ('cache','output','previous_cache'):

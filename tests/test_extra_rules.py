@@ -287,6 +287,7 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     assert new.pop("u9.restore_recovery") == "復元を元に戻せませんでした。退避先"
     assert new.pop("u9.storage_conflict") == "保存先に同名の項目があります。コピーを中止しました。"
     assert new.pop("u9.storage_partial") == "保存場所は変更していません。コピー途中のファイルが保存先に残っている可能性があります。"
+    assert new.pop("u9.storage_copy_unregistered") == "{root} へのコピーは完了しましたが、新しい保存場所を記録できませんでした。"
     assert new.pop("u9.empty_source") == "原文が空のため、出力せずにスキップしました。"
     assert new.pop("u9.cache_unreadable") == "翻訳キャッシュを読み込めないため、処理を中止しました。"
     assert new.pop("u4.unreadable_glossary") == "用語集または付属情報を読み込めなかったため、保存しませんでした。"

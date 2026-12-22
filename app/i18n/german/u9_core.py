@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.storage_copy_unregistered': 'Die Dateien wurden nach {root} kopiert, aber der neue Speicherort konnte nicht gespeichert werden.',
     'u9.storage_partial': 'Speicherort unverändert. Am Ziel können unvollständige Kopien liegen.',
     'u9.storage_conflict': 'Am Ziel ist bereits ein gleichnamiger Eintrag vorhanden. Kopieren abgebrochen.',
     'u9.restore_recovery': 'Zurücksetzen fehlgeschlagen. Sicherungsdateien:',

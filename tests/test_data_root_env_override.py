@@ -89,3 +89,20 @@ def test_r1546_probe(tmp_path):
     assert main._is_writable_dir(tmp_path)
     assert list(tmp_path.iterdir()) == [probe]
     assert probe.read_text() == "keep"
+
+
+@pytest.mark.parametrize("windows", [True, False])
+def test_r1546_registration_failure(monkeypatch, tmp_path, windows):
+    shown = []
+    monkeypatch.setattr(main, "_data_root_env_override", lambda: False)
+    monkeypatch.setattr(main, "os", SimpleNamespace(name="nt" if windows else "posix"))
+    monkeypatch.setattr(main.sys, "platform", "darwin")
+    def refuse(*args, **kwargs):
+        raise PermissionError("registration refused")
+    monkeypatch.setitem(main.sys.modules, "winreg", SimpleNamespace(HKEY_CURRENT_USER=1, CreateKey=refuse))
+    monkeypatch.setattr(main.subprocess, "run", lambda *a, **kw: refuse() if kw["check"] else None)
+    monkeypatch.setattr(main, "_configure_data_root", lambda *_: pytest.fail("switched"))
+    monkeypatch.setattr(main, "record_error", lambda *a, **kw: None)
+    monkeypatch.setattr(main.messagebox, "showerror", lambda title, msg: shown.append(msg))
+    main.App._apply_data_root_change(SimpleNamespace(), tmp_path, tmp_path / "copy", True, "", [])
+    assert shown and "registration refused" in shown[0] and "copy" in shown[0]

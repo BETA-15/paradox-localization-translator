@@ -1,6 +1,7 @@
 """Traduction française — notifications du moteur."""
 
 STRINGS = {
+    'u9.storage_copy_unregistered': 'Les fichiers ont été copiés dans {root}, mais le nouvel emplacement n’a pas pu être enregistré.',
     'u9.storage_partial': 'Emplacement inchangé. Des copies partielles peuvent rester à destination.',
     'u9.storage_conflict': 'Un élément du même nom existe à destination. Copie annulée.',
     'u9.restore_recovery': 'Échec du retour en arrière. Fichiers de secours :',

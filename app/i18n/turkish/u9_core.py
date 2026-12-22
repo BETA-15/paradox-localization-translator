@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.storage_copy_unregistered': 'Dosyalar {root} konumuna kopyalandı ancak yeni depolama konumu kaydedilemedi.',
     'u9.storage_partial': 'Kayıt konumu değişmedi. Hedefte eksik kopyalar kalmış olabilir.',
     'u9.storage_conflict': 'Hedefte aynı adlı bir öğe var. Kopyalama iptal edildi.',
     'u9.restore_recovery': 'Geri yükleme geri alınamadı. Yedekler:',
