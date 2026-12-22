@@ -1949,3 +1949,63 @@ def test_r1344_restore_reloads_glossary(tmp_path, monkeypatch):
     other = str(tmp_path / "other.json")
     main.App.restore_session(state, {"settings": {"glossary": other}})
     assert loaded == [mine, other]
+
+
+def test_r1520_mod_counts(tmp_path, monkeypatch):
+    root = tmp_path / "steamapps/workshop/content/394360"
+    for name in ("meta", "both", "broken", "legacy", "empty", "config"):
+        (root / name).mkdir(parents=True)
+    for name in ("meta", "both"):
+        (root / name / ".metadata").mkdir()
+        (root / name / ".metadata/metadata.json").write_text("{}")
+    (root / "both/localisation").mkdir()
+    (root / "legacy/descriptor.mod").touch()
+    (root / "config/settings.json").touch()
+    monkeypatch.setattr(main.core, "discover_steam_libraries", lambda *a, **kw: [tmp_path])
+
+    def discover():
+        return main.core.discover_paradox_mod_locations(home=tmp_path)[0]
+
+    row = discover()
+    assert row["mod_count"] == 3
+    assert row["default_count"] == 2
+    original = main.core._existing_localization_dir
+
+    def lookup(child):
+        if child.name == "broken":
+            raise PermissionError()
+        return original(child)
+
+    monkeypatch.setattr(main.core, "_existing_localization_dir", lookup)
+    monkeypatch.setattr(Path, "iterdir", lambda p: iter([root / "broken", root / "legacy", root / "meta"]))
+    row = discover()
+    assert row["mod_count"] == 2
+    assert row["default_count"] == 0
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_r1520_default_monitor(tmp_path, monkeypatch, legacy):
+    from unittest.mock import Mock
+
+    first, second = tmp_path / "metadata", tmp_path / "old"
+    first.mkdir()
+    second.mkdir()
+    rows = [{"path": str(first), "mod_count": 0 if legacy else 1},
+            {"path": str(second), "mod_count": 1}]
+    if not legacy:
+        rows[0]["default_count"] = 0
+        rows[1]["default_count"] = 1
+    monkeypatch.setattr(main, "SAVED_STEAM_ROOTS_PATH", tmp_path / "roots.json")
+    tree = Mock()
+    tree.get_children.return_value = ()
+    tree.selection.return_value = ()
+    tree.selection_set.side_effect = lambda iid: setattr(tree.selection, "return_value", (iid,))
+    state = SimpleNamespace(events=queue.Queue(), discovered_mod_tree=tree, monitor_path_var=Mock(),
+                            monitor_target_summary_var=Mock(), mod_discovery_status_var=Mock(),
+                            _populate_mod_status_tree=Mock(), _refresh_operation_states=Mock(), after=Mock())
+    for name in ("_poll_events", "_sync_monitor_targets_from_discovery_selection", "_set_monitor_targets"):
+        setattr(state, name, getattr(main.App, name).__get__(state))
+    state.events.put(("mod_locations_discovered", rows))
+    state._poll_events()
+    assert tree.selection() == ("loc_1",)
+    assert state.monitor_target_paths == [str(second.resolve())]

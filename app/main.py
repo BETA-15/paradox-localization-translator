@@ -13278,7 +13278,7 @@ class App(BaseTk):
                             self.discovered_mod_tree.selection_set(restored)
                             self.discovered_mod_tree.focus(restored[0]); self.discovered_mod_tree.see(restored[0])
                         else:
-                            preferred_idx=next((i for i,row in enumerate(self.detected_mod_locations) if int(row.get("mod_count",0) or 0)>0),0)
+                            preferred_idx=next((i for i,row in enumerate(self.detected_mod_locations) if int(row.get("default_count",row.get("mod_count",0)) or 0)>0),0)
                             first=f"loc_{preferred_idx}"
                             if self.discovered_mod_tree.exists(first):
                                 self.discovered_mod_tree.selection_set(first); self.discovered_mod_tree.focus(first); self.discovered_mod_tree.see(first)

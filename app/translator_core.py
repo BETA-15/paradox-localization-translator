@@ -7045,21 +7045,37 @@ def discover_steam_libraries(home: Optional[Path] = None, platform: Optional[str
     return libs
 
 
-def _count_mod_roots_fast(parent: Path) -> int:
-    """Count likely mods without recursively parsing localization files."""
-    parent = Path(parent)
-    if not parent.is_dir():
-        return 0
-    count = 0
+def _mod_root_counts(parent: Path) -> tuple[int, int]:
+    """Return display and legacy selection counts in one shallow scan."""
+    displayed = default = 0
+    selection_stopped = False
     try:
-        for child in parent.iterdir():
-            if not child.is_dir():
+        for child in Path(parent).iterdir():
+            try:
+                if not child.is_dir():
+                    continue
+                legacy = _existing_localization_dir(child) is not None or (child / "descriptor.mod").exists()
+            except OSError:
+                # Only the legacy selection count stopped at the first error.
+                selection_stopped = True
                 continue
-            if _existing_localization_dir(child) is not None or (child / "descriptor.mod").exists():
-                count += 1
+            if legacy:
+                displayed += 1
+                if not selection_stopped:
+                    default += 1
+            else:
+                try:
+                    if (child / ".metadata" / "metadata.json").is_file():
+                        displayed += 1
+                except OSError:
+                    continue
     except OSError:
         pass
-    return count
+    return displayed, default
+
+
+def _count_mod_roots_fast(parent: Path) -> int:
+    return _mod_root_counts(parent)[1]
 
 
 def _paradox_documents_root(home: Path) -> Path:
@@ -7070,7 +7086,7 @@ def discover_paradox_mod_locations(home: Optional[Path] = None, platform: Option
                                    extra_steam_roots: Optional[Iterable[Path]] = None) -> List[dict]:
     """Discover selectable Paradox mod locations on macOS, Windows and Linux.
 
-    Returned rows contain: game, kind, path, appid, mod_count.
+    Returned rows contain: game, kind, path, appid, mod_count, default_count.
     Sources include Steam Workshop libraries and Paradox user-mod folders.
     """
     home = Path(home or Path.home())
@@ -7089,12 +7105,14 @@ def discover_paradox_mod_locations(home: Optional[Path] = None, platform: Option
         if key in seen:
             return
         seen.add(key)
+        mod_count, default_count = _mod_root_counts(path)
         results.append({
             "game": game,
             "kind": kind,
             "path": resolved,
             "appid": appid,
-            "mod_count": _count_mod_roots_fast(path),
+            "mod_count": mod_count,
+            "default_count": default_count,
         })
 
     # Steam Workshop locations in every registered library.
