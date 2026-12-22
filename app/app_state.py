@@ -10,17 +10,23 @@ QUEUE_ITEM_ID_KEY = "queue_item_id"
 
 def ensure_queue_item_id(item: MutableMapping) -> str:
     """Return a stable identifier for a persisted queue item."""
-    raw = str(item.get(QUEUE_ITEM_ID_KEY, "")).strip()
+    saved = item.get(QUEUE_ITEM_ID_KEY)
+    raw = saved.strip() if isinstance(saved, str) else ""
     if not raw:
         raw = uuid.uuid4().hex
+    if raw != saved:
         item[QUEUE_ITEM_ID_KEY] = raw
     return raw
 
 
 def ensure_queue_item_ids(items: Iterable[MutableMapping]) -> None:
+    seen = set()
     for item in items:
         if isinstance(item, MutableMapping):
-            ensure_queue_item_id(item)
+            item_id = ensure_queue_item_id(item)
+            if item_id in seen:
+                item_id = item[QUEUE_ITEM_ID_KEY] = uuid.uuid4().hex
+            seen.add(item_id)
 
 
 def queue_item_by_id(items: Iterable[MutableMapping], item_id: str) -> MutableMapping | None:
