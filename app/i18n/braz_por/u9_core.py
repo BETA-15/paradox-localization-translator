@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.invalid_source_rows': 'Não foi possível ler as entradas de origem. O arquivo foi ignorado. Verifique o formato.',
     'u9.cache_unreadable': 'Não foi possível ler o cache de tradução. Operação interrompida.',
     'u9.empty_source': 'O arquivo de origem vazio foi ignorado. Nenhum resultado foi gravado.',
     "u9.column_translation_match.target": "Taxa de correspondência do mod de tradução para {target_name}",

@@ -2807,6 +2807,18 @@ def _apply_batch_result(batch, translated_list, results, cache, source_lang, fai
             failed.discard(j["line_idx"])
 
 
+def _source_problem(lines):
+    malformed = False
+    for line in lines:
+        content = line.partition("#")[0].strip()
+        if not content or HEADER_PATTERN.fullmatch(content):
+            continue
+        if parse_line(line):
+            return None
+        malformed = True
+    return i18n.t("u9.invalid_source_rows" if malformed else "u9.empty_source")
+
+
 def process_file(in_path: Path, out_path: Path, url: str, model: str,
                  target_lang: str, cache: dict, workers: int, verbose: bool,
                  batch_size: int = 40, controller: Optional[TranslationController] = None,
@@ -2818,9 +2830,9 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
     if target_lang in {"english", "simp_chinese"}:
         dual_source = False  # 翻訳先そのものを原文・参考訳にしない
     raw = read_localization_text(in_path)
-    if not raw.strip():
-        raise ValueError(i18n.t("u9.empty_source"))
     lines = localization_lines(raw)
+    if problem := _source_problem(lines):
+        raise ValueError(problem)
     source_lang = detect_source_lang(in_path, lines)
     repair_target_file = source_lang == target_lang
     # 翻訳先と同じ言語のファイルは「修復」：残った外国語（英語）だけを訳す。日本語は v0.11.80 と同じ。
@@ -3163,9 +3175,10 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     for p in files:
         try:
             text, encoding = read_localization_text_with_encoding(p)
-            if not text.strip():
-                raise ValueError(i18n.t("u9.empty_source"))
-            source_lang = detect_source_lang(p, localization_lines(text)[:5])
+            lines = localization_lines(text)
+            if problem := _source_problem(lines):
+                raise ValueError(problem)
+            source_lang = detect_source_lang(p, lines[:5])
             file_info.append((p, source_lang))
             if "+" in encoding:
                 recovery = {
@@ -3736,7 +3749,9 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
                               source_file=str(source_path),target_file=str(target_path),
                               **progress_context,**details)
     notify("initial_qa")
-    detected_lang, source_entries, _ = parse_localization_file(source_path)
+    detected_lang, source_entries, source_lines = parse_localization_file(source_path)
+    if not source_entries:
+        raise ValueError(_source_problem(source_lines))
     detected_lang = source_lang or detected_lang
     initial = qa_file(target_path, source_path, source_lang=detected_lang, glossary=glossary, target_lang=target_lang, term_meta=term_meta)
     initial_errors = [x for x in initial if x.get("severity") == "error"]
@@ -3934,6 +3949,8 @@ def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
             if not source.is_file():
                 raise FileNotFoundError(i18n.t('u9.source_file_missing', source_path=source))
             if not target.exists():
+                if problem := _source_problem(localization_lines(read_localization_text(source))):
+                    raise ValueError(problem)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _replace_translation(target, text=f"\ufeffl_{pair_target}:\n")
                 created_target = True
@@ -4657,13 +4674,13 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     for f in files:
         try:
             text = read_localization_text(f)
-            if not text.strip():
-                message = i18n.t("u9.empty_source")
+            lines = localization_lines(text)
+            if message := _source_problem(lines):
                 print(f"{f}: {message}")
                 if controller:
                     controller.notify(kind="file_error", file=str(f), message=message, skipped=True)
                 continue
-            lang = detect_source_lang(f, localization_lines(text)[:5])
+            lang = detect_source_lang(f, lines[:5])
         except Exception:
             continue
         if lang == "simp_chinese":

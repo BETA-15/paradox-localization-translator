@@ -89,3 +89,55 @@ def test_cache_read_error(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "read_bytes", fail)
     with pytest.raises(ValueError):
         core.load_cache(cache)
+
+
+@pytest.mark.parametrize("lang", ["english", "simp_chinese"])
+@pytest.mark.parametrize("body", ["", "  # comment\r\n", "broken row"])
+def test_r1472_skip(tmp_path, lang, body, capsys):
+    source = tmp_path / f"mod_l_{lang}.yml"
+    source.write_text(f"\ufeffl_{lang}:\r\n{body}")
+    dest = tmp_path / "out"
+    target = dest / "japanese/mod_l_japanese.yml"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"original")
+    if lang == "english":
+        core.run_translation(source, dest, auto_qa=False)
+    else:
+        with pytest.raises(RuntimeError, match=core.i18n.t("u9.no_chinese_yaml")):
+            core.run_chinese_basis_translation(source, dest, auto_qa=False)
+    assert target.read_bytes() == b"original"
+    key = "u9.invalid_source_rows" if body == "broken row" else "u9.empty_source"
+    assert core.i18n.t(key) in capsys.readouterr().out
+
+
+def test_r1472_qa_no_placeholder(tmp_path, monkeypatch):
+    source = tmp_path / "mod_l_english.yml"
+    source.write_text("l_english: # header\n # comment")
+    target = tmp_path / "missing.yml"
+    monkeypatch.setattr(core, "_replace_translation", lambda *a, **kw: pytest.fail("unexpected write"))
+    result = core.auto_repair_qa_pairs([{"source": source, "target": target}], backup_root=tmp_path)
+    assert result["failures"][0]["message"] == core.i18n.t("u9.empty_source")
+    assert not target.exists()
+
+
+def test_r1472_empty_value_is_entry(tmp_path):
+    source = tmp_path / "mod_l_english.yml"
+    source.write_text('l_english:\n key:0 ""\n')
+    dest = tmp_path / "out"
+    core.run_translation(source, dest, auto_qa=False)
+    assert core.parse_localization_file(dest / "japanese/mod_l_japanese.yml")[1] == {"key": ""}
+
+
+def test_r1472_guard_before_processing_and_repair(tmp_path):
+    source = tmp_path / "mod_l_english.yml"
+    source.write_text("l_english:\n# comment\n")
+    target = tmp_path / "mod_l_japanese.yml"
+    target.write_bytes(b"original")
+    with pytest.raises(ValueError) as result:
+        core.process_file(source, target, "", "", "japanese", {}, 1, False)
+    assert str(result.value) == core.i18n.t("u9.empty_source")
+    assert target.read_bytes() == b"original"
+    with pytest.raises(ValueError) as result:
+        core.qa_file_with_auto_repair(target, source)
+    assert str(result.value) == core.i18n.t("u9.empty_source")
+    assert target.read_bytes() == b"original"

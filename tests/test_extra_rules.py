@@ -283,6 +283,7 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     for p in sorted((root/'app/i18n/japanese').glob('*.py')):
         new.update(strings(p.read_text()))
     assert {k:new.get(k) for k in expected}==expected
+    assert new.pop("u9.invalid_source_rows") == "原文の項目を読み取れないため、処理をスキップしました。ファイルの形式を確認してください。"
     assert new.pop("u9.empty_source") == "原文が空のため、出力せずにスキップしました。"
     assert new.pop("u9.cache_unreadable") == "翻訳キャッシュを読み込めないため、処理を中止しました。"
     assert new.pop("u4.unreadable_glossary") == "用語集または付属情報を読み込めなかったため、保存しませんでした。"

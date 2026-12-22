@@ -12,6 +12,7 @@ import ui_status
 
 SNAPSHOTS = json.loads(r'''
 [
+  ["u9.invalid_source_rows", "原文の項目を読み取れないため、処理をスキップしました。ファイルの形式を確認してください。", {}],
   ["u9.cache_unreadable", "翻訳キャッシュを読み込めないため、処理を中止しました。", {}],
   ["u9.empty_source", "原文が空のため、出力せずにスキップしました。", {}],
   ["u9.script_han_in_target","訳文に漢字が混入しています（2字。韓国語の括弧内の漢字の添え書きは注意扱い）",{"count":2}],
