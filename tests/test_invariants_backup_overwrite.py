@@ -296,3 +296,22 @@ def test_r1546_rollback(tmp_path, monkeypatch):
         main._restore_snapshot(snap, target, loc, True, tmp_path)
     assert (loc / "current").exists()
     assert list(target.iterdir()) == [loc]
+
+
+def test_r1546_unreadable_patch(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "BACKUP_ROOT", tmp_path / "backup")
+    mod = _mod(tmp_path / "Mod", "Mod", {"japanese/a_l_japanese.yml": 'l_japanese:\n a: "old"\n'})
+    loc = mod / "localization"
+    patch = loc / "japanese/paradox_localization_translator_missing_l_japanese.yml"
+    patch.write_bytes(b"\xff")
+    out = tmp_path / "out"
+    _write(out / "japanese/out_l_japanese.yml", 'l_japanese:\n a: "new"\n b: "added"\n')
+    item = {"output": str(out), "mod_root": str(mod)}
+    ok, _ = main.App._merge_missing_only_output(_state(), item, loc, mod, False, False)
+    assert not ok
+    assert _entries(loc / "japanese/a_l_japanese.yml") == {"a": "old"}
+    assert patch.read_bytes() == b"\xff"
+    patch.write_text('l_japanese:\n# keep\nunknown\n c: "C"\n')
+    main.App._merge_missing_only_output(_state(), item, loc, mod, False, False)
+    assert "# keep\nunknown\n" in main.core.read_localization_text(patch)
+    assert _entries(patch)["b"] == "added"

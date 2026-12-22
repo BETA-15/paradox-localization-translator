@@ -7931,6 +7931,8 @@ class App(BaseTk):
         )
         _record_written_target(backup_root, backup_meta, target_lang)
         try:
+            if patch_file.exists():
+                core.read_localization_text(patch_file)
             # Existing Japanese keys are updated in place. Truly absent keys are
             # collected in the dedicated patch file, so unrelated files are never replaced.
             existing_key_file = {}
@@ -7963,12 +7965,7 @@ class App(BaseTk):
                 else:
                     added_values[key] = value
             if added_values:
-                patch_entries = {}
                 if patch_file.exists():
-                    try:
-                        _, patch_entries, _ = core.parse_localization_file(patch_file)
-                    except Exception:
-                        patch_entries = {}
                     if patch_file not in backed:
                         try:
                             rel = patch_file.relative_to(target_root)
@@ -7977,12 +7974,7 @@ class App(BaseTk):
                         bdst = backup_root / rel
                         bdst.parent.mkdir(parents=True, exist_ok=True)
                         shutil.copy2(patch_file, bdst); backed.add(patch_file)
-                patch_entries.update(added_values)
-                patch_file.parent.mkdir(parents=True, exist_ok=True)
-                lines = [f"l_{target_lang}:"]
-                for key in sorted(patch_entries):
-                    lines.append(f' {key}: "{core.escape_localization_value(patch_entries[key])}"')
-                patch_file.write_text("\ufeff" + "\n".join(lines) + "\n", encoding="utf-8")
+                core.upsert_localization_values(patch_file, added_values, target_lang)
             source_mod_root = Path(item.get("mod_root", ""))
             validation_text = i18n.t('u1.validation_unknown')
             if source_mod_root.is_dir():
@@ -8266,6 +8258,8 @@ class App(BaseTk):
         replaceable_files = _replaceable_target_key_files(item, ext_root, ext_loc, target_lang)
         patch_file = ext_loc / core.remap_rel_dir(Path(), target_lang) / core.rename_for_target(Path("paradox_localization_translator_missing_l_japanese.yml"), target_lang, "japanese")
         try:
+            if patch_file.exists():
+                core.read_localization_text(patch_file)
             for key, value in patch_values.items():
                 target = existing_key_file.get(key)
                 if not target or (target_lang != core.DEFAULT_TARGET_LANG and key not in replaceable_files):
