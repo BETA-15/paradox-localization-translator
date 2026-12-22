@@ -360,7 +360,7 @@ def _generated_language_files(output_root, target_lang):
         return files
     for p in sorted(output_root.rglob("*.yml")):
         try:
-            head=core.read_localization_text(p).splitlines()[:5]
+            head=core.localization_lines(core.read_localization_text(p))[:5]
             lang=core.detect_source_lang(p,head)
         except Exception:
             lang=""
@@ -5698,14 +5698,14 @@ class App(BaseTk):
                 original_encoding="utf-8"
             text=core.read_localization_text(path)
             out=[]
-            for line in text.splitlines(keepends=True):
+            for line in core.localization_lines(text,keepends=True):
                 m=core.parse_line(line)
                 if m and m.group("key").strip() in remove:
                     removed += 1; continue
                 out.append(line)
             new_text=''.join(out)
             remaining=[]
-            for line in new_text.splitlines():
+            for line in core.localization_lines(new_text):
                 m=core.parse_line(line)
                 if m: remaining.append(m.group("key").strip())
             if not remaining:

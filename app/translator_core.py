@@ -20,6 +20,7 @@ from functools import lru_cache
 import json
 import math
 import os
+import io
 import uuid
 import re
 import shutil
@@ -2264,9 +2265,17 @@ def parse_line(line: str):
     return LOOSE_LINE_PATTERN.match(line)
 
 
+def localization_lines(text: str, *, keepends=False):
+    """Only CR, LF and CRLF separate physical localization rows."""
+    rows = io.StringIO(text, newline="")
+    if keepends:
+        return list(rows)
+    return [line.rstrip("\r\n") for line in rows]
+
+
 def parse_localization_file(path: Path) -> Tuple[str, Dict[str, str], List[str]]:
     raw = read_localization_text(path)
-    lines = raw.splitlines()
+    lines = localization_lines(raw)
     lang = detect_source_lang(path, lines)
     entries = {}
     for line in lines:
@@ -2802,7 +2811,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
     raw = read_localization_text(in_path)
     if not raw.strip():
         raise ValueError(i18n.t("u9.empty_source"))
-    lines = raw.splitlines(keepends=False)
+    lines = localization_lines(raw)
     source_lang = detect_source_lang(in_path, lines)
     repair_target_file = source_lang == target_lang
     # 翻訳先と同じ言語のファイルは「修復」：残った外国語（英語）だけを訳す。日本語は v0.11.80 と同じ。
@@ -3147,7 +3156,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             text, encoding = read_localization_text_with_encoding(p)
             if not text.strip():
                 raise ValueError(i18n.t("u9.empty_source"))
-            source_lang = detect_source_lang(p, text.splitlines()[:5])
+            source_lang = detect_source_lang(p, localization_lines(text)[:5])
             file_info.append((p, source_lang))
             if "+" in encoding:
                 recovery = {
@@ -3850,7 +3859,7 @@ def collect_translation_qa_pairs(input_path: Path, output_path: Path,
     detected = []
     for source in files:
         try:
-            source_lang = detect_source_lang(source, read_localization_text(source).splitlines()[:5])
+            source_lang = detect_source_lang(source, localization_lines(read_localization_text(source))[:5])
         except Exception:
             continue
         if source_lang in allowed:
@@ -4570,7 +4579,7 @@ def _update_last_rows(lines, pending):
 
 
 def update_localization_value(path: Path, key: str, new_value: str) -> bool:
-    lines = read_localization_text(Path(path)).splitlines()
+    lines = localization_lines(read_localization_text(Path(path)))
     pending = {key: new_value}
     _update_last_rows(lines, pending)
     if pending:
@@ -4645,7 +4654,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                 if controller:
                     controller.notify(kind="file_error", file=str(f), message=message, skipped=True)
                 continue
-            lang = detect_source_lang(f, text.splitlines()[:5])
+            lang = detect_source_lang(f, localization_lines(text)[:5])
         except Exception:
             continue
         if lang == "simp_chinese":
@@ -4758,7 +4767,7 @@ def qa_translation_output(input_path: Path, output_path: Path, glossary_path=Non
     detected = []
     for f in files:
         try:
-            detected.append((f, detect_source_lang(f, read_localization_text(f).splitlines()[:5])))
+            detected.append((f, detect_source_lang(f, localization_lines(read_localization_text(f))[:5])))
         except Exception:
             continue
     detected.sort(key=lambda row: (source_language_priority(row[1], target_lang), str(row[0])))
@@ -4817,7 +4826,7 @@ def qa_chinese_basis_translation(input_path: Path, output_path: Path, glossary_p
     syntax_unresolved = 0
     for f in files:
         try:
-            lang = detect_source_lang(f, read_localization_text(f).splitlines()[:5])
+            lang = detect_source_lang(f, localization_lines(read_localization_text(f))[:5])
         except Exception:
             continue
         if lang != "simp_chinese":
@@ -4870,7 +4879,7 @@ def upsert_localization_values(path: Path, values: Dict[str, str], target_lang: 
         return 0
     if path.exists():
         raw = read_localization_text(path)
-        lines = raw.splitlines()
+        lines = localization_lines(raw)
     else:
         path.parent.mkdir(parents=True, exist_ok=True)
         lines = [f"l_{target_lang}:"]

@@ -48,3 +48,15 @@ def test_duplicate_updates_last_read_row(tmp_path, bulk):
     _, entries, lines = core.parse_localization_file(path)
     assert entries["A"] == "edited"
     assert lines[1] == ' A: "first"'
+
+
+@pytest.mark.parametrize("newline", ["\r", "\n", "\r\n"])
+@pytest.mark.parametrize("sep", ["\u2028", "\u2029", "\x85"])
+def test_unicode_inside_value(tmp_path, newline, sep):
+    path = tmp_path / "unicode.yml"
+    value = "left" + sep + "right"
+    path.write_bytes(newline.join(["l_japanese:", f' A: "{value}"', ' B: "old"']).encode())
+    assert core.update_localization_value(path, "B", "edited")
+    assert value in core.read_localization_text(path)
+    assert core.upsert_localization_values(path, {"C": "new"}) == 1
+    assert core.parse_localization_file(path)[1] == {"A": value, "B": "edited", "C": "new"}
