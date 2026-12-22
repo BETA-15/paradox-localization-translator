@@ -1,6 +1,7 @@
 """U9 translator_core 표시 문자열 (korean)."""
 
 STRINGS = {
+    'u9.empty_source': '원문이 비어 있어 출력하지 않고 건너뛰었습니다.',
     "u9.column_translation_match.target": "일치율 ({target_name} 번역 모드)",
     "u9.column_translation_weighted.target": "가중 일치율 ({target_name} 번역 모드)",
     "u9.gap_missing_target": "{target_name} 키 없음",

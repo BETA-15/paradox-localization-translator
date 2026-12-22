@@ -12,6 +12,7 @@ import ui_status
 
 SNAPSHOTS = json.loads(r'''
 [
+  ["u9.empty_source", "原文が空のため、出力せずにスキップしました。", {}],
   ["u9.script_han_in_target","訳文に漢字が混入しています（2字。韓国語の括弧内の漢字の添え書きは注意扱い）",{"count":2}],
   ["u9.script_kana_in_target","訳文にかなが混入しています（2字）",{"count":2}],
   ["u9.script_hangul_in_target","訳文にハングルが混入しています（2字）",{"count":2}],

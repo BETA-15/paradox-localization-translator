@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（japanese）。"""
 
 STRINGS = {
+    'u9.empty_source': '原文が空のため、出力せずにスキップしました。',
     "u9.column_translation_match.target": "{target_name}化Mod側の一致率",
     "u9.column_translation_weighted.target": "重み付き一致率（{target_name}化Mod側）",
     "u9.gap_missing_target": "{target_name}キーなし",

@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.empty_source': 'Leere Quelle übersprungen. Keine Ausgabe geschrieben.',
     'u9.column_translation_match.target': 'Übereinstimmung (Übersetzungsmod für {target_name})',
     'u9.column_translation_weighted.target': 'Gewichtete Übereinstimmung (Übersetzungsmod für {target_name})',
     'u9.gap_missing_target': 'Schlüssel für {target_name} fehlt',

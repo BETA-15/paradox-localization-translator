@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.empty_source': 'Pominięto pusty plik źródłowy. Nie zapisano wyniku.',
     'u9.column_translation_match.target': 'Zgodność (mod tłumaczący na {target_name})',
     'u9.column_translation_weighted.target': 'Ważona zgodność (mod tłumaczący na {target_name})',
     'u9.gap_missing_target': 'Brak klucza w wersji {target_name}',

@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.empty_source': 'O arquivo de origem vazio foi ignorado. Nenhum resultado foi gravado.',
     "u9.column_translation_match.target": "Taxa de correspondência do mod de tradução para {target_name}",
     "u9.column_translation_weighted.target": 'Taxa de correspondência ponderada (mod de tradução para {target_name})',
     "u9.gap_missing_target": "Chave ausente em {target_name}",

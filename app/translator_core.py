@@ -2800,6 +2800,8 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
     if target_lang in {"english", "simp_chinese"}:
         dual_source = False  # 翻訳先そのものを原文・参考訳にしない
     raw = read_localization_text(in_path)
+    if not raw.strip():
+        raise ValueError(i18n.t("u9.empty_source"))
     lines = raw.splitlines(keepends=False)
     source_lang = detect_source_lang(in_path, lines)
     repair_target_file = source_lang == target_lang
@@ -3143,6 +3145,8 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     for p in files:
         try:
             text, encoding = read_localization_text_with_encoding(p)
+            if not text.strip():
+                raise ValueError(i18n.t("u9.empty_source"))
             source_lang = detect_source_lang(p, text.splitlines()[:5])
             file_info.append((p, source_lang))
             if "+" in encoding:
@@ -4631,7 +4635,14 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     chinese_files = []
     for f in files:
         try:
-            lang = detect_source_lang(f, read_localization_text(f).splitlines()[:5])
+            text = read_localization_text(f)
+            if not text.strip():
+                message = i18n.t("u9.empty_source")
+                print(f"{f}: {message}")
+                if controller:
+                    controller.notify(kind="file_error", file=str(f), message=message, skipped=True)
+                continue
+            lang = detect_source_lang(f, text.splitlines()[:5])
         except Exception:
             continue
         if lang == "simp_chinese":
