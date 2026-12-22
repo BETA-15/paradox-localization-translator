@@ -34,3 +34,17 @@ def test_empty_source(tmp_path, content, capsys):
     core.run_translation(source, dest, auto_qa=False)
     assert target.read_bytes() == b"original"
     assert core.i18n.t("u9.empty_source") in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("bulk", [False, True])
+def test_duplicate_updates_last_read_row(tmp_path, bulk):
+    path = tmp_path / "dup.yml"
+    path.write_text('l_japanese:\n A: "first"\n A: "last"\n')
+    assert core.parse_localization_file(path)[1]["A"] == "last"
+    if bulk:
+        assert core.upsert_localization_values(path, {"A": "edited"}) == 1
+    else:
+        assert core.update_localization_value(path, "A", "edited")
+    _, entries, lines = core.parse_localization_file(path)
+    assert entries["A"] == "edited"
+    assert lines[1] == ' A: "first"'

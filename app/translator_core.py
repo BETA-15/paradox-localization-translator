@@ -4558,22 +4558,25 @@ Glossary:\n{glossary_text}"""
     return restore_text(raw.strip().strip('`').strip(), tokens)
 
 
+def _update_last_rows(lines, pending):
+    # parse_localization_file retains the last parsed occurrence of each key.
+    for index in range(len(lines) - 1, -1, -1):
+        if not pending:
+            break
+        m = parse_line(lines[index])
+        if m and (key := m.group("key").strip()) in pending:
+            escaped = escape_localization_value(pending.pop(key))
+            lines[index] = f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped}"{m.group("trailing") or ""}'
+
+
 def update_localization_value(path: Path, key: str, new_value: str) -> bool:
-    raw = read_localization_text(Path(path))
-    lines = raw.splitlines()
-    changed = False
-    out = []
-    for line in lines:
-        m = parse_line(line)
-        if m and m.group("key").strip() == key and not changed:
-            escaped = escape_localization_value(new_value)
-            out.append(f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped}"{m.group("trailing") or ""}')
-            changed = True
-        else:
-            out.append(line)
-    if changed:
-        _replace_translation(Path(path), text="\ufeff" + "\n".join(out) + "\n")
-    return changed
+    lines = read_localization_text(Path(path)).splitlines()
+    pending = {key: new_value}
+    _update_last_rows(lines, pending)
+    if pending:
+        return False
+    _replace_translation(Path(path), text="\ufeff" + "\n".join(lines) + "\n")
+    return True
 
 
 def compare_localization_entries(source_entries: Dict[str, str], target_entries: Dict[str, str], source_lang: str = "english",
@@ -4872,19 +4875,9 @@ def upsert_localization_values(path: Path, values: Dict[str, str], target_lang: 
         path.parent.mkdir(parents=True, exist_ok=True)
         lines = [f"l_{target_lang}:"]
     pending = dict(values)
-    out = []
-    changed = 0
-    for line in lines:
-        m = parse_line(line)
-        if m:
-            key = m.group("key").strip()
-            if key in pending:
-                val = pending.pop(key)
-                escaped = escape_localization_value(val)
-                out.append(f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped}"{m.group("trailing") or ""}')
-                changed += 1
-                continue
-        out.append(line)
+    out = lines
+    _update_last_rows(out, pending)
+    changed = len(values) - len(pending)
     if pending:
         if not out:
             out.append(f"l_{target_lang}:")
