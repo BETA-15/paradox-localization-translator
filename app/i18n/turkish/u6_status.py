@@ -115,7 +115,7 @@ STRINGS = {
     'u6.multi_mod_translations_use_a_separate': '  • Çoklu mod çevirilerinde ayrı eşik kullanılır: En az iki kaynak modun her biriyle en az 200 eşleşme ve aday etkin anahtarlarında %70 veya üzeri birleşim kapsamı',
     'u6.structure_scores_names_and_dependencies_are': '  • Yapı puanları, adlar ve dependencies yalnızca gerçek veri ilişki eşiği geçildikten sonra sıralama için kullanılır',
     'u6.manual_translation_mod_source_mod_source': '  • Elle belirlenen {target_name} çeviri modu / normal mod / kaynak mod ilişkileri otomatik değerlendirmeden önceliklidir',
-    'u6.legacy_japanese_translations_in_l_english': '  • l_english içinde Japonca metin barındıran eski tip {target_name} çevirileri ve kaynak modu belirlenemeyen {target_name} çeviri modu biçimleri yalnızca uyarı üretir',
+    'u6.legacy_japanese_translations_in_l_english': '  • l_english içinde Japonca metin barındıran eski tip Japonca çevirileri ve kaynak modu belirlenemeyen {target_name} çeviri modu biçimleri yalnızca uyarı üretir',
     'u6.identical_relative_localization_paths_in_effective': '  • Etkin ve sonraki sıradaki modlarda aynı localization göreli yolu varsa dosya üzerine yazma çakışması olarak ayrıca kaydedilir',
     'u6.the_same_path_translation_related_names': '  • Aynı yol, Translation ile ilgili adlar/etiketler ve en az bir ortak anahtar varsa eski çeviri adayı ({target_name}) olarak gösterilir',
     'u6.the_audit_also_compares_current_japanese': '  • Denetim günlüğü, ilk sınıflandırmada aday dışı kalan mevcut {target_name} modlarını da karşılaştırır',

@@ -199,7 +199,7 @@ Durchsuchte Inhalte:
 • Lokalisierungsschlüssel
 • Japanischer Text
 
-Nach Auswahl eines Ergebnisses können Sie die aktuelle Übersetzung bearbeiten. Mit ［Diese japanische Übersetzung speichern］ wird die Änderung in die ursprüngliche YAML-Datei übernommen.
+Nach Auswahl eines Ergebnisses können Sie die aktuelle Übersetzung bearbeiten. Mit ［Übersetzung speichern］ wird die Änderung in die ursprüngliche YAML-Datei übernommen.
 
 '''),
     ('s10_glossary', '''【10. Tab Glossar】

@@ -115,7 +115,7 @@ STRINGS = {
     'u6.multi_mod_translations_use_a_separate': '  • Mod-übergreifende Übersetzungen haben eine eigene Schwelle: mindestens 200 Übereinstimmungen je Ursprungsmod bei mindestens zwei Ursprungsmods sowie mindestens 70% Abdeckung durch die Vereinigungsmenge effektiver Kandidatenschlüssel',
     'u6.structure_scores_names_and_dependencies_are': '  • Strukturpunkte, Namen und dependencies dienen erst nach erfüllter datenbasierter Beziehungsschwelle zur Rangfolge',
     'u6.manual_translation_mod_source_mod_source': '  • Manuell festgelegte Übersetzungsmods für {target_name}, Ursprungsmods und Quellenzuordnungen haben Vorrang vor der automatischen Bewertung',
-    'u6.legacy_japanese_translations_in_l_english': '  • Alte Übersetzungen für {target_name} mit japanischen Texten in l_english sowie Übersetzungsmod-Formate für {target_name} ohne bekannte Quelle lösen nur Warnungen aus',
+    'u6.legacy_japanese_translations_in_l_english': '  • Alte Übersetzungen mit japanischen Texten in l_english sowie Übersetzungsmod-Formate für {target_name} ohne bekannte Quelle lösen nur Warnungen aus',
     'u6.identical_relative_localization_paths_in_effective': '  • Identische relative localization-Pfade in wirksamen, später geladenen Mods werden gesondert als Überschreibungskonflikte auf Dateiebene erfasst',
     'u6.the_same_path_translation_related_names': '  • Gleicher Pfad, Translation-bezogene Namen/Tags und mindestens ein gemeinsamer Schlüssel ergeben einen alten Übersetzungskandidaten für {target_name}',
     'u6.the_audit_also_compares_current_japanese': '  • Die Prüfung vergleicht auch aktuelle Mods für {target_name}, die durch die Ersteinstufung ausgeschlossen wurden',

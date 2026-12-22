@@ -199,7 +199,7 @@ Recherche dans plusieurs YAML/dossiers japonais et permet de corriger les traduc
 • Clés de localisation
 • Texte japonais
 
-Sélectionnez un résultat pour modifier la traduction actuelle, puis cliquez sur ［Enregistrer cette traduction japonaise］ pour reporter la modification dans le YAML d’origine.
+Sélectionnez un résultat pour modifier la traduction actuelle, puis cliquez sur ［Enregistrer la traduction］ pour reporter la modification dans le YAML d’origine.
 
 '''),
     ('s10_glossary', '''【10. Onglet Glossaire】

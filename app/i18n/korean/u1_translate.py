@@ -109,7 +109,7 @@ STRINGS = {
     'u1.translation_target': '번역 대상 언어: {target_name} ({glossary})',
     'u1.processing_result': '처리 결과: {mod} / 파일 {processed} / LLM 작업 {jobs} / 실패 {failed} / 건너뜀 {skipped} / 경고 {warnings}',
     'u1.spaces_removed': '반각 공백 제거: {count}개',
-    'u1.auto_qa_result': '자동 QA 및 복구: error {errors} / warning {warnings} / notice {notices} / 복구 {repaired}',
+    'u1.auto_qa_result': '자동 QA 및 복구: 오류 {errors} / 경고 {warnings} / 알림 {notices} / 복구 {repaired}',
     'u1.qa_report': 'QA 복구 로그: {path}',
     'u1.qa_backup': 'QA 복구 전 백업: {path}',
     'u1.encoding_repaired': '자동 복구: {mod} / 문자 인코딩 파일 {count}개',

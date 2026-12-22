@@ -115,7 +115,7 @@ STRINGS = {
     'u6.multi_mod_translations_use_a_separate': '  • Las traducciones combinadas usan otro criterio: al menos 200 coincidencias con cada uno de dos o más mods originales y una cobertura de la unión de claves efectivas de las candidatas de al menos el 70%',
     'u6.structure_scores_names_and_dependencies_are': '  • Las puntuaciones de estructura, los nombres y dependencies solo ordenan las candidatas después de cumplir el criterio de relación de datos reales',
     'u6.manual_translation_mod_source_mod_source': '  • Las clasificaciones manuales de mod de traducción a {target_name} / mod original / asociaciones al original tienen prioridad sobre la evaluación automática',
-    'u6.legacy_japanese_translations_in_l_english': '  • Los formatos antiguos de traducción a {target_name} con texto japonés en l_english y los mods de traducción a {target_name} sin original identificado solo generan advertencias',
+    'u6.legacy_japanese_translations_in_l_english': '  • Los formatos antiguos de traducción con texto japonés en l_english y los mods de traducción a {target_name} sin original identificado solo generan advertencias',
     'u6.identical_relative_localization_paths_in_effective': '  • Las rutas relativas localization idénticas en mods posteriores efectivos se registran aparte como conflictos de sobrescritura de archivos',
     'u6.the_same_path_translation_related_names': '  • La misma ruta, nombres/etiquetas de tipo Translation y al menos una clave común indican una candidata de traducción antigua a {target_name}',
     'u6.the_audit_also_compares_current_japanese': '  • La auditoría también compara los mods actuales en {target_name} excluidos como candidatas en la clasificación inicial',

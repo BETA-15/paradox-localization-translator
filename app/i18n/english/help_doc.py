@@ -241,7 +241,7 @@ You can specify a model separate from the one used for standard translation. A l
 ［Start continuous monitoring］:
 After monitoring starts, the same button changes to ［Stop continuous monitoring］, and the status field displays “● Continuous monitoring active”.
 
-［Rescan］:
+［Research again］:
 Check mod translation status again for the registered monitor targets.
 
 While monitoring, the app checks YAML modification times and sizes and analyzes only targets that have changed. Only ambiguous candidates are sent to the lightweight LLM.
@@ -330,7 +330,7 @@ Quit:
 - Requests a safe stop of LLM/translation processing before exiting the app
 
 To change this later:
-Under ［Settings］ → ［Action when pressing the window's × button］,
+Under ［Settings］ → ［Window close-button behavior］,
 choose one of the following:
 - Ask every time
 - Minimize

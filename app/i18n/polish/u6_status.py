@@ -115,7 +115,7 @@ STRINGS = {
     'u6.multi_mod_translations_use_a_separate': '  • Tłumaczenia wielu modów mają osobny próg: co najmniej 200 dopasowań dla każdego z co najmniej dwóch modów źródłowych i pokrycie co najmniej 70% skutecznych kluczy kandydata sumą zbiorów',
     'u6.structure_scores_names_and_dependencies_are': '  • Oceny struktury, nazwy i dependencies służą tylko do ustalania kolejności po spełnieniu warunku rzeczywistego powiązania danych',
     'u6.manual_translation_mod_source_mod_source': '  • Ręczne wskazanie moda tłumaczącego na {target_name} / moda źródłowego / powiązań źródła ma pierwszeństwo przed oceną automatyczną',
-    'u6.legacy_japanese_translations_in_l_english': '  • Stare tłumaczenia na {target_name} z tekstem japońskim w l_english i formaty modów tłumaczących na {target_name} bez rozpoznanego źródła powodują tylko ostrzeżenia',
+    'u6.legacy_japanese_translations_in_l_english': '  • Stare tłumaczenia z tekstem japońskim w l_english i formaty modów tłumaczących na {target_name} bez rozpoznanego źródła powodują tylko ostrzeżenia',
     'u6.identical_relative_localization_paths_in_effective': '  • Identyczne względne ścieżki localization w skutecznych późniejszych modach są osobno zapisywane jako konflikty nadpisania plików',
     'u6.the_same_path_translation_related_names': '  • Ta sama ścieżka, nazwy / znaczniki Translation i co najmniej jeden wspólny klucz wskazują kandydata starego tłumaczenia ({target_name})',
     'u6.the_audit_also_compares_current_japanese': '  • Audyt porównuje też obecne mody w języku {target_name}, wykluczone z kandydatów przy pierwszej klasyfikacji',
