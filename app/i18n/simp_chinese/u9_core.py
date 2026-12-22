@@ -1,6 +1,7 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u9.restore_recovery': '无法撤销恢复。备份位置',
     'u9.invalid_source_rows': '无法解析原文条目，已跳过。请检查文件格式。',
     'u9.cache_unreadable': '无法读取翻译缓存，操作已停止。',
     'u9.empty_source': '已跳过空源文件，未写入输出。',

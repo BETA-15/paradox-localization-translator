@@ -18,6 +18,7 @@ import time
 import urllib.request
 from urllib.parse import urlparse, unquote, urlsplit, urlunsplit, parse_qsl, urlencode
 import uuid
+import tempfile
 import shutil
 import re
 from datetime import datetime
@@ -175,6 +176,54 @@ def _record_written_target(backup_root, metadata, target_lang):
     if target_lang != core.DEFAULT_TARGET_LANG:
         metadata["written_target_lang"] = target_lang
         core.save_json(backup_root / "backup_manifest.json", metadata)
+
+
+def _restore_snapshot(snapshot, target, target_loc, exact, safety_root):
+    # Keep staging outside localization so the whole directory can be renamed.
+    stage = Path(tempfile.mkdtemp(prefix=".plt-restore-", dir=target))
+    changes = []
+    keep = False
+    try:
+        if exact:
+            shutil.copytree(snapshot, stage / "new")
+            changes.append((stage / "new", target_loc))
+        else:
+            for fp in snapshot.rglob("*"):
+                if not fp.is_file() or fp.name == "backup_manifest.json":
+                    continue
+                rel = fp.relative_to(snapshot)
+                base = target_loc if rel.parts[0].lower() in {"japanese", "english", "simp_chinese", "replace"} else target
+                dst = base / rel
+                if dst.is_dir():
+                    raise IsADirectoryError(str(dst))
+                staged = stage / f"new-{len(changes)}"
+                shutil.copy2(fp, staged)
+                changes.append((staged, dst))
+        undo = []
+        try:
+            for index, (staged, dst) in enumerate(changes):
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                old = None
+                if os.path.lexists(dst):
+                    old = stage / f"old-{index}"
+                    dst.rename(old)
+                undo.append((staged, dst, old))
+                staged.rename(dst)
+        except Exception:
+            for staged, dst, old in reversed(undo):
+                try:
+                    if not staged.exists():
+                        dst.rename(staged)
+                    if old is not None:
+                        old.rename(dst)
+                except OSError:
+                    keep = True
+            if keep:
+                raise OSError(f"{i18n.t('u9.restore_recovery')} {stage} / {safety_root}")
+            raise
+    finally:
+        if not keep:
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def _copy_target_output(src, dst, target_lang, existing_keys, replaceable_files=None):
@@ -5220,21 +5269,11 @@ class App(BaseTk):
         self.backup_restore_summary_var.set(i18n.t('u7.restoring_in_the_background', mod=e['mod']))
         def work():
             try:
+                if not e.get("snapshot") or not Path(e["snapshot"]).is_dir():
+                    raise FileNotFoundError(str(e.get("snapshot")))
                 safety_root,_=self._create_full_localization_snapshot(target,'復元前退避',category='復元前退避',state_label=i18n.t('u7.entire_localization_folder_immediately_before_backup'))
                 target_loc=core.localization_dir_path(target)
-                if e.get('exact'):
-                    snapshot=Path(e['snapshot'])
-                    if target_loc.exists(): shutil.rmtree(target_loc)
-                    if snapshot.exists(): shutil.copytree(snapshot,target_loc)
-                    else: target_loc.mkdir(parents=True,exist_ok=True)
-                else:
-                    src=Path(e['snapshot'])
-                    for fp in src.rglob('*'):
-                        if not fp.is_file() or fp.name=='backup_manifest.json': continue
-                        rel=fp.relative_to(src)
-                        if rel.parts and rel.parts[0].lower() in {'japanese','english','simp_chinese','replace'}: dst=target_loc/rel
-                        else: dst=target/rel
-                        dst.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(fp,dst)
+                _restore_snapshot(Path(e["snapshot"]),target,target_loc,e.get("exact"),safety_root)
                 self._invalidate_mod_status_cache_paths([str(target)])
                 self.events.put(('backup_restore_done',(str(target),str(safety_root))))
             except Exception as exc:

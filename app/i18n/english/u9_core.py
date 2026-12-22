@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（english）。"""
 
 STRINGS = {
+    'u9.restore_recovery': 'Rollback failed. Recovery files:',
     'u9.invalid_source_rows': 'Skipped because no source entries could be parsed. Check the file format.',
     'u9.cache_unreadable': 'Could not read the translation cache. Operation stopped.',
     'u9.empty_source': 'Empty source skipped. No output was written.',

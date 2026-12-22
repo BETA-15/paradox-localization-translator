@@ -1,6 +1,7 @@
 """Traduction française — notifications du moteur."""
 
 STRINGS = {
+    'u9.restore_recovery': 'Échec du retour en arrière. Fichiers de secours :',
     'u9.invalid_source_rows': 'Aucune entrée source lisible. Fichier ignoré. Vérifiez son format.',
     'u9.cache_unreadable': 'Impossible de lire le cache de traduction. Opération interrompue.',
     'u9.empty_source': 'Source vide ignorée. Aucun fichier écrit.',

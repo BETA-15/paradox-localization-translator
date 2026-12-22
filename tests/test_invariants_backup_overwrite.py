@@ -233,3 +233,66 @@ def test_source_mod_overwrite_backs_up_existing_files_before_replacing(tmp_path,
     assert _entries(dst) == {"a": "新しい訳"}
     snapshot = next((tmp_path / "backup").rglob("backup_manifest.json")).parent
     assert _entries(snapshot / rel) == {"a": "古い訳"}
+
+
+def test_r1546_missing_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "BACKUP_ROOT", tmp_path / "backup")
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *a, **kw: True)
+    monkeypatch.setattr(main, "record_error", lambda *a: None)
+    mod = _mod(tmp_path / "Mod", "Mod", {"japanese/a.yml": "current"})
+    entry = dict(target_root=str(mod), mod="Mod", kind="backup", state="old",
+                 exact=True, snapshot=str(tmp_path / "missing"))
+    state, events, _ = _restore_state(tmp_path, entry)
+    _run_restore(state)
+    assert events.get_nowait()[0] == "backup_restore_error"
+    assert (mod / "localization/japanese/a.yml").exists()
+
+
+def test_r1546_legacy_rollback_and_recovery(tmp_path, monkeypatch):
+    import pytest
+    target = tmp_path / "mod"
+    loc = target / "localization"
+    snap = tmp_path / "snapshot"
+    for name in ("a", "b"):
+        _write(loc / "japanese" / name, "current")
+        _write(snap / "japanese" / name, "past")
+    rename = Path.rename
+    def fail(path, dst):
+        if path.name == "new-1" or (double and path.name == "old-1"):
+            raise PermissionError()
+        return rename(path, dst)
+
+    monkeypatch.setattr(Path, "rename", fail)
+    double = False
+    with pytest.raises(PermissionError):
+        main._restore_snapshot(snap, target, loc, False, tmp_path)
+    assert list(target.iterdir()) == [loc]
+    for name in ("a", "b"):
+        assert (loc / "japanese" / name).read_text(encoding="utf-8-sig") == "current"
+    double = True
+    with pytest.raises(OSError) as error:
+        main._restore_snapshot(snap, target, loc, False, tmp_path)
+    stage, = target.glob(".plt-restore-*")
+    assert str(stage) in str(error.value)
+    assert (stage / "old-1").read_text(encoding="utf-8-sig") == "current"
+
+
+def test_r1546_rollback(tmp_path, monkeypatch):
+    import pytest
+    target = tmp_path / "mod"
+    loc = target / "localization"
+    snap = tmp_path / "snapshot"
+    _write(loc / "current", "original")
+    _write(snap / "past", "old")
+    rename = Path.rename
+
+    def fail(path, dst):
+        if path.name == "new":
+            raise PermissionError()
+        return rename(path, dst)
+
+    monkeypatch.setattr(Path, "rename", fail)
+    with pytest.raises(PermissionError):
+        main._restore_snapshot(snap, target, loc, True, tmp_path)
+    assert (loc / "current").exists()
+    assert list(target.iterdir()) == [loc]
