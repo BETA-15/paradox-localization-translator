@@ -8891,7 +8891,8 @@ class App(BaseTk):
             return False
         name=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_name'),parent=self)
         if not name: return False
-        label=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_purpose'),initialvalue=self.model_profiles.get(name,{}).get("label",""),parent=self) or ""
+        label=simpledialog.askstring(i18n.t('u5.model_profiles'),i18n.t('u5.profile_purpose'),initialvalue=self.model_profiles.get(name,{}).get("label",""),parent=self)
+        if label is None: return False
         safe_url, ok = _validate_endpoint_url_field(self, monitor=False, notify=True, restore_var=True)
         if not ok:
             return False
