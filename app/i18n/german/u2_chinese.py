@@ -6,7 +6,7 @@ STRINGS = {
     'u2.target_language': 'Zielsprache (neue Warteschlangeneinträge)',
     'u2.supported_targets_reason': 'Übersetzung auf chinesischer Basis unterstützt nur Japanisch und Koreanisch. Die anderen neun Sprachen sind nicht wählbar, da die Regeln zur Terminologieauswahl für diese Methode noch nicht definiert sind. Bereits vorhandene Warteschlangeneinträge behalten ihre Zielsprache.',
     'u2.korean_basis_hint': 'Im Koreanischen gebräuchliche sinokoreanische Begriffe in Hangul und mit natürlichem Satzbau schreiben. Auch einheimische Wörter und Lehnwörter bevorzugen. Hanja nur bei der ersten Nennung zur Vermeidung von Mehrdeutigkeit ergänzen. Das Glossar hat Vorrang. Geeignet für ostasiatische Mods mit vielen chinesisch geprägten Amts- und Institutionsnamen. Bei westlichen Titeln und religiösen Begriffen liegt die normale Übersetzung aus dem Englischen näher an der offiziellen koreanischen Fassung.',
-    'u2.intro_title': 'Auf Basis chinesischer Zeichen in die Zielsprache {target_name} übersetzen',
+    'u2.intro_title': 'Mit chinesischer Basis nach {target_name} übersetzen',
     'u2.intro_description': 'Vereinfachte chinesische localization direkt einlesen und in die Zielsprache {target_name} übersetzen. Chinesischer Wortschatz, Institutionsnamen, Amtsbezeichnungen und historische Begriffe bilden die Grundlage.\nEnglische Dateien sind nicht nötig. Vereinfachte Zeichen werden an die im Japanischen üblichen Formen angepasst; die Sätze werden natürlich in der Zielsprache {target_name} formuliert.',
     'u2.input_output': 'Eingabe / Ausgabe',
     'u2.chinese_input': 'Chinesische YAML / Ordner',
