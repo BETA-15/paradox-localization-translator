@@ -740,12 +740,30 @@ def glossary_path_for_language(base_path, target_lang) -> Path:
     return base_path.with_name(f"{base_path.stem}_{target_lang}.json")
 
 
-def translation_glossary_path(base, target, *, resolved=False, must_exist=True):
+class GlossaryLanguageError(ValueError):
+    """The selected file explicitly names a different or unsupported language."""
+
+
+# Reserve language suffixes, not arbitrary words in a custom glossary name.
+_UNSUPPORTED_GLOSSARY_SUFFIXES = (
+    "_trad_chinese", "_traditional_chinese", "_zh_tw", "_zh-tw", "_zh_hant", "_zh-hant",
+    "_zh_hk", "_zh-hk", "_portuguese", "_pt_pt", "_pt-pt",
+)
+
+
+def translation_glossary_path(base, target, *, resolved=False, must_exist=True, strict=False):
     """Check explicit language tags even for a concrete path supplied to the core API."""
     if not base:
         return None
     stem = Path(base).stem.casefold()
-    if any(stem.endswith("_" + lang) and lang != target for lang in TARGET_LANGUAGES):
+    language = next((lang for lang in TARGET_LANGUAGES if stem.endswith("_" + lang)), None)
+    if target not in TARGET_LANGUAGES or stem.endswith(_UNSUPPORTED_GLOSSARY_SUFFIXES):
+        if strict:
+            raise GlossaryLanguageError(i18n.t("glossary.unsupported"))
+        return None
+    if language and language != target:
+        if strict:
+            raise GlossaryLanguageError(i18n.t("glossary.mismatch", language=i18n.t("lang." + language)))
         return None
     path = Path(base) if resolved else glossary_path_for_language(base, target)
     return path if not must_exist or path.is_file() else None

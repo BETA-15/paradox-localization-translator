@@ -2,6 +2,8 @@
 
 STRINGS = {
     "glossary.without": 'No se encontró un glosario adecuado. Se traducirá sin glosario.',
+    "glossary.unsupported": 'El idioma de este glosario no es compatible.',
+    "glossary.mismatch": 'Idioma del glosario: {language}. Elige ese idioma u otro archivo.',
     'status.quote_review': 'Revisar ({count})',
     'review.button': 'Revisar por línea',
     'review.blocked': 'Correspondencia dudosa o archivo modificado. Guardado suspendido. Revisa el original y las traducciones.',

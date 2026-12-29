@@ -302,6 +302,8 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     assert new.pop("review.ask") == '原文 · {source}\n旧訳 · {old}\nMod · {installed}\n新訳 · {new}\n\nこの案を採用しますか？ 全件を個別に採用するとファイルを更新します。'
     assert new.pop("u9.output_preserved") == "{path} は変更していません。成功した {saved} 行はキャッシュに保存し、{failed} 行は翻訳に失敗しました。"
     assert new.pop("glossary.without") == "該当する用語集がないため、用語集なしで翻訳します。"
+    assert new.pop("glossary.unsupported") == "この用語集の言語は使えません"
+    assert new.pop("glossary.mismatch") == "この用語集は{language}用です。言語またはファイルを選び直してください。"
     assert new.pop("u9.invalid_source_rows") == "原文の項目を読み取れないため、処理をスキップしました。ファイルの形式を確認してください。"
     assert new.pop("u9.restore_recovery") == "復元を元に戻せませんでした。退避先"
     assert new.pop("u9.storage_conflict") == "保存先に同名の項目があります。コピーを中止しました。"

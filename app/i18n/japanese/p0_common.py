@@ -2,6 +2,8 @@
 
 STRINGS = {
     "glossary.without": '該当する用語集がないため、用語集なしで翻訳します。',
+    "glossary.unsupported": 'この用語集の言語は使えません',
+    "glossary.mismatch": 'この用語集は{language}用です。言語またはファイルを選び直してください。',
     'status.quote_review': '確かめが要る（{count}件）',
     'review.button': '1行ずつ確認',
     'review.blocked': '行の対応が不明か、確認中に内容が変わりました。保存を保留しました。原文と既存訳を確認してください。',

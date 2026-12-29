@@ -340,9 +340,20 @@ def _glossary_language(app):
     return _target_lang_from_choice(var.get()) if var is not None else core.DEFAULT_TARGET_LANG
 
 
-def _selected_glossary_path(app):
-    return core.glossary_path_for_language(app.glossary_path_var.get() or DEFAULT_GLOSSARY,
-                                           _glossary_language(app))
+def _selected_glossary_path(app, target=None, *, silent=True, display=None):
+    """Resolve an editable destination, including a file that has yet to be created."""
+    try:
+        path = core.translation_glossary_path(app.glossary_path_var.get().strip() or DEFAULT_GLOSSARY,
+                                              target or _glossary_language(app), must_exist=False, strict=True)
+    except core.GlossaryLanguageError as exc:
+        if display is not None:
+            display.set(str(exc))
+        if not silent:
+            messagebox.showerror(APP_NAME, str(exc))
+        return None
+    if display is not None:
+        display.set(i18n.t('u4.language_file', path=path))
+    return path
 
 
 def _reload_restored_glossary(app):
@@ -366,7 +377,9 @@ def _manual_glossary_rows(app):
 
 
 def _glossary_table_ready(app, *, adding=False, save_as=False):
-    path=_selected_glossary_path(app)
+    path=_selected_glossary_path(app, silent=False)
+    if path is None:
+        return False
     if path.resolve()==getattr(app,"_glossary_unsafe_path",None) or core.glossary_file_problem(path):
         messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unsupported_save'))
         return False
@@ -383,7 +396,12 @@ def _existing_language_glossary(base_path, target_lang):
 
 
 def _queue_glossary(events, channel, base, target):
-    path = _existing_language_glossary(base, target)
+    try:
+        path = core.translation_glossary_path(base, target, strict=True)
+    except core.GlossaryLanguageError as exc:
+        events.put((channel, i18n.t("u1.translation_target", target_name=_target_lang_choice(target),
+                                    glossary=str(exc) + " · " + i18n.t("glossary.without"))))
+        return None
     if base and not path:
         note = i18n.t("u1.no_glossary") + " · " + i18n.t("glossary.without")
     elif path:
@@ -3536,8 +3554,8 @@ class App(BaseTk):
         language_choice.pack(side="left",padx=6)
         language_choice.bind("<<ComboboxSelected>>",lambda event:self.load_glossary_ui(silent=True))
         WrappingLabel(t,textvariable=self.glossary_actual_path_var).pack(fill="x",pady=(0,6))
-        self.glossary_path_var.trace_add("write",lambda *args:self.glossary_actual_path_var.set(
-            i18n.t('u4.language_file', path=_selected_glossary_path(self))))
+        self.glossary_path_var.trace_add("write",lambda *args:_selected_glossary_path(
+            self, display=self.glossary_actual_path_var))
         top=ttk.LabelFrame(t,text=i18n.t('u4.settings'),padding=8); top.pack(fill="x",pady=(0,6))
         ttk.Label(top,text=i18n.t('u4.file')).pack(side="left")
         ttk.Entry(top,textvariable=self.glossary_path_var).pack(side="left",fill="x",expand=True,padx=6)
@@ -12290,8 +12308,9 @@ class App(BaseTk):
         if not dst:
             messagebox.showinfo(APP_NAME, i18n.t('u4.enter_translation', target_name=i18n.t("lang." + target_lang)))
             return
-        p=core.translation_glossary_path(self.glossary_path_var.get() or DEFAULT_GLOSSARY, target_lang, must_exist=False)
-        if p is None or core.glossary_file_problem(p):
+        p=_selected_glossary_path(self, target_lang, silent=False)
+        if p is None: return
+        if core.glossary_file_problem(p):
             _show_unsupported_glossary_save()
             return
         gl=core.load_glossary(p)
@@ -12303,7 +12322,10 @@ class App(BaseTk):
             ):
                 return
         gl[src]=dst
-        core.save_glossary(p,gl)
+        if p != _selected_glossary_path(self, _editor_target_lang(self, "review"), silent=False): return
+        if core.save_glossary(p,gl) is False:
+            _show_unsupported_glossary_save()
+            return
         if target_lang == core.DEFAULT_TARGET_LANG: self.glossary_path_var.set(str(p))
         # QA / 比較編集から明示的に保存した語は「手動用語」として扱う。
         variants=core.load_json(core.glossary_variants_path(p),{})
@@ -12432,6 +12454,8 @@ class App(BaseTk):
         if self.auto_glossary_controller is not None:
             messagebox.showinfo(APP_NAME, i18n.t('u4.generation_busy'))
             return
+        glossary_path=_selected_glossary_path(self, target_lang, silent=False)
+        if glossary_path is None: return
         pairs=self._auto_glossary_pairs_from_origin(origin)
         if not pairs:
             if origin == "review":
@@ -12445,7 +12469,6 @@ class App(BaseTk):
         self.llm_operation=i18n.t('u4.generation')
         self.auto_glossary_controller=core.TranslationController(progress_callback=lambda p:self.events.put(("auto_glossary_progress",p)))
         settings={"provider":self.provider_var.get(),"url":self.url_var.get().strip(),"model":self.model_var.get().strip(),"preset":self.preset_var.get(),"api_key":self.api_key_var.get().strip()}
-        glossary_path=core.glossary_path_for_language(self.glossary_path_var.get() or DEFAULT_GLOSSARY,target_lang)
         include_phrases_var=getattr(self,"auto_glossary_include_phrases_var",None)
         include_phrases=bool(include_phrases_var.get()) if include_phrases_var is not None else False
         def work():
@@ -12453,6 +12476,7 @@ class App(BaseTk):
                 candidates=core.build_auto_glossary_candidates(pairs,target_lang=target_lang)
                 if candidates and target_lang == "japanese":
                     candidates=core.resolve_auto_glossary_conflicts(settings["provider"],settings["url"],settings["model"],candidates,settings["preset"],settings["api_key"],self.auto_glossary_controller)
+                core.translation_glossary_path(glossary_path, target_lang, resolved=True, must_exist=False, strict=True)
                 if core.glossary_file_problem(glossary_path):
                     self.events.put(("auto_glossary_save_error",i18n.t('u4.unsupported_save')))
                     return
@@ -12470,7 +12494,7 @@ class App(BaseTk):
         if not hasattr(self,"auto_glossary_tree"):
             return
         path=_selected_glossary_path(self)  # 用語集タブで選んでいる言語の用語集
-        if core.glossary_file_problem(path):
+        if path is None or core.glossary_file_problem(path):
             return
         glossary=core.load_glossary(path)
         metadata=self._glossary_variant_metadata()
@@ -12505,6 +12529,7 @@ class App(BaseTk):
 
     def _glossary_variant_metadata(self):
         p=_selected_glossary_path(self)
+        if p is None: return {}
         data=core.load_json(core.glossary_variants_path(p), {})
         return data if isinstance(data,dict) else {}
 
@@ -12589,9 +12614,11 @@ class App(BaseTk):
         if self.glossary_import_busy or (self.glossary_import_thread and self.glossary_import_thread.is_alive()):
             messagebox.showinfo(APP_NAME,i18n.t('u4.import_busy'))
             return False
+        path=_selected_glossary_path(self, target_lang, silent=False)
+        if path is None: return False
         self._set_glossary_import_busy(True,i18n.t("u4.import_started") if status is None else status)
         self.glossary_import_target_lang=target_lang
-        self.glossary_import_target_path=str(core.glossary_path_for_language(self.glossary_path_var.get() or DEFAULT_GLOSSARY,target_lang))
+        self.glossary_import_target_path=str(path)
         def run():
             try:
                 worker()
@@ -12606,7 +12633,15 @@ class App(BaseTk):
         if not candidates:
             self.events.put(("glossary_import_done",{"label":label,"empty":True,"stats":stats or {}}))
             return
-        glossary_path=Path(getattr(self,"glossary_import_target_path",str(DEFAULT_GLOSSARY)))
+        if not getattr(self, "glossary_import_target_lang", None):
+            self.events.put(("glossary_import_save_error",i18n.t('u4.unsupported_save')))
+            return
+        try:
+            glossary_path=core.translation_glossary_path(self.glossary_import_target_path,
+                self.glossary_import_target_lang, resolved=True, must_exist=False, strict=True)
+        except core.GlossaryLanguageError as exc:
+            self.events.put(("glossary_import_error",str(exc)))
+            return
         if core.glossary_file_problem(glossary_path):
             self.events.put(("glossary_import_save_error",i18n.t('u4.unsupported_save')))
             return
@@ -12724,7 +12759,8 @@ class App(BaseTk):
                              english=stats.get('english',0), chinese=stats.get('chinese',0), unmatched=stats.get('unmatched',0))
             messagebox.showinfo(APP_NAME,msg)
             return
-        path=_selected_glossary_path(self)
+        path=_selected_glossary_path(self, silent=False)
+        if path is None: return
         if core.glossary_file_problem(path):
             _show_unsupported_glossary_save()
             return
@@ -12851,7 +12887,7 @@ class App(BaseTk):
         if p:
             self.glossary_path_var.set(p)
             self.load_glossary_ui(silent=True)
-            if not _existing_language_glossary(p, _glossary_language(self)):
+            if _selected_glossary_path(self, silent=False) and not _existing_language_glossary(p, _glossary_language(self)):
                 self.progress_text.set(i18n.t("glossary.without"))
 
     def show_selected_glossary_note(self, tree):
@@ -12917,13 +12953,15 @@ class App(BaseTk):
         ttk.Radiobutton(options,text=i18n.t('u4.replace'),variable=mode,value="replace").pack(side="left")
         destination=tk.StringVar()
         def update_destination(*args):
-            path=core.glossary_path_for_language(self.glossary_path_var.get() or DEFAULT_GLOSSARY,_target_lang_from_choice(language.get()))
+            path=_selected_glossary_path(self, _target_lang_from_choice(language.get()), display=destination)
+            if path is None: return
             destination.set(i18n.t('u4.destination', path=path))
         language.trace_add("write",update_destination); update_destination()
         WrappingLabel(dialog,textvariable=destination).pack(fill="x",padx=8)
         WrappingLabel(dialog,text=i18n.t('u4.replace_help')).pack(fill="x",padx=8)
         def import_selected():
-            path=core.glossary_path_for_language(self.glossary_path_var.get() or DEFAULT_GLOSSARY,_target_lang_from_choice(language.get()))
+            path=_selected_glossary_path(self, _target_lang_from_choice(language.get()), silent=False)
+            if path is None: return
             try:
                 result=core.save_paratranz_import(path,classified,mode.get())
             except (OSError,ValueError) as exc:
@@ -12941,7 +12979,9 @@ class App(BaseTk):
         ttk.Button(buttons,text=i18n.t('u4.abort'),command=dialog.destroy).pack(side="right",padx=6)
 
     def show_glossary_notation_rules(self):
-        path=core.glossary_notation_rules_path(_selected_glossary_path(self))
+        selected=_selected_glossary_path(self, silent=False)
+        if selected is None: return
+        path=core.glossary_notation_rules_path(selected)
         try:
             data=json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"rules":[],"note_rules":[]}
             if not isinstance(data,dict) or any(not isinstance(data.get(key,[]),list) or any(not isinstance(entry,dict) for entry in data.get(key,[])) for key in ("rules","note_rules")):
@@ -12959,10 +12999,15 @@ class App(BaseTk):
     def load_glossary_ui(self,silent=False):
         if hasattr(self,"_refresh_glossary_import_language_labels"):
             self._refresh_glossary_import_language_labels()
-        p=_selected_glossary_path(self)
+        p=_selected_glossary_path(self, silent=silent, display=getattr(self,"glossary_actual_path_var",None))
+        if p is None:
+            self._glossary_loaded_path=None
+            for name in ("glossary_tree", "auto_glossary_tree"):
+                tree=getattr(self,name,None)
+                if tree is not None:
+                    for row in tree.get_children(): tree.delete(row)
+            return False
         label=i18n.t("lang." + _glossary_language(self))
-        if hasattr(self,"glossary_actual_path_var"):
-            self.glossary_actual_path_var.set(i18n.t('u4.language_file', path=p))
         for tree_name in ("glossary_tree","auto_glossary_tree"):
             tree=getattr(self,tree_name,None)
             if tree is not None and hasattr(tree,"heading"):
@@ -13038,6 +13083,7 @@ class App(BaseTk):
             key=str(self.glossary_tree.item(row,"values")[0])
             gl.pop(key,None)
             if removed is not None: removed.add(key)
+        if p != _selected_glossary_path(self, silent=False): return
         if core.save_glossary(p,gl,rename=rename,removed=removed) is False:
             messagebox.showerror(i18n.t('u4.save_error'),i18n.t('u4.unreadable_glossary'))
             return
@@ -13066,16 +13112,20 @@ class App(BaseTk):
         self.progress_text.set(i18n.t('u4.saved', path=p))
 
     def add_glossary_term(self):
+        path=_selected_glossary_path(self, silent=False)
+        if path is None: return
         src=simpledialog.askstring(i18n.t('u4.add_term'),i18n.t('u4.source_languages'),parent=self)
         if not src: return
         dst=simpledialog.askstring(i18n.t('u4.add_term'),i18n.t('u4.fixed_translation', source=src, target_name=i18n.t("lang." + _glossary_language(self))),parent=self)
         if dst:
             # 手動追加した語は自動分類メタデータから外し、左側へ表示する。
+            if path != _selected_glossary_path(self, silent=False): return
             if not _glossary_table_ready(self,adding=True): return
             self.save_glossary_ui(manual_term=(src,dst))
 
     def edit_glossary_term(self):
         if not _glossary_table_ready(self): return
+        path=_selected_glossary_path(self)
         sel=self.glossary_tree.selection()
         if not sel: return
         src,dst=self.glossary_tree.item(sel[0],"values")
@@ -13084,11 +13134,12 @@ class App(BaseTk):
         ndst=simpledialog.askstring(i18n.t('u4.edit_term'),i18n.t("lang." + _glossary_language(self)),initialvalue=dst,parent=self)
         if ndst is None: return
         if nsrc!=src:
-            old=core.load_glossary(_selected_glossary_path(self)).get(nsrc)
+            old=core.load_glossary(path).get(nsrc)
             if old is not None and not messagebox.askyesno(
                 APP_NAME,i18n.t('u4.overwrite_manual',source=nsrc,old=old,target=ndst)
             ):
                 return
+        if path != _selected_glossary_path(self, silent=False): return
         self.save_glossary_ui(manual_term=(nsrc,ndst),previous_source=src,edited_row=sel[0])
 
     def delete_glossary_term(self):

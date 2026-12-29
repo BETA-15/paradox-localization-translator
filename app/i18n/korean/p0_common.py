@@ -2,6 +2,8 @@
 
 STRINGS = {
     "glossary.without": '해당 용어집이 없어 용어집 없이 번역합니다.',
+    "glossary.unsupported": '이 용어집의 언어는 지원되지 않습니다.',
+    "glossary.mismatch": '용어집 언어는 {language}입니다. 해당 언어나 다른 파일을 선택하세요.',
     'status.quote_review': '확인 필요 ({count})',
     'review.button': '한 줄씩 확인',
     'review.blocked': '대응 관계가 불분명하거나 파일이 변경되어 저장을 보류했습니다. 원문과 번역을 확인하세요.',

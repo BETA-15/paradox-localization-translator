@@ -2,6 +2,8 @@
 
 STRINGS = {
     "glossary.without": 'No matching glossary found. Translation will proceed without one.',
+    "glossary.unsupported": 'This glossary’s language is not supported.',
+    "glossary.mismatch": 'This glossary is for {language}. Select the matching language or a different file.',
     'status.quote_review': 'Review required ({count})',
     'review.button': 'Review each row',
     'review.blocked': 'Cannot match rows or the files changed during review. Saving is on hold. Check the source and translations.',

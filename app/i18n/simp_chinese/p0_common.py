@@ -2,6 +2,8 @@
 
 STRINGS = {
     "glossary.without": '未找到匹配的术语表，将不使用术语表进行翻译。',
+    "glossary.unsupported": '不支持此术语表的语言。',
+    "glossary.mismatch": '此术语表的语言为{language}。请选择该语言或其他文件。',
     'status.quote_review': '需要确认（{count} 行）',
     'review.button': '逐行确认',
     'review.blocked': '行对应关系不明或文件已改变。已暂停保存，请检查原文和译文。',

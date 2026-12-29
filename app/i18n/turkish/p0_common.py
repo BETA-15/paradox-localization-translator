@@ -2,6 +2,8 @@
 
 STRINGS = {
     "glossary.without": 'Uygun sözlük bulunamadı. Çeviri sözlüksüz sürecek.',
+    "glossary.unsupported": 'Bu terim listesinin dili desteklenmiyor.',
+    "glossary.mismatch": 'Terim listesinin dili: {language}. Bu dili veya başka bir dosya seçin.',
     'status.quote_review': 'Kontrol gerekli ({count})',
     'review.button': 'Tek tek incele',
     'review.blocked': 'Satırlar eşleşmiyor veya dosya değişti. Kayıt bekletiliyor. Kaynağı ve çevirileri denetleyin.',

@@ -2,6 +2,8 @@
 
 STRINGS = {
     "glossary.without": 'Kein passendes Glossar gefunden. Die Übersetzung erfolgt ohne Glossar.',
+    "glossary.unsupported": 'Die Sprache dieses Glossars wird nicht unterstützt.',
+    "glossary.mismatch": 'Sprache des Glossars: {language}. Wählen Sie diese Sprache oder eine andere Datei.',
     'status.quote_review': 'Prüfung nötig ({count})',
     'review.button': 'Einzeln prüfen',
     'review.blocked': 'Zuordnung unklar oder Datei geändert. Speichern ausgesetzt. Bitte Quelle und Übersetzungen prüfen.',

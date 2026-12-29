@@ -2,6 +2,8 @@
 
 STRINGS = {
     "glossary.without": 'Aucun glossaire correspondant. La traduction se fera sans glossaire.',
+    "glossary.unsupported": 'La langue de ce glossaire n’est pas prise en charge.',
+    "glossary.mismatch": 'Langue du glossaire\xa0: {language}. Sélectionnez cette langue ou un autre fichier.',
     'status.quote_review': 'À vérifier ({count})',
     'review.button': 'Vérifier par ligne',
     'review.blocked': 'Correspondance incertaine ou fichier modifié. Enregistrement suspendu. Vérifiez la source et les traductions.',
