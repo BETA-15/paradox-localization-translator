@@ -160,16 +160,9 @@ def game_language_warning(target_lang: str, path=None, preset: str = "") -> str:
     basis = bool(game_for_translation(path, ""))
     return (i18n.t('u9.unsupported_game_language' if basis else 'u9.unsupported_game_language_with_preset', game=game, target_name=i18n.t("lang." + target_lang), target_lang=target_lang, supported_game=game, supported_languages=names))
 
-LINE_PATTERN = re.compile(
+LINE_PREFIX = re.compile(
     r'^(?P<indent>\s*)(?P<key>[A-Za-z0-9_.\-\'&][A-Za-z0-9_.\-\'& ]*)\s*:\s*'
-    r'(?P<version>\d+\s+)?'
-    r'"(?P<value>(?:[^"\\]|\\.)*)"'
-    r'(?P<trailing>.*)$'
-)
-LOOSE_LINE_PATTERN = re.compile(
-    r'^(?P<indent>\s*)(?P<key>[A-Za-z0-9_.\-\'&][A-Za-z0-9_.\-\'& ]*)\s*:\s*'
-    r'(?P<version>\d+\s+)?'
-    r'"(?P<value>.*)"\s*(?P<trailing>#.*)?$'
+    r'(?P<version>\d+\s+)?"'
 )
 HEADER_PATTERN = re.compile(r'^\s*l_(?P<lang>[a-z_]+)\s*:\s*$')
 
@@ -646,19 +639,41 @@ def text_hash(s: str) -> str:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()[:16]
 
 
-def escape_localization_value(value: str) -> str:
-    """Escape literal quotes for a quoted Paradox localization value."""
-    out = []
-    i = 0
-    while i < len(value):
-        ch = value[i]
-        if ch == "\\" and i + 1 < len(value):
-            out.extend((ch, value[i + 1]))
-            i += 2
+def _scan_localization_value(text: str, start: int = 0, *, writing: bool = False):
+    """値と末尾を分ける。読み書きとも、直前の連続した逆斜線が奇数なら引用符は本文。"""
+    slashes = 0
+    inner = False
+    parts = []
+    for pos in range(start, len(text)):
+        ch = text[pos]
+        if ch == "\\":
+            slashes += 1
             continue
-        out.append('\\"' if ch == '"' else ch)
-        i += 1
-    return "".join(out)
+        if ch == '"' and slashes % 2 == 0:
+            if writing:
+                parts.extend((text[start:pos], '\\"'))
+                start = pos + 1
+            elif inner:
+                inner = False
+            else:
+                # 生の内側引用符も対で許す。外側の閉じの後だけコメントを認める。
+                after = pos + 1
+                while after < len(text) and text[after].isspace():
+                    after += 1
+                if after == len(text) or text[after] == "#":
+                    return text[start:pos], text[pos + 1:]
+                inner = True
+        slashes = 0
+    if writing:
+        parts.append(text[start:])
+        if slashes % 2:
+            parts.append("\\")  # この後に書き足す外側の閉じ引用符を保護する。
+        return "".join(parts), ""
+    return None
+
+
+def escape_localization_value(value: str) -> str:
+    return _scan_localization_value(value, writing=True)[0]
 
 
 EXTRA_RULES_LIMIT = 2000
@@ -2303,16 +2318,26 @@ def detect_source_lang(path: Path, first_lines: list) -> str:
     return "english"
 
 
+@dataclass(frozen=True)
+class _LocalizationRow:
+    prefix: re.Match
+    value: str
+    trailing: str
+
+    def group(self, name):
+        if name == "value":
+            return self.value
+        if name == "trailing":
+            return self.trailing
+        return self.prefix.group(name)
+
+
 def parse_line(line: str):
-    m = LINE_PATTERN.match(line)
-    if m:
-        trailing = m.group("trailing") or ""
-        if re.search(r'^[^#\n]*"[^"]*"', trailing):
-            loose = LOOSE_LINE_PATTERN.match(line)
-            if loose and len(loose.group("value")) > len(m.group("value")):
-                return loose
-        return m
-    return LOOSE_LINE_PATTERN.match(line)
+    prefix = LINE_PREFIX.match(line)
+    if not prefix:
+        return None
+    parsed = _scan_localization_value(line, prefix.end())
+    return _LocalizationRow(prefix, *parsed) if parsed is not None else None
 
 
 def localization_lines(text: str, *, keepends=False):
