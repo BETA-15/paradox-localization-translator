@@ -5429,7 +5429,7 @@ class App(BaseTk):
             keys=set()
             for f in core.gather_yml_files(loc):
                 try:
-                    lang,entries,_=core.parse_localization_file(f)
+                    lang,entries,_=core.parse_localization_file(f, allow_notes=False)
                 except Exception as exc:
                     meta[rid].setdefault("read_errors", {})[str(f)] = str(exc)
                     continue
@@ -5489,7 +5489,7 @@ class App(BaseTk):
             except Exception: rid=str(root)
             for f in core.gather_yml_files(loc):
                 try:
-                    lang,entries,_=core.parse_localization_file(f)
+                    lang,entries,_=core.parse_localization_file(f, allow_notes=False)
                 except Exception:
                     continue
                 if lang!=target_lang: continue
@@ -5631,7 +5631,7 @@ class App(BaseTk):
         source_keys=set(); jp_files=[]; english_files=[]; chinese_files=[]; jp_key_files={}; jp_values={}
         read_errors = {}
         for f in core.gather_yml_files(loc):
-            try: lang,entries,_=core.parse_localization_file(f)
+            try: lang,entries,_=core.parse_localization_file(f, allow_notes=False)
             except Exception as exc:
                 read_errors[str(f)] = str(exc)
                 continue
@@ -5991,7 +5991,7 @@ class App(BaseTk):
                         if not loc:
                             raise FileNotFoundError(i18n.t("u7.localization_folder_not_found"))
                         for path in core.gather_yml_files(loc):
-                            core.parse_localization_file(path)
+                            core.parse_localization_file(path, allow_notes=False)
                     changed=self._apply_localization_removal_plan(plan)
                     moved=0
                     for target_root,values in move_values_by_target.items():
@@ -8045,7 +8045,7 @@ class App(BaseTk):
                         bdst = backup_root / rel
                         bdst.parent.mkdir(parents=True, exist_ok=True)
                         core._replace_translation(bdst, backup=patch_file); backed.add(patch_file)
-                core.upsert_localization_values(patch_file, added_values, target_lang)
+                core.upsert_localization_values(patch_file, added_values, target_lang, allow_notes=True)
             source_mod_root = Path(item.get("mod_root", ""))
             validation_text = i18n.t('u1.validation_unknown')
             if source_mod_root.is_dir():

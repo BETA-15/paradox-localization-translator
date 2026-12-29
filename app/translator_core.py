@@ -2388,7 +2388,7 @@ class _LocalizationScan:
         return {m.group("key").strip(): m.group("value") for m in self.rows if m}
 
 
-def scan_localization_lines(lines):
+def scan_localization_lines(lines, *, allow_notes=False):
     """読めない行と、翻訳対象ではない行を区別し、物理行番号を保持する。"""
     rows, invalid = [], []
     for number, line in enumerate(lines, 1):
@@ -2396,15 +2396,17 @@ def scan_localization_lines(lines):
         row = None
         if content and not HEADER_PATTERN.fullmatch(content):
             row = parse_line(line)
-            if not row:
+            # キー区切りも引用符もない独立行は、読み取り・補完時に原形を保持。
+            # 診断修復ではこの行も不明とし、削除根拠に使わない。
+            if not row and (not allow_notes or ":" in content or '"' in content):
                 invalid.append(number)
         rows.append(row)
     return _LocalizationScan(rows, invalid)
 
 
-def parse_localization_file(path: Path) -> Tuple[str, Dict[str, str], List[str]]:
+def parse_localization_file(path: Path, *, allow_notes=True) -> Tuple[str, Dict[str, str], List[str]]:
     lines = localization_lines(read_localization_text(path))
-    scan = scan_localization_lines(lines)
+    scan = scan_localization_lines(lines, allow_notes=allow_notes)
     scan.require_complete(path)
     return detect_source_lang(path, lines), scan.entries(), lines
 
@@ -4139,8 +4141,8 @@ def target_language_of_pair(pair: dict, default: str = DEFAULT_TARGET_LANG) -> s
 def _discard_new_qa_output(source, target):
     # 修復中に原文・新規出力のどちらかが読めなくなった場合も削除しない。
     if target.exists():
-        parse_localization_file(source)
-        parse_localization_file(target)
+        parse_localization_file(source, allow_notes=False)
+        parse_localization_file(target, allow_notes=False)
         target.unlink(missing_ok=True)
 
 
@@ -4847,8 +4849,8 @@ Glossary:\n{glossary_text}"""
     return restore_text(raw.strip().strip('`').strip(), tokens)
 
 
-def _update_last_rows(path, lines, pending):
-    rows = scan_localization_lines(lines).require_complete(path)
+def _update_last_rows(path, lines, pending, *, allow_notes=False):
+    rows = scan_localization_lines(lines, allow_notes=allow_notes).require_complete(path)
     # parse_localization_file retains the last parsed occurrence of each key.
     for index in range(len(lines) - 1, -1, -1):
         if not pending:
@@ -5192,7 +5194,7 @@ def translate_single_text(url: str, model: str, text: str, source_lang: str = "e
     return restore_text(out, tokens)
 
 
-def upsert_localization_values(path: Path, values: Dict[str, str], target_lang: str = "japanese") -> int:
+def upsert_localization_values(path: Path, values: Dict[str, str], target_lang: str = "japanese", *, allow_notes=False) -> int:
     """Update existing keys and append missing keys to a Paradox localization YAML file."""
     path = Path(path)
     if not values:
@@ -5205,7 +5207,7 @@ def upsert_localization_values(path: Path, values: Dict[str, str], target_lang: 
         lines = [f"l_{target_lang}:"]
     pending = dict(values)
     out = lines
-    _update_last_rows(path, out, pending)
+    _update_last_rows(path, out, pending, allow_notes=allow_notes)
     changed = len(values) - len(pending)
     if pending:
         if not out:
