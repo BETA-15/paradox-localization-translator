@@ -1,6 +1,8 @@
 """U7 総合診断・バックアップ復元（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.history.incomplete': 'Unvollständig (nicht wiederherstellbar)',
+    'u7.history.remaining': 'Löschen unvollständig. Verbleibender Ordner und Inhalt\n{path}\n{items}',
     "u7.history.pending": 'Speichern unbestätigt',
     'u7.history.file': 'Dateisicherung',
     'u7.history.rows': '{count} geänderte Zeilen',

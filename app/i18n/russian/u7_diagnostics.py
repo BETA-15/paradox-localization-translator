@@ -1,6 +1,8 @@
 """U7 総合診断・バックアップ復元（russian）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.history.incomplete': 'Неполная копия (восстановление невозможно)',
+    'u7.history.remaining': 'Удаление не завершено. Оставшаяся папка и её содержимое\n{path}\n{items}',
     "u7.history.pending": 'Запись не подтверждена',
     'u7.history.file': 'Копия файла',
     'u7.history.rows': 'Строк изменено {count}',

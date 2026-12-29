@@ -1,6 +1,8 @@
 """U7 総合診断・バックアップ復元（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.history.incomplete': 'Incompleto (não pode ser restaurado)',
+    'u7.history.remaining': 'Exclusão incompleta. Pasta e itens restantes\n{path}\n{items}',
     "u7.history.pending": 'Gravação não confirmada',
     'u7.history.file': 'Cópia de arquivo',
     'u7.history.rows': '{count} linhas alteradas',

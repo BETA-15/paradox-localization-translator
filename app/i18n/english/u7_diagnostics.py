@@ -1,6 +1,8 @@
 """U7 総合診断・バックアップ復元（english）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.history.incomplete': 'Incomplete (cannot restore)',
+    'u7.history.remaining': 'Deletion incomplete. Remaining folder and items\n{path}\n{items}',
     "u7.history.pending": 'Write unconfirmed',
     'u7.history.file': 'File backup',
     'u7.history.rows': '{count} changed lines',

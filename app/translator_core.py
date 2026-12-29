@@ -482,12 +482,22 @@ def _save_before_change(path, before, after, mod=None):
     return folder
 
 
-def _read_backup(folder):
+def _backup_inventory(folder):
+    """Only inspect the two levels owned by a file backup. Never follow a link."""
     root = _history_root()
-    if root.is_symlink() or folder.parent != root or folder.resolve() != folder or not re.fullmatch(r"\d{8}_\d{6}_[0-9a-f]{32}", folder.name):
+    if (root.is_symlink() or folder.parent != root or folder.resolve() != folder
+            or not folder.is_dir() or not re.fullmatch(r"\d{8}_\d{6}_[0-9a-f]{32}", folder.name)):
         raise ValueError(str(folder))
+    paths = list(folder.iterdir())
+    files = folder / "files"
+    if not files.is_symlink() and files.is_dir():
+        paths.extend(files.iterdir())
+    return sorted(paths)
+
+
+def _read_backup(folder):
     manifest = folder / "manifest.json"
-    if manifest.is_symlink():
+    if manifest.is_symlink() or (folder / "files").is_symlink() or not manifest.is_file():
         raise ValueError(str(manifest))
     data = load_json(manifest, {})
     if data["kind"] != "translation_file" or data["schema"] != 2:
@@ -498,12 +508,27 @@ def _read_backup(folder):
     pending = (folder / "changes.pending").exists()
     diff = folder / ("changes.pending" if pending else "changes.txt")
     if (not path.is_absolute() or path.resolve() != path or path.suffix.lower() not in (".yml", ".yaml")
-            or path.is_relative_to(root.parent) or saved.resolve() != saved or diff.is_symlink()
+            or path.is_relative_to(folder.parent.parent) or saved.resolve() != saved or diff.is_symlink() or not saved.is_file() or not diff.is_file()
             or record["backup"] != str(saved.relative_to(folder))):
         raise ValueError(str(folder))
     return dict(entry_root=folder, target_root=path, backup=saved, mod=data["mod"], pending=pending, diff=diff,
-                count=int(data["count"]), created_at=data["created_at"], digest=data["digest"],
-                size=sum(f.stat().st_size for f in (manifest, saved, diff)))
+                count=int(data["count"]), created_at=data["created_at"], digest=data["digest"])
+
+
+def _backup_entry(folder):
+    paths = _backup_inventory(folder)
+    try:
+        entry = _read_backup(folder)
+        entry["incomplete"] = False
+    except (KeyError, TypeError, ValueError, OSError):
+        # Copy, manifest or diff creation may have stopped at any point. Do not
+        # infer a restore destination from a partial or unreadable manifest.
+        entry = dict(entry_root=folder, target_root=folder, mod=folder.name,
+                     pending=False, incomplete=True, created_at=folder.name[:15], count=None)
+    stat = folder.stat()
+    entry["identity"] = (stat.st_dev, stat.st_ino)
+    entry["size"] = sum(p.lstat().st_size for p in paths if p.is_symlink() or not p.is_dir())
+    return entry
 
 
 def file_backups():
@@ -511,14 +536,16 @@ def file_backups():
     if root.is_dir() and not root.is_symlink():
         for folder in root.iterdir():
             try:
-                yield _read_backup(folder)
-            except (KeyError, TypeError, OSError, ValueError):
+                yield _backup_entry(folder)
+            except (OSError, ValueError):
                 continue
 
 
-def _verified_backup(row):
-    current = _read_backup(row["entry_root"])
-    if any(current[key] != row[key] for key in current):
+def _verified_backup(row, *, deleting=False):
+    current = _backup_entry(row["entry_root"])
+    # Finder may have added metadata since the list was displayed.
+    if ((current["incomplete"] and not deleting)
+            or any(current[k] != row.get(k) for k in current if k != "size")):
         raise ValueError(str(row["entry_root"]))
     return current
 
@@ -538,16 +565,53 @@ def restore_file_backup(row):
         _replace_translation(path, payload=raw, mod=current["mod"])
 
 
+class BackupDeletionError(OSError):
+    def __init__(self, cause, folder, left):
+        self.folder = folder
+        self.items = "\n".join(left)
+        self.cause = cause
+        super().__init__(f"{cause}\n{folder}\n{self.items}")
+
+
 def delete_file_backup(row):
     """Delete the selected file record only. Never apply generations or age limits."""
     with _TRANSLATION_LOCK:
-        current = _verified_backup(row)
+        current = _verified_backup(row, deleting=True)
         folder = current["entry_root"]
-        current["backup"].unlink()
-        (folder / "files").rmdir()
-        current["diff"].unlink()
-        (folder / "manifest.json").unlink()
-        folder.rmdir()
+        files = folder / "files"
+        try:
+            paths = _backup_inventory(folder)
+            # Preflight the whole selection before removing even one file.
+            copies = []
+            for path in paths:
+                if path.is_symlink():
+                    raise ValueError(str(path))
+                if path == files and path.is_dir():
+                    continue
+                if not path.is_file():
+                    raise ValueError(str(path))
+                if path.name.startswith("."):
+                    continue
+                if path.parent == files and path.suffix.lower() in (".yml", ".yaml"):
+                    copies.append(path)
+                elif path.parent != folder or not (
+                        path.name in {"changes.pending", "changes.txt", "manifest.json"}
+                        or re.fullmatch(r"manifest\.json\.[a-zA-Z0-9_-]+\.tmp", path.name)):
+                    raise ValueError(str(path))
+            if len(copies) > 1 or (copies and not current["incomplete"] and copies != [current["backup"]]):
+                raise ValueError(str(files))
+            for path in sorted(paths, key=lambda p: (not p.name.startswith("."), p.name == "manifest.json")):
+                if path != files:
+                    path.unlink()
+            if files.exists():
+                files.rmdir()
+            folder.rmdir()
+        except (OSError, ValueError) as exc:
+            try:
+                left = [str(p.relative_to(folder)) for p in _backup_inventory(folder)]
+            except (OSError, ValueError) as scan_error:
+                left = [str(scan_error)]
+            raise BackupDeletionError(exc, folder, left) from exc
 
 
 def _prepare_translation(path, after, mod=None):

@@ -1,6 +1,8 @@
 """Traduction française — diagnostic et restauration."""
 
 STRINGS = {
+    'u7.history.incomplete': 'Incomplet (restauration impossible)',
+    'u7.history.remaining': 'Suppression incomplète. Dossier et éléments restants\n{path}\n{items}',
     "u7.history.pending": 'Écriture non confirmée',
     'u7.history.file': 'Copie de fichier',
     'u7.history.rows': '{count} lignes modifiées',

@@ -1,6 +1,8 @@
 """U7 総合診断・バックアップ復元（spanish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.history.incomplete': 'Incompleta (no se puede restaurar)',
+    'u7.history.remaining': 'Eliminación incompleta. Carpeta y elementos restantes\n{path}\n{items}',
     "u7.history.pending": 'Escritura sin confirmar',
     'u7.history.file': 'Copia de archivo',
     'u7.history.rows': '{count} líneas modificadas',

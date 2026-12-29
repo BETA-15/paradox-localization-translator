@@ -1,6 +1,8 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u7.history.incomplete': '未完成（无法恢复）',
+    'u7.history.remaining': '删除未完成。剩余文件夹及内容\n{path}\n{items}',
     "u7.history.pending": '写入未确认',
     'u7.history.file': '单文件备份',
     'u7.history.rows': '已更改 {count} 行',

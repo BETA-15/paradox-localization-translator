@@ -1,6 +1,8 @@
 """U7 종합 진단·백업 복원（korean）。키 앞에는 단위 이름을 붙입니다."""
 
 STRINGS = {
+    'u7.history.incomplete': '미완료(복원 불가)',
+    'u7.history.remaining': '삭제가 완료되지 않았습니다. 남은 폴더와 항목\n{path}\n{items}',
     "u7.history.pending": '저장 미확인',
     'u7.history.file': '파일 백업',
     'u7.history.rows': '변경 {count}줄',

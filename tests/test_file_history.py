@@ -126,7 +126,8 @@ def test_approval_and_restoration_fail_closed(target, monkeypatch, tmp_path):
         assert c.read_review(target)==doc and target.read_bytes()==OLD
     c.accept_review(target,doc,"a",source=src)
     updated=target.read_bytes()
-    row, = records()
+    assert sum(r["incomplete"] for r in records()) == 1
+    row, = [r for r in records() if not r["incomplete"]]
     assert updated!=OLD
     monkeypatch.setattr(c,"_backup_qa_repair_target",fail)
     with pytest.raises(PermissionError):
@@ -191,3 +192,113 @@ def test_migration_of_newer_output_is_reversible(target, tmp_path, monkeypatch, 
         row, = records()
         c.restore_file_backup(row)
     assert target.read_bytes() == OLD and origin.read_bytes() == NEW
+
+
+def test_unfinished_copies_are_visible_counted_and_removable(target, monkeypatch):
+    from unittest.mock import Mock
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "full")
+    with monkeypatch.context() as m:
+        m.setattr(Path, "write_text", full)
+        for _ in range(10):
+            with pytest.raises(OSError):
+                c._replace_translation(target, payload=NEW)
+    rows = records()
+    assert len(rows) == 10
+    assert sum(r["size"] for r in rows) == sum(
+        f.stat().st_size for f in c._history_root().rglob("*") if f.is_file())
+    assert all(r["incomplete"] for r in rows)
+    app = Mock()
+    app._backup_manifest_records.return_value = []
+    app._safe_backup_mod_token.side_effect = str
+    entries = main.App._collect_backup_restore_entries_background(app)
+    assert len(entries) == 10 and all("未完了" in row["kind"] for row in entries)
+    app.backup_restore_tree.selection.return_value = ["one"]
+    app.backup_restore_entry_map = {"one": entries[0]}
+    main.App._on_backup_restore_selected(app)
+    app.backup_restore_btn.config.assert_called_with(state="disabled")
+    with pytest.raises(ValueError):
+        c.restore_file_backup(entries[0])
+    c.delete_file_backup(entries[0])
+    assert len(records()) == 9 and target.read_bytes() == OLD
+
+
+def test_hidden_files_in_selected_backup_are_removed(target):
+    c._replace_translation(target, payload=NEW)
+    row, = records()
+    for folder in (row["entry_root"], row["backup"].parent):
+        (folder / ".DS_Store").write_bytes(b"hidden")
+    c._replace_translation(target, payload=OLD)
+    c.delete_file_backup(row)
+    other, = records()
+    assert other["backup"].read_bytes() == NEW
+    assert not row["entry_root"].exists() and target.read_bytes() == OLD
+
+
+def test_unknown_files_and_links_prevent_partial_delete(target, tmp_path):
+    c._replace_translation(target, payload=NEW)
+    row, = records()
+    unexpected = row["backup"].parent / "other.txt"
+    unexpected.write_text("private")
+    with pytest.raises((ValueError, OSError)):
+        c.delete_file_backup(row)
+    assert row["backup"].read_bytes() == OLD and unexpected.read_text() == "private"
+    unexpected.rename(tmp_path/"private")
+    (row["backup"].parent / ".alias").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises((ValueError, OSError)):
+        c.delete_file_backup(row)
+    assert row["backup"].read_bytes() == OLD and (tmp_path/"private").read_text() == "private"
+
+
+def test_partial_delete_reports_remaining_and_allows_retry(target, monkeypatch):
+    c._replace_translation(target, payload=NEW)
+    row, = records()
+    unlink = Path.unlink
+    def deny(path, *args, **kw):
+        if path.name == "manifest.json":
+            raise PermissionError("denied")
+        return unlink(path, *args, **kw)
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", deny)
+        with pytest.raises(OSError) as exc:
+            c.delete_file_backup(row)
+    assert "manifest.json" in str(exc.value) and str(row["entry_root"]) in str(exc.value)
+    residue, = records()
+    assert residue["incomplete"]
+    c.delete_file_backup(residue)
+    assert not records() and target.read_bytes() == NEW
+
+
+def test_incomplete_entry_cannot_remove_later_completed_copy(target):
+    c._replace_translation(target, payload=NEW)
+    complete, = records()
+    # Simulate listing a copy before its final manifest becomes visible.
+    manifest = complete["entry_root"] / "manifest.json"
+    saved = manifest.with_name("manifest.json.stub.tmp")
+    manifest.rename(saved)
+    incomplete, = records()
+    assert incomplete["incomplete"]
+    saved.rename(manifest)
+    with pytest.raises(ValueError):
+        c.delete_file_backup(incomplete)
+    c.restore_file_backup(complete)
+    assert target.read_bytes() == OLD
+
+
+def test_ui_refreshes_and_reports_a_partial_delete(target, monkeypatch):
+    from unittest.mock import Mock
+    c._replace_translation(target, payload=NEW)
+    row, = records()
+    row.update(file_record=True, state="changed")
+    app = Mock(backup_restore_entry_map={"one": row})
+    app.backup_restore_tree.selection.return_value = ["one"]
+    app._active_file_operation_names.return_value = []
+    error = Mock()
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *a, **kw: True)
+    monkeypatch.setattr(main.messagebox, "showerror", error)
+    monkeypatch.setattr(Path, "rmdir", Mock(side_effect=PermissionError("denied")))
+    main.App._selected_file_action(app, "delete")
+    app._refresh_backup_restore_entries.assert_called_once()
+    detail = error.call_args.args[1]
+    assert str(row["entry_root"]) in detail and "files" in detail and "残った" in detail
+    assert records()[0]["incomplete"]

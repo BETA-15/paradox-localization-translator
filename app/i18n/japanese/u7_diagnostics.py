@@ -1,6 +1,8 @@
 """U7 総合診断・バックアップ復元（japanese）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.history.incomplete': '未完了（復元不可）',
+    'u7.history.remaining': '削除が完了しませんでした。残った場所と項目\n{path}\n{items}',
     "u7.history.pending": '保存未確認の案',
     'u7.history.file': 'ファイル別の控え',
     'u7.history.rows': '変更 {count} 行',

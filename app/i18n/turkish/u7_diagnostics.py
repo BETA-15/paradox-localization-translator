@@ -1,6 +1,8 @@
 """U7 総合診断・バックアップ復元（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.history.incomplete': 'Eksik (geri yüklenemez)',
+    'u7.history.remaining': 'Silme tamamlanmadı. Kalan klasör ve öğeler\n{path}\n{items}',
     "u7.history.pending": 'Yazma doğrulanmadı',
     'u7.history.file': 'Dosya yedeği',
     'u7.history.rows': '{count} satır değişti',

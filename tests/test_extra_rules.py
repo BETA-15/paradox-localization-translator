@@ -283,6 +283,8 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     for p in sorted((root/'app/i18n/japanese').glob('*.py')):
         new.update(strings(p.read_text()))
     assert {k:new.get(k) for k in expected}==expected
+    assert new.pop('u7.history.incomplete') == '未完了（復元不可）'
+    assert new.pop('u7.history.remaining') == '削除が完了しませんでした。残った場所と項目\n{path}\n{items}'
     assert new.pop("u7.history.pending") == "保存未確認の案"
     assert new.pop("u7.history.file") == 'ファイル別の控え'
     assert new.pop("u7.history.rows") == '変更 {count} 行'

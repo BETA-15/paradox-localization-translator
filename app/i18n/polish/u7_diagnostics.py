@@ -1,6 +1,8 @@
 """U7 総合診断・バックアップ復元（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.history.incomplete': 'Niepełna (nie można przywrócić)',
+    'u7.history.remaining': 'Nie udało się usunąć wszystkiego. Pozostały folder i elementy\n{path}\n{items}',
     "u7.history.pending": 'Zapis niepotwierdzony',
     'u7.history.file': 'Kopia pliku',
     'u7.history.rows': 'Zmienione wiersze {count}',

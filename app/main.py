@@ -5227,6 +5227,11 @@ class App(BaseTk):
         # File records are pinned to their original paths, never retargeted by Mod name.
         for row in core.file_backups():
             path = row["target_root"]
+            if row["incomplete"]:
+                entries.append(dict(row, file_record=True, kind=i18n.t("u7.history.incomplete"),
+                                    generation=None, game=self._backup_game_name_for_root(path.parent), state=path.name,
+                                    format=f'{row["size"]:,} B'))
+                continue
             entries.append(dict(row, file_record=True, kind=i18n.t("u7.history.pending" if row["pending"] else "u7.history.file"), generation=None,
                                 game=self._backup_game_name_for_root(path.parent),
                                 state=i18n.t("u7.history.rows", count=row["count"]) + " · " + path.name,
@@ -5355,7 +5360,7 @@ class App(BaseTk):
         target=e.get('target_root')
         if e.get("file_record"):
             self.backup_restore_detail_var.set(f'{e["mod"]} · {e["created_at"]} · {e["state"]} · {e["format"]}\n{target}')
-            self.backup_restore_btn.config(state="normal")
+            self.backup_restore_btn.config(state="disabled" if e.get("incomplete") else "normal")
             return
         exact=i18n.t('u7.the_entire_localization_folder_can_be') if e.get('exact') else i18n.t('u7.this_is_a_legacy_partial_backup')
         target_source=e.get('target_source') or (i18n.t('u7.backup_record') if target else i18n.t('u7.not_identified'))
@@ -5372,6 +5377,9 @@ class App(BaseTk):
         row = self.backup_restore_entry_map.get(sel[0]) if sel else None
         if not row or not row.get("file_record"):
             messagebox.showinfo(APP_NAME, i18n.t("u7.history.select"))
+            return
+        if row.get("incomplete") and action != "delete":
+            messagebox.showinfo(APP_NAME, i18n.t("u7.history.incomplete"))
             return
         path = row["target_root"]
         title = f'{row["mod"]} · {row["created_at"]} · {row["state"]}'
@@ -5391,8 +5399,10 @@ class App(BaseTk):
             if self._active_file_operation_names():
                 return
             if action == "delete":
-                core.delete_file_backup(row)
-                self._refresh_backup_restore_entries()
+                try:
+                    core.delete_file_backup(row)
+                finally:
+                    self._refresh_backup_restore_entries()
             elif action == "restore":
                 def work():
                     try:
@@ -5404,6 +5414,9 @@ class App(BaseTk):
                 self.backup_restore_operation_thread = threading.Thread(target=work, daemon=True, name="file-restore")
                 self.backup_restore_operation_thread.start()
                 self._refresh_operation_states()
+        except core.BackupDeletionError as exc:
+            detail = i18n.t("u7.history.remaining", path=exc.folder, items=exc.items)
+            messagebox.showerror(APP_NAME, f"{exc.cause}\n{detail}")
         except (ValueError, KeyError, TypeError, OSError) as exc:
             messagebox.showerror(APP_NAME, str(exc))
 
