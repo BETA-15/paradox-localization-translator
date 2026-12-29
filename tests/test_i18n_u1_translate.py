@@ -215,6 +215,9 @@ ORIGINAL_CASES.append([
 ORIGINAL_CASES.extend([
     ['u1.extra_rules_item_button', {}, '追加指示…'],
     ['u1.extra_rules_item_title', {}, 'この項目の追加指示'],
+    ['u1.diff_settings_changed', {}, '設定が変わりました。差分翻訳をもう一度開始してください。'],
+    ['u1.diff_resend_fee', {'total': 4, 'repeated': 1},
+     '用語集などの設定により、送信予定の4行のうち1行は訳し直しです。訳し直す行にも利用料金がかかる場合があります。'],
 ])
 
 @pytest.mark.parametrize("key,fields,expected", ORIGINAL_CASES)
