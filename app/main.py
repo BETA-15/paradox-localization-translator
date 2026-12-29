@@ -2151,6 +2151,8 @@ class App(BaseTk):
         if hasattr(threading, "excepthook"):
             threading.excepthook = self._thread_excepthook
 
+        # 起動中のモデル取得などで、復元候補より新しい空の作業状態を作らない。
+        self._startup_restore_pending = True
         self._build_ui()
         for actual, display in ((self.review_src_var,self.review_src_display_var),(self.review_dst_var,self.review_dst_display_var),(self.diff_src_var,self.diff_src_display_var),(self.diff_dst_var,self.diff_dst_display_var)):
             actual.trace_add("write", lambda *_args, a=actual, d=display: d.set(self._localization_display_path(a.get())))
@@ -3826,6 +3828,8 @@ class App(BaseTk):
         self._save_diagnostic_state("app_exit")
         self._save_shared_mod_state_cache("app_exit")
         self._save_workspace_state("app_exit")
+        if getattr(self, "_startup_restore_pending", False):
+            return  # 起動直後の終了でも復元元を残す
         running=bool(self.worker and self.worker.is_alive())
         unfinished=any(not self._queue_item_is_completed(item) for item in self.queue_items)
         if running:
@@ -10954,6 +10958,8 @@ class App(BaseTk):
         }
 
     def _save_workspace_state(self, reason="autosave"):
+        if getattr(self, "_startup_restore_pending", False):
+            return
         if threading.current_thread() is not threading.main_thread():
             try: self.after(0, lambda r=reason:self._save_workspace_state(r))
             except Exception: pass
@@ -11294,14 +11300,18 @@ class App(BaseTk):
         self.progress_text.set(i18n.t('u7.work_restored_saved_by_v_start', previous_version=previous_version))
 
     def _offer_restore_session(self):
-        data,path=self._load_resume_candidate()
-        if not data:
-            return
-        previous_version=data.get("app_version") or data.get("version") or "不明"
-        source_note=""
-        if path==RESUME_STATE_PATH:
-            source_note=i18n.t('u7.restoring_from_the_resume_log_shared')
-        if messagebox.askyesno(APP_NAME,i18n.t('u7.unfinished_work_remains_from_your_last', previous_version=previous_version, source_note=source_note)):
+        try:
+            data,path=self._load_resume_candidate()
+            if not data:
+                return
+            previous_version=data.get("app_version") or data.get("version") or "不明"
+            source_note=""
+            if path==RESUME_STATE_PATH:
+                source_note=i18n.t('u7.restoring_from_the_resume_log_shared')
+            accepted = messagebox.askyesno(APP_NAME,i18n.t('u7.unfinished_work_remains_from_your_last', previous_version=previous_version, source_note=source_note))
+        finally:
+            self._startup_restore_pending = False
+        if accepted:
             self.restore_session(data)
         else:
             self._disable_resume_offer()
