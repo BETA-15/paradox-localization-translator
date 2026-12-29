@@ -116,3 +116,9 @@ def test_review_changed_inputs(translate, changed):
     with pytest.raises(ValueError):
         c.accept_review(dst, c.read_review(dst), "a", source=src)
     assert "旧訳" in dst.read_text()
+
+
+def test_missing_close_after_whitespace(translate):
+    src, dst, result = translate(' a:0 "Word" ', previous='Word" ')
+    assert "旧訳" in dst.read_text()
+    assert result["quote_reviews"] == 1

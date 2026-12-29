@@ -2467,7 +2467,12 @@ def _existing_values(path, target_lang):
 
 def needs_quote_review(row, previous=None):
     # An apparent final quote can also be the last quote in the dialogue.
-    return row.uncertain or bool(previous and previous == text_hash(row.value + '"'))
+    if row.uncertain or not previous:
+        return row.uncertain
+    # Whitespace before the lost delimiter is now part of the suffix.
+    original = row.value + '"'
+    return (previous == text_hash(original)
+            or bool(row.trailing and previous == text_hash(original + row.trailing.partition("#")[0])))
 
 
 def _stage_review(source, target, lang, rows, proposal, previous, failed, snapshot):
@@ -3644,9 +3649,11 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             "issues":qa_report, "repair_events":qa_repair_events,
         })
     report_path = save_error_report(interrupted=False)
+    if quote_reviews:
+        print(i18n.t("status.quote_review", count=quote_reviews))
     if file_errors or total_failed:
         print(i18n.t('u9.completed_with_warnings', skipped_file_count=sum(1 for row in file_errors if row.get('skipped')), failed_count=total_failed))
-    else:
+    elif not quote_reviews:
         print(i18n.t('u9.completed'))
     print(i18n.t('u9.spaces_removed', count=spaces_removed))
     return {"processed": processed, "quote_reviews": quote_reviews, "manual_review": manual_review, "interrupted": False, "jobs": total_jobs, "failed": total_failed,
