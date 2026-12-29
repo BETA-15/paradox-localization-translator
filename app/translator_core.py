@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
+import http.client
 from functools import lru_cache
 import json
 import math
@@ -1629,9 +1630,18 @@ def _urlopen(req: urllib.request.Request, timeout: float):
     localhost宛てでもプロキシへ送るため、起動中のOllama/LM Studioへ接続できなくなる。
     """
     host = urllib.parse.urlsplit(req.full_url).hostname or ""
-    if _is_local_llm_host(host):
-        return _NO_PROXY_OPENER.open(req, timeout=timeout)
-    return _DEFAULT_OPENER.open(req, timeout=timeout)
+    opener = _NO_PROXY_OPENER if _is_local_llm_host(host) else _DEFAULT_OPENER
+    try:
+        return opener.open(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        # 認証値の一部や符号化した値も含み得るので、相手の理由文は使わない。
+        if any(name.lower() in _API_KEY_HEADERS for name, _ in req.header_items()):
+            exc.msg = http.client.responses.get(exc.code, "HTTP error")
+        raise
+    except (OSError, http.client.HTTPException) as exc:
+        if any(name.lower() in _API_KEY_HEADERS for name, _ in req.header_items()):
+            raise urllib.error.URLError(type(exc).__name__) from None
+        raise
 
 
 _URL_SCHEME_PREFIX_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
