@@ -1,6 +1,7 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    "glossary.without": '未找到匹配的术语表，将不使用术语表进行翻译。',
     'status.quote_review': '需要确认（{count} 行）',
     'review.button': '逐行确认',
     'review.blocked': '行对应关系不明或文件已改变。已暂停保存，请检查原文和译文。',

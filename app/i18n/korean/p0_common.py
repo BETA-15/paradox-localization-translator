@@ -1,6 +1,7 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（korean）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "glossary.without": '해당 용어집이 없어 용어집 없이 번역합니다.',
     'status.quote_review': '확인 필요 ({count})',
     'review.button': '한 줄씩 확인',
     'review.blocked': '대응 관계가 불분명하거나 파일이 변경되어 저장을 보류했습니다. 원문과 번역을 확인하세요.',

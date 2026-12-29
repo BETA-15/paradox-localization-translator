@@ -1,6 +1,7 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "glossary.without": 'Nenhum glossário correspondente. A tradução será feita sem glossário.',
     'status.quote_review': 'Revisão necessária ({count})',
     'review.button': 'Revisar por linha',
     'review.blocked': 'Correspondência incerta ou arquivo alterado. Gravação suspensa. Confira o original e as traduções.',

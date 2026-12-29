@@ -671,9 +671,35 @@ def glossary_file_problem(path: Path) -> str:
 def glossary_path_for_language(base_path, target_lang) -> Path:
     """翻訳先の言語の用語集のパス。日本語は今の glossary.json、ほかは同じフォルダの <名前>_<言語>.json。"""
     base_path = Path(base_path)
-    if target_lang == DEFAULT_TARGET_LANG:
+    if target_lang == DEFAULT_TARGET_LANG or base_path.stem.casefold().endswith("_" + target_lang):
         return base_path
     return base_path.with_name(f"{base_path.stem}_{target_lang}.json")
+
+
+def translation_glossary_path(base, target):
+    if not base:
+        return None
+    stem = Path(base).stem.casefold()
+    if any(stem.endswith("_" + lang) and lang != target for lang in TARGET_LANGUAGES):
+        return None
+    path = glossary_path_for_language(base, target)
+    return path if path.is_file() else None
+
+
+def _applied_glossary(settings, target, terms, meta):
+    # A missing setting means keep the caller's dictionary, including its notes.
+    # An empty field or absent file must never revive an earlier selection.
+    if settings.get("glossary_path") is None:
+        return terms, meta
+    path = translation_glossary_path(settings["glossary_path"], target)
+    if path is None:
+        return {}, {}
+    return load_glossary(path), load_glossary_term_meta(path)
+
+
+def _qa_glossary(controller, target, terms, meta):
+    settings = controller.get_runtime_settings() if controller else {}
+    return _applied_glossary(settings, target, terms, meta)
 
 
 def load_glossary(path: Optional[Path]) -> dict:
@@ -3302,21 +3328,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         current_api_key = cfg.get("api_key", api_key)
         current_batch = max(1, int(cfg.get("batch_size", batch_size) or batch_size))
         current_workers = max(1, int(cfg.get("workers", workers) or workers))
-        current_glossary = glossary
-        current_term_meta = term_meta
-        gp = cfg.get("glossary_path")
-        if gp == "":
-            current_glossary = {}
-            current_term_meta = {}
-        elif gp:
-            try:
-                # GUIの実行中設定は言語別に展開する前の共通パス。
-                localized_path = glossary_path_for_language(gp, target_lang)
-                current_glossary = load_glossary(localized_path)
-                current_term_meta = load_glossary_term_meta(localized_path) if localized_path.is_file() else {}
-            except Exception:
-                current_glossary = glossary
-                current_term_meta = term_meta
+        current_glossary, current_term_meta = _applied_glossary(cfg, target_lang, glossary, term_meta)
         # 既存の保存キーを変えず、今回の保留にだけ接続先と用語の照合条件を加える。
         endpoint = (current_url or default_url_for_provider(current_provider)).strip().rstrip("/")
         review_context = text_hash(json.dumps([endpoint, current_term_meta or {}], sort_keys=True))
@@ -3587,7 +3599,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
     glossary = load_glossary(Path(glossary_path)) if glossary_path else {}
-    term_meta = load_glossary_term_meta(Path(glossary_path)) if glossary_path else {}
+    term_meta = load_glossary_term_meta(Path(glossary_path)) if glossary_path and Path(glossary_path).is_file() else {}
     zh_refs = build_chinese_reference_map(input_path) if input_path.is_dir() else {}
     exclude = None if include_target_files else target_lang
     files = gather_yml_files(input_path, exclude)
@@ -3749,18 +3761,19 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             save_cache(cache_file, cache)
             if auto_qa and not stats.get("preserved_existing") and not stats.get("manual_review") and out.exists():
                 try:
+                    qa_terms, qa_meta = _qa_glossary(controller, target_lang, glossary, term_meta)
                     source_ref = f if source_lang != target_lang else None
                     if source_ref:
                         qa_result = qa_file_with_auto_repair(
-                            out, source_ref, source_lang=source_lang, glossary=glossary,
+                            out, source_ref, source_lang=source_lang, glossary=qa_terms,
                             model=model, url=url, provider=provider, api_key=api_key, preset=preset,
                             controller=controller,
                             chinese_basis=(source_lang == "simp_chinese" and target_lang in CHINESE_BASIS_TARGETS),
                             max_passes=qa_repair_max_passes, backup_dir=qa_backup_dir,
                             backup_relative_root=output_path, target_lang=target_lang,
-                            normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=term_meta)
+                            normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=qa_meta)
                     else:
-                        qa_result = qa_file_with_syntax_repair(out, source_ref, source_lang=source_lang, glossary=glossary,
+                        qa_result = qa_file_with_syntax_repair(out, source_ref, source_lang=source_lang, glossary=qa_terms,
                                                                target_lang=target_lang)
                         qa_result.update({"initial_errors":sum(x.get("severity")=="error" for x in qa_result["issues"]),
                                           "final_errors":sum(x.get("severity")=="error" for x in qa_result["issues"]),
@@ -4278,6 +4291,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
         raise ValueError(problem)
     detected_lang = source_lang or detected_lang
     require_no_review(target_path)
+    glossary, term_meta = _qa_glossary(controller, target_lang, glossary, term_meta)
     initial = qa_file(target_path, source_path, source_lang=detected_lang, glossary=glossary, target_lang=target_lang, term_meta=term_meta)
     initial_errors = [x for x in initial if x.get("severity") == "error"]
     events = []
@@ -4297,6 +4311,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
     for pass_no in range(1, max(1, int(max_passes)) + 1):
         if controller:
             controller.wait_if_paused()
+        glossary, term_meta = _qa_glossary(controller, target_lang, glossary, term_meta)
         current = qa_file(target_path, source_path, source_lang=detected_lang, glossary=glossary, target_lang=target_lang, term_meta=term_meta)
         errors = [x for x in current if x.get("severity") == "error" and x.get("repairable")]
         if not errors:
@@ -4322,6 +4337,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
             upsert_localization_values(target_path, updates, target_lang)
             repaired_keys.update(updates)
 
+        glossary, term_meta = _qa_glossary(controller, target_lang, glossary, term_meta)
         current = qa_file(target_path, source_path, source_lang=detected_lang, glossary=glossary, target_lang=target_lang, term_meta=term_meta)
         retry_by_key = {}
         for issue in current:
@@ -4344,6 +4360,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
             jobs.append({"key": key, "value": source_value, "protected": protected,
                          "tokens": tokens, "issue_type": issue_type})
         try:
+            glossary, term_meta = _qa_glossary(controller, target_lang, glossary, term_meta)
             translated = translate_batch(url, model, jobs, detected_lang, glossary=glossary,
                                          preset=preset, controller=controller, provider=provider,
                                          api_key=api_key, chinese_basis=chinese_basis,
@@ -4377,6 +4394,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
         notify("recheck",pass_no=pass_no,updated_keys=len(updates))
 
     notify("final_qa")
+    glossary, term_meta = _qa_glossary(controller, target_lang, glossary, term_meta)
     final = qa_file(target_path, source_path, source_lang=detected_lang, glossary=glossary, target_lang=target_lang, term_meta=term_meta)
     final_errors = [x for x in final if x.get("severity") == "error"]
     rolled_back = False
@@ -4387,6 +4405,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
         events.append({"pass": attempts, "key": "", "issue_type": "file",
                        "action": "rollback", "result": "restored",
                        "reason": i18n.t('u9.repair_no_improvement')})
+        glossary, term_meta = _qa_glossary(controller, target_lang, glossary, term_meta)
         final = qa_file(target_path, source_path, source_lang=detected_lang, glossary=glossary, target_lang=target_lang, term_meta=term_meta)
         final_errors = [x for x in final if x.get("severity") == "error"]
     return {
@@ -5231,7 +5250,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
     glossary = load_glossary(Path(glossary_path)) if glossary_path else {}
-    term_meta = load_glossary_term_meta(Path(glossary_path)) if glossary_path else {}
+    term_meta = load_glossary_term_meta(Path(glossary_path)) if glossary_path and Path(glossary_path).is_file() else {}
 
     if input_path.is_file():
         files = [input_path]
@@ -5313,12 +5332,13 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
             spaces_removed += stats.get("spaces_removed", 0)
             save_cache(cache_file, cache)
             if auto_qa and not stats.get("preserved_existing") and not stats.get("manual_review") and out.exists():
+                qa_terms, qa_meta = _qa_glossary(controller, target_lang, glossary, term_meta)
                 qa_result = qa_file_with_auto_repair(
-                    out, f, source_lang="simp_chinese", glossary=glossary,
+                    out, f, source_lang="simp_chinese", glossary=qa_terms,
                     model=model, url=url, provider=provider, api_key=api_key, preset=preset,
                     controller=controller, chinese_basis=True, max_passes=qa_repair_max_passes,
                     backup_dir=qa_backup_dir, backup_relative_root=output_path,
-                    normalize_spacing=normalize_spacing, target_lang=target_lang, extra_rules=extra_rules, term_meta=term_meta)
+                    normalize_spacing=normalize_spacing, target_lang=target_lang, extra_rules=extra_rules, term_meta=qa_meta)
                 issues = qa_result["issues"]
                 spaces_removed += qa_result.get("spaces_removed", 0)
                 severe = sum(1 for x in issues if x["severity"] == "error")

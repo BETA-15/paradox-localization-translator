@@ -1,6 +1,7 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（spanish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "glossary.without": 'No se encontró un glosario adecuado. Se traducirá sin glosario.',
     'status.quote_review': 'Revisar ({count})',
     'review.button': 'Revisar por línea',
     'review.blocked': 'Correspondencia dudosa o archivo modificado. Guardado suspendido. Revisa el original y las traducciones.',

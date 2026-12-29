@@ -379,8 +379,23 @@ def _glossary_table_ready(app, *, adding=False, save_as=False):
 def _existing_language_glossary(base_path, target_lang):
     if not base_path:
         return None
-    path=core.glossary_path_for_language(base_path,target_lang)
-    return path if path.is_file() else None
+    return core.translation_glossary_path(base_path, target_lang)
+
+
+def _queue_glossary(events, channel, base, target):
+    path = _existing_language_glossary(base, target)
+    if base and not path:
+        note = i18n.t("u1.no_glossary") + " · " + i18n.t("glossary.without")
+    elif path:
+        note = i18n.t("u1.glossary_file", name=path.name)
+    else:
+        note = i18n.t("u1.no_glossary")
+    if base or target != core.DEFAULT_TARGET_LANG:
+        events.put((channel, i18n.t("u1.translation_target", target_name=_target_lang_choice(target), glossary=note)))
+    # Keep the original argument type for the default language and its missing base file.
+    if target == core.DEFAULT_TARGET_LANG and base and (path or not Path(base).exists()):
+        return base
+    return path
 
 
 def _japanese_glossary_only(app):
@@ -3025,7 +3040,7 @@ class App(BaseTk):
                     cache=Path(item.get("cache", "")) if item.get("cache") else self._new_cache_path(inp)
                     item["output"]=str(out); item["cache"]=str(cache)
                     live_item["output"]=str(out); live_item["cache"]=str(cache)
-                    result=core.run_chinese_basis_translation(inp,out,target_lang=_item_target_lang(item),model=settings["model"],url=settings["url"],workers=settings["workers"],batch_size=settings["batch"],cache_path=cache,controller=self.chinese_controller,glossary_path=settings["glossary"] if _item_target_lang(item) == core.DEFAULT_TARGET_LANG else _existing_language_glossary(settings["glossary"], _item_target_lang(item)),preset=settings["preset"],auto_qa=settings["autoqa"],provider=settings["provider"],api_key=settings["api_key"],qa_backup_root=BACKUP_ROOT/"QA自動修復",normalize_spacing=settings["normalize_spacing"],extra_rules=core.combine_extra_rules(settings["extra_rules"],item.get("extra_rules", "")),
+                    result=core.run_chinese_basis_translation(inp,out,target_lang=_item_target_lang(item),model=settings["model"],url=settings["url"],workers=settings["workers"],batch_size=settings["batch"],cache_path=cache,controller=self.chinese_controller,glossary_path=_queue_glossary(self.events, "chinese_log", self.chinese_controller.get_runtime_settings().get("glossary_path", settings["glossary"]), _item_target_lang(item)),preset=settings["preset"],auto_qa=settings["autoqa"],provider=settings["provider"],api_key=settings["api_key"],qa_backup_root=BACKUP_ROOT/"QA自動修復",normalize_spacing=settings["normalize_spacing"],extra_rules=core.combine_extra_rules(settings["extra_rules"],item.get("extra_rules", "")),
                         review_keys=review_keys)
                     self.events.put(("chinese_log", i18n.t("u2.spaces_removed", count=result.get('spaces_removed',0))))
                     qa_errors += int(result.get("qa_errors",0) or 0)
@@ -6752,9 +6767,28 @@ class App(BaseTk):
                 record_error(i18n.t('u5.apply_translation_settings'), e)
                 if not silent: messagebox.showerror(APP_NAME,i18n.t('u5.settings_failed', e=e))
                 return False
+        chinese = getattr(self, "chinese_controller", None)
+        worker = getattr(self, "chinese_worker", None)
+        zh_running = bool(chinese and worker and worker.is_alive())
+        if zh_running:
+            chinese.update_runtime_settings(glossary_path=self.glossary_path_var.get().strip())
         if not silent:
-            messagebox.showinfo(APP_NAME,
-                i18n.t('u5.settings_applied_running') if _translation_in_progress(self) else i18n.t('u5.settings_applied'))
+            path = self.glossary_path_var.get().strip()
+            notice = i18n.t("u5.settings_applied_running") if _translation_in_progress(self) else i18n.t("u5.settings_applied")
+            active = set()
+            for running, queue_name, index_name in (
+                    (_translation_in_progress(self), "queue_items", "current_queue_index"),
+                    (zh_running, "chinese_queue_items", "chinese_queue_index")):
+                if running:
+                    items = getattr(self, queue_name, [])
+                    index = getattr(self, index_name, -1)
+                    if 0 <= index < len(items):
+                        active.add(_item_target_lang(items[index]))
+            for target in sorted(active or {_current_target_lang(self)}):
+                if path and not _existing_language_glossary(path, target):
+                    notice += "\n" + i18n.t("u1.translation_target", target_name=_target_lang_choice(target),
+                                             glossary=i18n.t("glossary.without"))
+            messagebox.showinfo(APP_NAME, notice)
         return True
 
     def _snapshot_monitor_worker_settings(self):
@@ -10326,10 +10360,7 @@ class App(BaseTk):
             target_lang=_item_target_lang(item)
             cache_file=_cache_for_target(self._ensure_item_cache(item), target_lang)
             st=getattr(self,"translation_start_settings",{})
-            glossary_path=(st.get("glossary") or None) if target_lang == core.DEFAULT_TARGET_LANG else _existing_language_glossary(st.get("glossary"),target_lang)
-            if target_lang != core.DEFAULT_TARGET_LANG:
-                glossary_note=i18n.t('u1.glossary_file', name=glossary_path.name) if glossary_path else i18n.t('u1.no_glossary')
-                self.events.put(("normal_log", i18n.t('u1.translation_target', target_name=_target_lang_choice(target_lang), glossary=glossary_note)))
+            glossary_path = _queue_glossary(self.events, "normal_log", st.get("glossary"), target_lang)
             result=core.run_translation(
                 item["input"], item["output"], model=st.get("model", ""), url=st.get("url", ""),
                 workers=max(1,int(st.get("workers",1) or 1)), batch_size=max(1,int(st.get("batch",40) or 40)), cache_path=cache_file,
@@ -12795,7 +12826,11 @@ class App(BaseTk):
 
     def pick_glossary(self):
         p=filedialog.askopenfilename(filetypes=[("JSON","*.json"),("All","*")])
-        if p: self.glossary_path_var.set(p); self.load_glossary_ui(silent=True)
+        if p:
+            self.glossary_path_var.set(p)
+            self.load_glossary_ui(silent=True)
+            if not _existing_language_glossary(p, _glossary_language(self)):
+                self.progress_text.set(i18n.t("glossary.without"))
 
     def show_selected_glossary_note(self, tree):
         selected=tree.selection()

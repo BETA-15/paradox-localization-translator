@@ -1,6 +1,7 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "glossary.without": 'Uygun sözlük bulunamadı. Çeviri sözlüksüz sürecek.',
     'status.quote_review': 'Kontrol gerekli ({count})',
     'review.button': 'Tek tek incele',
     'review.blocked': 'Satırlar eşleşmiyor veya dosya değişti. Kayıt bekletiliyor. Kaynağı ve çevirileri denetleyin.',
