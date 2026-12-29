@@ -27,6 +27,27 @@ def state(path, target="japanese"):
     return app
 
 
+@pytest.mark.parametrize("silent", [True, False])
+def test_rejected_glossary_updates_both_empty_table_headings(tmp_path, monkeypatch, silent):
+    path = tmp_path / "my_japanese.json"
+    core.save_json(path, {"Bank": "銀行"})
+    app = state(path)
+    app.auto_glossary_tree = Mock()
+    app.auto_glossary_tree.get_children.return_value = []
+    monkeypatch.setattr(main, "fit_tree_headings", Mock())
+    monkeypatch.setattr(main.messagebox, "showerror", Mock())
+    assert app.load_glossary_ui(silent=True)
+    trees = (app.glossary_tree, app.auto_glossary_tree)
+    for tree in trees:
+        tree.heading.assert_called_with("dst", text=main.i18n.t("lang.japanese"))
+        tree.get_children.return_value = ["old"]
+    app.glossary_lang_var.get.return_value = main._target_lang_choice("korean")
+    assert app.load_glossary_ui(silent=silent) is False
+    for tree in trees:
+        tree.delete.assert_called_once_with("old")
+        tree.heading.assert_called_with("dst", text=main.i18n.t("lang.korean"))
+
+
 @pytest.mark.parametrize("tag", [*core.TARGET_LANGUAGES, *UNSUPPORTED])
 def test_wrong_selection_stops_before_edit_or_import(tmp_path, monkeypatch, tag):
     target = "korean" if tag == "japanese" else "japanese"

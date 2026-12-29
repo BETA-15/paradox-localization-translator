@@ -12999,6 +12999,12 @@ class App(BaseTk):
     def load_glossary_ui(self,silent=False):
         if hasattr(self,"_refresh_glossary_import_language_labels"):
             self._refresh_glossary_import_language_labels()
+        label=i18n.t("lang." + _glossary_language(self))
+        for tree_name in ("glossary_tree","auto_glossary_tree"):
+            tree=getattr(self,tree_name,None)
+            if tree is not None and hasattr(tree,"heading"):
+                tree.heading("dst",text=label)
+                fit_tree_headings(tree)
         p=_selected_glossary_path(self, silent=silent, display=getattr(self,"glossary_actual_path_var",None))
         if p is None:
             self._glossary_loaded_path=None
@@ -13007,12 +13013,6 @@ class App(BaseTk):
                 if tree is not None:
                     for row in tree.get_children(): tree.delete(row)
             return False
-        label=i18n.t("lang." + _glossary_language(self))
-        for tree_name in ("glossary_tree","auto_glossary_tree"):
-            tree=getattr(self,tree_name,None)
-            if tree is not None and hasattr(tree,"heading"):
-                tree.heading("dst",text=label)
-                fit_tree_headings(tree)
         problem=core.glossary_file_problem(p)
         if problem:
             self._glossary_unsafe_path=p.resolve()
