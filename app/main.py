@@ -5047,8 +5047,8 @@ class App(BaseTk):
         filebar=ttk.Frame(right); filebar.pack(fill="x")
         self.file_space=ttk.Label(filebar)
         self.file_space.pack(side="left")
-        for action, title in (("preview", "history.view"), ("delete", "history.delete")):
-            ttk.Button(filebar, text=i18n.t(title), command=lambda a=action: self._selected_file_action(a)).pack(side="right")
+        for action, title in (("preview", i18n.t("u7.history.view")), ("delete", i18n.t("u7.history.delete"))):
+            ttk.Button(filebar, text=title, command=lambda a=action: self._selected_file_action(a)).pack(side="right")
         treebox=ttk.Frame(right); treebox.pack(fill='both',expand=True,pady=(8,0))
         cols=('generation','time','kind','state','target','format')
         self.backup_restore_tree=ttk.Treeview(treebox,columns=cols,show='headings',selectmode='browse',height=18)
@@ -5207,9 +5207,9 @@ class App(BaseTk):
         # File records are pinned to their original paths, never retargeted by Mod name.
         for row in core.file_backups():
             path = row["target_root"]
-            entries.append(dict(row, file_record=True, kind=i18n.t("history.pending" if row["pending"] else "history.file"), generation=None,
+            entries.append(dict(row, file_record=True, kind=i18n.t("u7.history.pending" if row["pending"] else "u7.history.file"), generation=None,
                                 game=self._backup_game_name_for_root(path.parent),
-                                state=i18n.t("history.rows", count=row["count"]) + " · " + path.name,
+                                state=i18n.t("u7.history.rows", count=row["count"]) + " · " + path.name,
                                 format=f'{row["size"]:,} B'))
         entries.sort(key=lambda e:str(e.get('created_at') or e['entry_root'].name),reverse=True)
         return entries
@@ -5314,7 +5314,7 @@ class App(BaseTk):
             self.backup_restore_tree.insert('', 'end', iid=iid, values=(gen,created,ui_status.backup_kind_label(str(e['kind'])),e['state'],target,e['format']))
         if hasattr(self, "file_space"):
             total = sum(e["size"] for e in self.backup_restore_entries if e.get("file_record"))
-            self.file_space.config(text=i18n.t("history.space", size=f"{total:,} B"))
+            self.file_space.config(text=i18n.t("u7.history.space", size=f"{total:,} B"))
         scope=[]
         if game != i18n.t("p0.filter.all_games"): scope.append(game)
         if mod != i18n.t("p0.filter.all_mods"): scope.append(mod)
@@ -5351,7 +5351,7 @@ class App(BaseTk):
         sel = self.backup_restore_tree.selection()
         row = self.backup_restore_entry_map.get(sel[0]) if sel else None
         if not row or not row.get("file_record"):
-            messagebox.showinfo(APP_NAME, i18n.t("history.select"))
+            messagebox.showinfo(APP_NAME, i18n.t("u7.history.select"))
             return
         path = row["target_root"]
         title = f'{row["mod"]} · {row["created_at"]} · {row["state"]}'
@@ -5363,9 +5363,9 @@ class App(BaseTk):
                 self._show_glossary_import_text(window, f"{path}\n\n{changes}")
                 return
             if self._active_file_operation_names():
-                messagebox.showinfo(APP_NAME, i18n.t("history.busy"))
+                messagebox.showinfo(APP_NAME, i18n.t("u7.history.busy"))
                 return
-            question = i18n.t("history.remove" if action == "delete" else "history.restore")
+            question = i18n.t("u7.history.remove" if action == "delete" else "u7.history.restore")
             if not messagebox.askyesno(APP_NAME, f"{question}\n{title}\n{path}", icon="warning", default=messagebox.NO):
                 return
             if self._active_file_operation_names():
@@ -13408,7 +13408,7 @@ class App(BaseTk):
                     self._refresh_diagnostic_targets()
                     self._refresh_backup_restore_entries()
                     if not self._closing:
-                        messagebox.showinfo(APP_NAME, i18n.t("history.restored", path=payload))
+                        messagebox.showinfo(APP_NAME, i18n.t("u7.history.restored", path=payload))
                 elif kind=="backup_restore_done":
                     self.backup_restore_operation_thread=None
                     target,safety_root=payload
