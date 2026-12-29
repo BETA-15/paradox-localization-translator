@@ -34,3 +34,20 @@ def test_qa_leaves_intentional_empty_entries_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(core, "translate_batch", translate)
     core.qa_file_with_auto_repair(dst, src)
     assert not sent and dst.read_bytes() == before
+@pytest.mark.parametrize("old", [True, False])
+@pytest.mark.parametrize("broken", ["", "変数のない訳"])
+def test_reject_newly_invalid_lines_without_automatic_resends(tmp_path, monkeypatch, old, broken):
+    src = tmp_path / "s_l_english.yml"
+    value = "Give $A$ to $B$"
+    src.write_text(f'l_english:\n a:0 "{value}"\n')
+    cache = tmp_path / "cache.json"
+    if old:
+        core.save_cache(cache, {core.translation_cache_key("Ollama", "m", "General", "english", value): broken})
+    sent = []
+    def translate(*a, **kw):
+        sent.append(1)
+        return [broken]
+    monkeypatch.setattr(core, "translate_batch", translate)
+    result = core.run_translation(src, tmp_path / "out", model="m", cache_path=cache, auto_qa=True)
+    assert result["failed"] == 1
+    assert len(sent) == (0 if old else 1)

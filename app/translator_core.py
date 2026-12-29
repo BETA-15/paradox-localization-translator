@@ -943,9 +943,33 @@ def _looks_untranslated_other(original: str, translated: str, source_lang: str, 
     return looks_foreign_in_target(trans, target_lang)
 
 
+def _token_groups(tokens):
+    # 語順で動く引数は、色・タグ・改行などをまたがない範囲で個数と種類を照合する。
+    variables = []
+    for token in tokens:
+        if token.startswith(("$", "[")):
+            variables.append(token)
+        else:
+            yield sorted(variables), token
+            variables.clear()
+    yield sorted(variables), ""
+
+
+def _tokens_match(source, target):
+    return source == target or list(_token_groups(source)) == list(_token_groups(target))
+
+
+def _unexpected_marker(source, target):
+    return ("@@" in target and
+            (target.count("@@") > source.count("@@") or
+             PLACEHOLDER_FALLBACK_RE.findall(target) != PLACEHOLDER_FALLBACK_RE.findall(source)))
+
+
 def _requires_review(original, translated):
     # 新たに検出した不良訳を、自動再送や既存の空欄の補充につなげない。
-    return bool(original.strip()) and not (translated or "").strip()
+    return ((bool(original.strip()) and not (translated or "").strip())
+            or _unexpected_marker(original, translated)
+            or not _tokens_match(extract_protected_tokens(original), extract_protected_tokens(translated)))
 
 
 def cache_entry_is_valid(original: str, cached: str, source_lang: str,
@@ -3557,7 +3581,7 @@ def qa_entries(target_entries: Dict[str,str], source_entries: Optional[Dict[str,
         for item in (typo_checks(value) if target_lang == DEFAULT_TARGET_LANG else ()):
             issues.append({"key": key, "value": value, "rule_id":"QA-TYPO-001",
                            "repairable":False, "recommended_action":i18n.t('u9.review_content_reason'), **item})
-        if '@@' in value:
+        if _unexpected_marker((source_entries or {}).get(key, ""), value):
             issues.append(_qa_issue(key, "error", "placeholder", i18n.t('u9.internal_placeholder'), value,
                                     rule_id="QA-PLACEHOLDER-001", repairable=bool(source_entries and key in source_entries),
                                     recommended_action=i18n.t('u9.retranslate_source'), message_parts=[ui_status.message_part('u9.internal_placeholder')]))
@@ -3583,7 +3607,7 @@ def qa_entries(target_entries: Dict[str,str], source_entries: Optional[Dict[str,
                                         recommended_action=i18n.t('u9.review_identical_source'), message_parts=[ui_status.message_part('u9.identical_source')]))
             src_tokens = extract_protected_tokens(src)
             dst_tokens = extract_protected_tokens(value)
-            if src_tokens != dst_tokens:
+            if not _tokens_match(src_tokens, dst_tokens):
                 issues.append(_qa_issue(key, "error", "syntax", i18n.t('u9.token_mismatch'), value,
                                         rule_id="QA-TOKEN-001", repairable=True,
                                         recommended_action=i18n.t('u9.repair_tokens_action'),
@@ -3806,6 +3830,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
         backup_path = _backup_qa_repair_target(target_path, Path(backup_dir), backup_relative_root)
 
     repaired_keys = set()
+    manual_review_keys = set()
     spaces_removed = 0
     attempts = 0
     for pass_no in range(1, max(1, int(max_passes)) + 1):
@@ -3842,6 +3867,8 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
             if issue.get("severity") != "error" or not issue.get("repairable"):
                 continue
             key = issue.get("key")
+            if key in manual_review_keys:
+                continue
             if key in source_entries and issue.get("type") in {"missing_key", "untranslated", "placeholder", "syntax"}:
                 retry_by_key[key] = issue.get("type")
         if not retry_by_key:
@@ -3872,9 +3899,9 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
         updates = {}
         for job, translated_value in zip(jobs, translated):
             restored = restore_text(translated_value, job["tokens"])
-            valid = (cache_entry_is_valid(job["value"], restored, detected_lang, target_lang)
-                     and extract_protected_tokens(restored) == extract_protected_tokens(job["value"])
-                     and "@@" not in restored)
+            valid = cache_entry_is_valid(job["value"], restored, detected_lang, target_lang)
+            if not valid and _requires_review(job["value"], restored):
+                manual_review_keys.add(job["key"])
             if valid:
                 if normalize_spacing:
                     restored, removed = normalize_cjk_spacing(restored, target_lang)

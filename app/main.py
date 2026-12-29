@@ -430,9 +430,9 @@ def _diff_translation_problem(source_text, translated, source_lang, target_lang=
     text=str(translated or "")
     if not text.strip():
         return i18n.t('p0.the_llm_response_was_empty')
-    if "@@" in text:
+    if core._unexpected_marker(source_text, text):
         return i18n.t('p0.internal_markers_n_remain')
-    if core.extract_protected_tokens(text) != core.extract_protected_tokens(source_text):
+    if not core._tokens_match(core.extract_protected_tokens(text), core.extract_protected_tokens(source_text)):
         return i18n.t('p0.game_variables_or_tags_do')
     if target_lang == core.DEFAULT_TARGET_LANG and core.looks_like_chinese_in_japanese(text):
         return i18n.t('p0.the_response_was_chinese_not')
