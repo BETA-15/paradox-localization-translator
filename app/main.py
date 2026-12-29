@@ -402,6 +402,17 @@ def _target_language_problems(items, diff_requested=False, preset=""):
     return "", warnings
 
 
+def _invalid_output_problem(item, files):
+    # 旧版が完了とした出力も、Modを書き換える前に全ファイルを確かめる。
+    for path in files:
+        lines = core.localization_lines(core.read_localization_text(path))
+        _, rows = core._source_issue(lines)
+        if rows:
+            item["status"] = status_value("unresolved_error")
+            return core.invalid_source_message(path, rows)
+    return ""
+
+
 def _generated_language_files(output_root, target_lang):
     files=[]
     output_root=Path(output_root)
@@ -7935,6 +7946,8 @@ class App(BaseTk):
             return False, problem
         out_root = Path(item.get("output", ""))
         generated = _generated_language_files(out_root, target_lang)
+        if problem := _invalid_output_problem(item, generated):
+            return False, problem
         if not generated:
             return False, i18n.t('u1.no_japanese_yaml') if target_lang == core.DEFAULT_TARGET_LANG else i18n.t('u1.no_target_yaml', target_name=i18n.t('lang.' + target_lang))
         translations = {}
@@ -8122,7 +8135,9 @@ class App(BaseTk):
         if problem:
             return False, problem
         out_root=Path(item.get("output", ""))
-        generated=_generated_language_files(out_root, target_lang)
+        generated = _generated_language_files(out_root, target_lang)
+        if problem := _invalid_output_problem(item, generated):
+            return False, problem
         if not ext_root.is_dir() or not ext_loc.is_dir():
             return False,i18n.t('u6.cannot_identify_the_later_translation_mod', target_name=i18n.t("lang." + target_lang))
         mappings=[]
@@ -8254,6 +8269,8 @@ class App(BaseTk):
         if not gap_keys:
             return False,i18n.t("p0.reason.no_gap_info", target_name=i18n.t('lang.' + target_lang))
         generated = _generated_language_files(out_root, target_lang)
+        if problem := _invalid_output_problem(item, generated):
+            return False, problem
         translations = {}
         for fp in generated:
             try:
@@ -8370,6 +8387,8 @@ class App(BaseTk):
         if not mappings:
             return False,i18n.t('u6.no_completed_yaml_files_in_the', target_name=i18n.t("lang." + _overwrite_target_lang(self, item)))
 
+        if problem := _invalid_output_problem(item, (src for src, _, _ in mappings)):
+            return False, problem
         existing=sum(1 for _,dst,_ in mappings if dst.exists())
         mod_name=item.get("mod_name") or Path(mod_root).name
         if confirm:
@@ -9405,6 +9424,14 @@ class App(BaseTk):
         except Exception:
             return None
 
+        # 旧版の比較記録でも、読み飛ばした破損行を「差分なし」と扱わない。
+        item.pop("source_error", None)
+        for rel, file in new_manifest.get("files", {}).items():
+            if file.get("invalid_rows"):
+                path = p / rel if p.is_dir() else p
+                item["source_error"] = core.invalid_source_message(path, file["invalid_rows"])
+                item["status"] = status_value("unresolved_error")
+                return None
         if old_manifest:
             diff = core.compare_source_manifests(old_manifest, new_manifest)
             diff["snapshot_available"] = True
@@ -9501,7 +9528,7 @@ class App(BaseTk):
         if not item: return
         diff = self._prepare_differential_cache(item, silent=False)
         if diff is None:
-            messagebox.showinfo(APP_NAME, i18n.t('u3.snapshot_not_found'))
+            messagebox.showinfo(APP_NAME, item.get('source_error') or i18n.t('u3.snapshot_not_found'))
         elif sum(diff["counts"][k] for k in ("added","changed","removed")) == 0:
             messagebox.showinfo(APP_NAME, i18n.t('u3.no_source_changes'))
         self._refresh_queue_tree()
@@ -9977,7 +10004,7 @@ class App(BaseTk):
                 if mode=='chinese': self._ensure_item_cache(item)
                 diff=self._prepare_differential_cache(item,silent=True,mode=mode,repair_enabled=repair_enabled)
                 if diff is None:
-                    unavailable.append(item.get('mod_name') or Path(item.get('input','')).name); continue
+                    unavailable.append(item.get('source_error') or item.get('mod_name') or Path(item.get('input','')).name); continue
                 if target_lang != core.DEFAULT_TARGET_LANG:
                     missing_keys = diff.get('missing', {}).get('selected_keys', [])
                     if missing_keys:
@@ -13253,7 +13280,7 @@ class App(BaseTk):
                     elif payload.get("kind")=="encoding_recovered":
                         self._append_log(i18n.t('p0.auto_repair_utf_8_bom', name=Path(payload.get('file','')).name, detected_encoding=payload.get('detected_encoding','')))
                     elif payload.get("kind")=="file_error":
-                        self._append_log(i18n.t('p0.file_error', name=Path(payload.get('file','')).name, stage=payload.get('stage',''), error_type=payload.get('error_type',''), action=payload.get('action','')))
+                        self._append_log(payload.get('source_error') or i18n.t('p0.file_error', name=Path(payload.get('file','')).name, stage=payload.get('stage',''), error_type=payload.get('error_type',''), action=payload.get('action','')))
                 elif kind=="chinese_queue_status":
                     item_id,status=payload
                     item=app_state.queue_item_by_id(self.chinese_queue_items,item_id)
@@ -13275,7 +13302,7 @@ class App(BaseTk):
                         self.chinese_progress_var.set(i18n.t('p0.queue_file_lines', value=self.chinese_queue_index+1, count=len(self.chinese_queue_items), file_no=payload.get('file_no',0), file_total=payload.get('file_total',0), done=done, total=total))
                         self._append_chinese_log(i18n.t('p0.translating_lines', name=Path(payload.get('file','')).name, done=done, total=total))
                     elif payload.get("kind")=="file_error":
-                        self._append_chinese_log(f"{payload.get('file', '')} {payload.get('message', '')}")
+                        self._append_chinese_log(payload.get("source_error") or f"{payload.get('file', '')} {payload.get('message', '')}")
                     elif payload.get("kind")=="file_preserved":
                         self._append_chinese_log(payload["message"])
                     elif payload.get("kind")=="file_done":

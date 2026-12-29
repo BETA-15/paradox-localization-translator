@@ -2699,7 +2699,7 @@ def build_source_manifest(input_path: Path, exclude_lang_dir: Optional[str] = No
     }
     for f in files:
         try:
-            lang, entries, _ = parse_localization_file(f)
+            lang, entries, lines = parse_localization_file(f)
         except Exception:
             continue
         rel = str(f.relative_to(base)) if input_path.is_dir() else f.name
@@ -2707,6 +2707,9 @@ def build_source_manifest(input_path: Path, exclude_lang_dir: Optional[str] = No
             "language": lang,
             "keys": {k: text_hash(v) for k, v in entries.items()},
         }
+        _, invalid_rows = _source_issue(lines)
+        if invalid_rows:
+            manifest["files"][rel]["invalid_rows"] = invalid_rows
     return manifest
 
 
@@ -2864,20 +2867,33 @@ def _apply_batch_result(batch, translated_list, results, cache, source_lang, fai
             failed.discard(j["line_idx"])
 
 
-def _source_problem_key(lines):
-    malformed = False
-    for line in lines:
+def _source_issue(lines):
+    """全物理行を調べる。コメント、言語見出し、値が空の正規の項目は破損ではない。"""
+    has_entry = False
+    has_content = False
+    invalid_rows = []
+    for number, line in enumerate(lines, 1):
         content = line.partition("#")[0].strip()
         if not content or HEADER_PATTERN.fullmatch(content):
             continue
+        has_content = True
         if parse_line(line):
-            return None
-        malformed = True
-    return "u9.invalid_source_rows" if malformed else "u9.empty_source"
+            has_entry = True
+        elif re.match(r'^[^":#]+:', content):
+            invalid_rows.append(number)
+    if invalid_rows or (has_content and not has_entry):
+        return "u9.invalid_source_rows", invalid_rows
+    return (None if has_entry else "u9.empty_source"), []
 
 
-def _source_problem(lines):
-    key = _source_problem_key(lines)
+def invalid_source_message(path, rows):
+    return f"{path}:{', '.join(map(str, rows))} — {i18n.t('u9.invalid_source_rows')}"
+
+
+def _source_problem(lines, path):
+    key, rows = _source_issue(lines)
+    if rows:
+        return invalid_source_message(path, rows)
     return i18n.t(key) if key else None
 
 
@@ -2893,7 +2909,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         dual_source = False  # 翻訳先そのものを原文・参考訳にしない
     raw = read_localization_text(in_path)
     lines = localization_lines(raw)
-    if problem := _source_problem(lines):
+    if problem := _source_problem(lines, in_path):
         raise ValueError(problem)
     source_lang = detect_source_lang(in_path, lines)
     repair_target_file = source_lang == target_lang
@@ -3191,6 +3207,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
         raise RuntimeError(i18n.t('u9.no_yaml_files'))
 
     file_errors = []
+    invalid_files = {}
     encoding_recoveries = []
     llm_failures = []
     qa_report = []
@@ -3209,8 +3226,10 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
         row = {
             "file": str(path), "stage": stage, "error_type": type(exc).__name__,
             "message": safe_msg, "message_parts": [ui_status.message_part("u9.exception_detail", detail=safe_msg)], "action": action, "action_id": action_id, "skipped": skipped,
-            "retryable": skipped,
+            "retryable": skipped and path not in invalid_files,
         }
+        if path in invalid_files:
+            row["source_error"] = invalid_files[path]
         file_errors.append(row)
         print(i18n.t('u9.file_error', stage=stage, action=action, path=path, error_type=type(exc).__name__, error=safe_msg))
         if controller:
@@ -3264,8 +3283,12 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
         try:
             text, encoding = read_localization_text_with_encoding(p)
             lines = localization_lines(text)
-            if problem := _source_problem(lines):
-                raise ValueError(problem)
+            problem, rows = _source_issue(lines)
+            if rows:
+                # 同じ出力先に低優先度の言語や翻訳先の修復が書き込まないよう予約する。
+                invalid_files[p] = invalid_source_message(p, rows)
+            elif problem:
+                raise ValueError(i18n.t(problem))
             source_lang = detect_source_lang(p, lines[:5])
             file_info.append((p, source_lang))
             if "+" in encoding:
@@ -3300,6 +3323,10 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                 rel = f.parent.relative_to(base_dir) if input_path.is_dir() else Path(".")
                 out = output_path / remap_rel_dir(rel, target_lang) / rename_for_target(f, target_lang, source_lang)
                 previous = _reserve_output(planned, out, source_lang)
+                if f in invalid_files:
+                    manual_review = True
+                    collect_file_error(f, "読み込み・文字コード判定", ValueError(invalid_files[f]))
+                    continue
                 if previous is not None:
                     message = i18n.t("u9.duplicate_output_skip", index=i, total=len(file_info), file_name=f.name)
                     if previous == source_lang:
@@ -3854,8 +3881,8 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
                               **progress_context,**details)
     notify("initial_qa")
     detected_lang, source_entries, source_lines = parse_localization_file(source_path)
-    if not source_entries:
-        raise ValueError(_source_problem(source_lines))
+    if problem := _source_problem(source_lines, source_path):
+        raise ValueError(problem)
     detected_lang = source_lang or detected_lang
     initial = qa_file(target_path, source_path, source_lang=detected_lang, glossary=glossary, target_lang=target_lang, term_meta=term_meta)
     initial_errors = [x for x in initial if x.get("severity") == "error"]
@@ -4056,7 +4083,7 @@ def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
             if not source.is_file():
                 raise FileNotFoundError(i18n.t('u9.source_file_missing', source_path=source))
             if not target.exists():
-                if problem := _source_problem(localization_lines(read_localization_text(source))):
+                if problem := _source_problem(localization_lines(read_localization_text(source)), source):
                     raise ValueError(problem)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 _replace_translation(target, text=f"\ufeffl_{pair_target}:\n")
@@ -4797,6 +4824,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
         base_dir = input_path
         files = gather_yml_files(input_path)
     chinese_files = []
+    invalid_files = {}
     skipped = 0
     for f in files:
         try:
@@ -4808,11 +4836,13 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                 continue
             message = redact_sensitive_obj(str(exc))
         else:
-            problem = _source_problem_key(lines)
+            problem, rows = _source_issue(lines)
             if detect_source_lang(f, lines[:5]) != "simp_chinese" and not (
                     problem and "simp_chinese" in f.parts):
                 continue
-            if not problem:
+            if rows:
+                invalid_files[f] = invalid_source_message(f, rows)
+            if not problem or rows:
                 chinese_files.append(f)
                 continue
             message = i18n.t(problem)
@@ -4840,12 +4870,14 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                 controller.wait_if_paused()
             rel = f.parent.relative_to(base_dir) if input_path.is_dir() else Path(".")
             out = output_path / remap_rel_dir(rel, target_lang) / rename_for_target(f, target_lang, "simp_chinese")
-            if _reserve_output(planned, out, "simp_chinese") is not None:
+            previous = _reserve_output(planned, out, "simp_chinese")
+            if f in invalid_files or previous is not None:
                 skipped += 1
-                message = i18n.t("u9.duplicate_output_skip", index=i, total=len(chinese_files), file_name=f.name)
+                message = invalid_files.get(f) or i18n.t("u9.duplicate_output_skip", index=i, total=len(chinese_files), file_name=f.name)
                 print(message)
                 if controller:
-                    controller.notify(kind="file_error", file=str(f), message=message, skipped=True)
+                    controller.notify(kind="file_error", file=str(f), message=message, skipped=True,
+                                      source_error=invalid_files.get(f))
                 continue
             stats = process_file(
                 f, out, url, model, target_lang, cache, workers, True,
