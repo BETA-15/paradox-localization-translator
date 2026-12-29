@@ -1,6 +1,7 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u9.output_preserved': '未更改文件 {path}。已将成功翻译的 {saved} 行保存到缓存，另有 {failed} 行翻译失败。',
     'u9.storage_copy_unregistered': '文件已复制到 {root}，但未能记录新的存储位置。',
     'u9.storage_partial': '存储位置未更改，目标位置可能留有未完成的副本。',
     'u9.storage_conflict': '目标位置已有同名项，已取消复制。',

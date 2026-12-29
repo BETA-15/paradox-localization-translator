@@ -13223,6 +13223,8 @@ class App(BaseTk):
                         done,total=payload.get("done",0),max(1,payload.get("total",1)); self.progress["value"]=done/total*100
                         self.progress_text.set(i18n.t('p0.queue_file_lines', value=self.current_queue_index+1, count=len(self.queue_items), file_no=payload.get('file_no',0), file_total=payload.get('file_total',0), done=done, total=total))
                         self._append_log(i18n.t('p0.translating_lines', name=Path(payload.get('file','')).name, done=done, total=total))
+                    elif payload.get("kind")=="file_preserved":
+                        self._append_log(payload["message"])
                     elif payload.get("kind")=="file_done":
                         self.progress["value"]=100
                         self._append_log(i18n.t('p0.completed', name=Path(payload.get('file','')).name))
@@ -13250,6 +13252,8 @@ class App(BaseTk):
                         done,total=payload.get("done",0),max(1,payload.get("total",1)); self.chinese_progress["value"]=done/total*100
                         self.chinese_progress_var.set(i18n.t('p0.queue_file_lines', value=self.chinese_queue_index+1, count=len(self.chinese_queue_items), file_no=payload.get('file_no',0), file_total=payload.get('file_total',0), done=done, total=total))
                         self._append_chinese_log(i18n.t('p0.translating_lines', name=Path(payload.get('file','')).name, done=done, total=total))
+                    elif payload.get("kind")=="file_preserved":
+                        self._append_chinese_log(payload["message"])
                     elif payload.get("kind")=="file_done":
                         self._append_chinese_log(i18n.t('p0.completed', name=Path(payload.get('file','')).name))
                 elif kind=="chinese_done":

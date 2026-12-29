@@ -12,6 +12,7 @@ import ui_status
 
 SNAPSHOTS = json.loads(r'''
 [
+  ["u9.output_preserved", "mod.yml は変更していません。成功した 2 行はキャッシュに保存し、1 行は翻訳に失敗しました。", {"path": "mod.yml", "saved": 2, "failed": 1}],
   ["u9.storage_copy_unregistered", "移行先 へのコピーは完了しましたが、新しい保存場所を記録できませんでした。", {"root":"移行先"}],
   ["u9.storage_partial", "保存場所は変更していません。コピー途中のファイルが保存先に残っている可能性があります。", {}],
   ["u9.storage_conflict", "保存先に同名の項目があります。コピーを中止しました。", {}],

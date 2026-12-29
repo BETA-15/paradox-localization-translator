@@ -1,6 +1,7 @@
 """U9 translator_core 표시 문자열 (korean)."""
 
 STRINGS = {
+    'u9.output_preserved': '{path} 파일은 그대로 두었습니다. 번역한 {saved}줄은 캐시에 저장했고 {failed}줄은 번역에 실패했습니다.',
     'u9.storage_copy_unregistered': '파일을 {root}에 복사했지만 새 저장 위치를 기록하지 못했습니다.',
     'u9.storage_partial': '저장 위치는 변경되지 않았습니다. 대상에 일부 복사본이 남아 있을 수 있습니다.',
     'u9.storage_conflict': '대상에 같은 이름의 항목이 있어 복사를 취소했습니다.',

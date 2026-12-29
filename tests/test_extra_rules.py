@@ -283,6 +283,7 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     for p in sorted((root/'app/i18n/japanese').glob('*.py')):
         new.update(strings(p.read_text()))
     assert {k:new.get(k) for k in expected}==expected
+    assert new.pop("u9.output_preserved") == "{path} は変更していません。成功した {saved} 行はキャッシュに保存し、{failed} 行は翻訳に失敗しました。"
     assert new.pop("u9.invalid_source_rows") == "原文の項目を読み取れないため、処理をスキップしました。ファイルの形式を確認してください。"
     assert new.pop("u9.restore_recovery") == "復元を元に戻せませんでした。退避先"
     assert new.pop("u9.storage_conflict") == "保存先に同名の項目があります。コピーを中止しました。"

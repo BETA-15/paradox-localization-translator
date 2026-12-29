@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.output_preserved': 'O arquivo {path} não foi alterado. Linhas traduzidas salvas em cache: {saved}. Linhas com falha: {failed}.',
     'u9.storage_copy_unregistered': 'Os arquivos foram copiados para {root}, mas não foi possível salvar o novo local.',
     'u9.storage_partial': 'O local não mudou. Podem restar cópias parciais no destino.',
     'u9.storage_conflict': 'Já existe um item com o mesmo nome no destino. Cópia cancelada.',

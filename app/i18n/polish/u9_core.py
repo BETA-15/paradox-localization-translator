@@ -1,6 +1,7 @@
 """U9 translator_core の見せる文（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u9.output_preserved': 'Plik {path} pozostał bez zmian. Wiersze przetłumaczone i zapisane w pamięci podręcznej: {saved}. Nieprzetłumaczone wiersze: {failed}.',
     'u9.storage_copy_unregistered': 'Pliki skopiowano do {root}, ale nie udało się zapisać nowej lokalizacji.',
     'u9.storage_partial': 'Nie zmieniono miejsca zapisu. W miejscu docelowym mogą pozostać częściowe kopie.',
     'u9.storage_conflict': 'W miejscu docelowym istnieje element o tej samej nazwie. Anulowano kopiowanie.',

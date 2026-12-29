@@ -3058,8 +3058,11 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             spaces_removed += removed
         escaped_translated = escape_localization_value(translated)
         out_lines.append(f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped_translated}"{m.group("trailing") or ""}')
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    _replace_translation(out_path, text="\ufeff" + "\n".join(out_lines) + "\n")
+    # 一部でも失敗した再実行では既存の訳文を残し、成功分はキャッシュから再開する。
+    preserved = bool(failed) and out_path.exists()
+    if not preserved:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        _replace_translation(out_path, text="\ufeff" + "\n".join(out_lines) + "\n")
     failed_jobs = [
         {
             "key": j["key"],
@@ -3068,7 +3071,8 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         for j in jobs if j["line_idx"] in failed
     ]
     return {"jobs": len(jobs), "failed": len(failed), "keys": total_keys,
-            "failed_jobs": failed_jobs, "spaces_removed": spaces_removed}
+            "failed_jobs": failed_jobs, "spaces_removed": 0 if preserved else spaces_removed,
+            "preserved_existing": preserved}
 
 
 def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OLLAMA_URL,
@@ -3234,7 +3238,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             for failed_job in stats.get("failed_jobs", []):
                 llm_failures.append({"file": str(f), **failed_job})
             save_cache(cache_file, cache)
-            if auto_qa and out.exists():
+            if auto_qa and not stats.get("preserved_existing") and out.exists():
                 try:
                     source_ref = f if source_lang != target_lang else None
                     if source_ref:
@@ -3270,7 +3274,12 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                 except Exception as exc:
                     collect_file_error(out, "翻訳後QA", exc, action_id="keep_result_continue")
             if controller:
-                controller.notify(kind="file_done", file=str(f), file_no=i, file_total=len(file_info))
+                if stats.get("preserved_existing"):
+                    controller.notify(kind="file_preserved", message=i18n.t(
+                        "u9.output_preserved", path=str(out), saved=stats["jobs"] - stats["failed"],
+                        failed=stats["failed"]))
+                else:
+                    controller.notify(kind="file_done", file=str(f), file_no=i, file_total=len(file_info))
                 if controller.stop_event.is_set():
                     raise StopRequested()
     except StopRequested:
@@ -4734,7 +4743,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
             total_failed += stats["failed"]
             spaces_removed += stats.get("spaces_removed", 0)
             save_cache(cache_file, cache)
-            if auto_qa and out.exists():
+            if auto_qa and not stats.get("preserved_existing") and out.exists():
                 qa_result = qa_file_with_auto_repair(
                     out, f, source_lang="simp_chinese", glossary=glossary,
                     model=model, url=url, provider=provider, api_key=api_key, preset=preset,
@@ -4756,7 +4765,12 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                     qa_report.append({"source_file": str(f), "target_file": str(out), **issue})
                 print(i18n.t('u9.chinese_qa_summary', error_count=severe, warning_count=warn, notice_count=notice, repaired_count=qa_result.get('repaired',0), repair_attempts=qa_result.get('repair_attempts',0)))
             if controller:
-                controller.notify(kind="file_done", file=str(f), file_no=i, file_total=len(chinese_files))
+                if stats.get("preserved_existing"):
+                    controller.notify(kind="file_preserved", message=i18n.t(
+                        "u9.output_preserved", path=str(out), saved=stats["jobs"] - stats["failed"],
+                        failed=stats["failed"]))
+                else:
+                    controller.notify(kind="file_done", file=str(f), file_no=i, file_total=len(chinese_files))
                 if controller.stop_event.is_set():
                     raise StopRequested()
     except StopRequested:
