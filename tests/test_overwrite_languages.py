@@ -240,7 +240,13 @@ def test_differential_worker_queues_a_sparse_missing_only_input(tmp_path, monkey
         setattr(app, name, types.MethodType(getattr(main.App, name), app))
     source = Path(item['mod_root']) / 'localization/english/source_l_english.yml'
     write(source, 'english', {'kept': 'The council approved an old law', 'added': 'The council approved a new law'})
+    before = dict(item)
     main.App._start_differential_prepare(app, [(0, item)])
+    assert item == before
+    assert not (tmp_path / 'work').exists()
+    payload = dict(app.events.queue)['differential_prepare_done']
+    assert payload[-2:] == (1, 0)
+    assert main._commit_diff_plans(app, [item], payload[1])
     assert item.get('missing_only') is True
     assert item['missing_keys'] == ['added']
     assert item['mod_localization'] == str(Path(item['mod_root']) / 'localization')

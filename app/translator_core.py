@@ -306,6 +306,7 @@ class TranslationController:
     progress_callback: Optional[Callable[[dict], None]] = None
     checkpoint_callback: Optional[Callable[[dict], None]] = None
     runtime_settings: dict = field(default_factory=dict)
+    confirmed_dictionaries: dict = field(default_factory=dict, repr=False)
     settings_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def pause(self):
@@ -340,6 +341,9 @@ class TranslationController:
 
     def get_runtime_settings(self) -> dict:
         with self.settings_lock:
+            # Confirmed jobs use the exact options and term metadata from the estimate.
+            if self.confirmed_dictionaries:
+                return {}
             return dict(self.runtime_settings)
 
 
@@ -3370,21 +3374,23 @@ def _source_problem(lines, path):
 
 
 def differential_row_counts(source, cache_file, target, *, chinese, provider, model, preset,
-                            glossary_path, repair, extra_rules):
+                            glossary_path, repair, extra_rules, cache=None, dictionary=None, sparse=None):
     """Count planned source rows and previous translations missed by this configuration.
 
     v6 cache keys keep the source hash separate from the translation settings.
     A changed settings hash need not be caused by the glossary alone.
     """
-    cache = load_cache(cache_file)
+    if cache is None:
+        cache = load_cache(cache_file)
     translated = {key.rsplit(":", 1)[-1] for key in cache if key.startswith("v6:")}
-    terms, _ = _translation_dictionary(glossary_path, target)
+    terms, _ = dictionary if dictionary is not None else _translation_dictionary(glossary_path, target)
     mode = "chinese_basis" if chinese else "standard"
     total = repeated = 0
     planned = set()
-    for path in gather_yml_files(Path(source), None if repair or chinese else target):
+    files = [sparse[1]] if sparse else gather_yml_files(Path(source), None if repair or chinese else target)
+    for path in files:
         try:
-            lines = localization_lines(read_localization_text(path))
+            lines = localization_lines(sparse[2].lstrip("\ufeff") if sparse else read_localization_text(path))
             if _source_problem(lines, path):
                 continue
             language = detect_source_lang(path, lines)
@@ -3730,7 +3736,9 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     current_manifest = build_source_manifest(input_path, None if include_target_files else target_lang)
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
-    glossary, term_meta = _translation_dictionary(glossary_path, target_lang, resolved=True)
+    confirmed = getattr(controller, "confirmed_dictionaries", None)
+    glossary, term_meta = (confirmed[target_lang] if confirmed else
+                           _translation_dictionary(glossary_path, target_lang, resolved=True))
     zh_refs = build_chinese_reference_map(input_path) if input_path.is_dir() else {}
     exclude = None if include_target_files else target_lang
     files = gather_yml_files(input_path, exclude)
@@ -5377,7 +5385,9 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     current_manifest = build_source_manifest_for_language(input_path, "simp_chinese")
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
-    glossary, term_meta = _translation_dictionary(glossary_path, target_lang, resolved=True)
+    confirmed = getattr(controller, "confirmed_dictionaries", None)
+    glossary, term_meta = (confirmed[target_lang] if confirmed else
+                           _translation_dictionary(glossary_path, target_lang, resolved=True))
 
     if input_path.is_file():
         files = [input_path]

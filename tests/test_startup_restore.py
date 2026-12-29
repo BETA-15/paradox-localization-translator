@@ -229,7 +229,7 @@ def test_diff_retranslation_confirmed_before_preflight(startup, monkeypatch, tmp
     app._start_normal_selected = app._start_chinese_selected = MagicMock()
     app.queue_items = app.chinese_queue_items = [item]
     answer = MagicMock(return_value=choice)
-    monkeypatch.setattr(main.messagebox, "askyesno", answer)
+    monkeypatch.setattr(main, "_confirm_differential", answer)
     app._start_differential_prepare([(0, item)], mode)
     kind, args = app.events.get_nowait()
     while kind != "differential_prepare_done":
@@ -298,3 +298,152 @@ def test_diff_aborts_if_glossary_changes_while_connecting(startup, monkeypatch, 
     app._begin_llm_preflight.call_args.args[1]()
     app._start_normal_selected.assert_not_called()
     notify.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", ["dialog", "save", "decline", "last"])
+def test_retry_does_not_block_new_chinese_work(startup, monkeypatch, failure):
+    app, advance = startup
+    save = main.core.save_json
+    def write(path, data, *args, **kw):
+        if path == {"save": main.WORKSPACE_STATE_PATH, "last": main.SESSION_PATH,
+                    "decline": main.RESUME_STATE_PATH}.get(failure):
+            raise OSError("disk full")
+        return save(path, data, *args, **kw)
+
+    def respond(*args):
+        if failure == "dialog":
+            raise RuntimeError("no dialog")
+        return failure != "decline"
+
+    with monkeypatch.context() as m:
+        m.setattr(main.messagebox, "askyesno", respond)
+        m.setattr(main.core, "save_json", write)
+        m.setattr(main, "record_error", MagicMock())
+        try:
+            advance(550)
+        except (OSError, RuntimeError):
+            assert failure in ("dialog", "last")
+    app.chinese_queue_items = [{"mod_name": "Lake", "input": "source", "output": "out"}]
+    app._workspace_autosave_tick()
+    workspace = main.core.load_json(main.WORKSPACE_STATE_PATH, {})
+    assert workspace["chinese_translation"]["queue"][0]["mod_name"] == "Lake"
+    if failure != "last":
+        assert app._load_resume_candidate()[0]["queue"][0]["mod_name"] == "Sea"
+
+
+@pytest.mark.parametrize("mode", ["normal", "chinese"])
+@pytest.mark.parametrize("prior_model", ["m", "other"])
+def test_estimate_merges_history_without_touching_current(startup, monkeypatch, tmp_path, mode, prior_model):
+    app, advance = startup
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *args: True)
+    advance(550)
+    app.chinese_progress_var = Var()
+    app.model_var.set("m")
+    app.preset_var.set("General")
+    app.provider_var.set("Ollama")
+    app.glossary_path_var.set("")
+    src = "english" if mode == "normal" else "simp_chinese"
+    path = tmp_path / ("x_l_" + src + ".yml")
+    path.write_text("l_" + src + ':\n' + ''.join(f' k{i}:0 "Bank {i}"\n' for i in range(4)))
+    def key(i, model):
+        return main.core.translation_cache_key("Ollama", model, "General", src, f"Bank {i}", {},
+            translation_mode="standard" if mode == "normal" else "chinese_basis")
+    old = tmp_path / "old" / "cache.json"
+    cache = tmp_path / "now" / "cache.json"
+    main.core.save_cache(old, {key(0, prior_model): "過去", key(1, "m"): "古い"})
+    main.core.save_cache(cache, {key(1, "m"): "手直し", key(2, "m"): "銀行"})
+    item = dict(input=str(path), cache=str(cache), target_lang="japanese")
+    app._find_previous_cache = MagicMock(return_value=old)
+    app._translation_status_missing_for_item = MagicMock(return_value={"count": 4})
+    before = dict(item), cache.read_bytes()
+    app._start_differential_prepare([(0, item)], mode)
+    payload = dict(app.events.queue)["differential_prepare_done"]
+    assert (item, cache.read_bytes()) == before
+    assert not (cache.parent / "diff_report.json").exists()
+    assert payload[-2:] == ((1, 0) if prior_model == "m" else (2, 1))
+    plan = payload[1][0]
+    assert plan["cache"][key(1, "m")] == "手直し"
+
+
+@pytest.mark.parametrize("lang", main.i18n.UI_LANGUAGES)
+def test_diff_modal_defaults_to_cancel(startup, monkeypatch, lang):
+    app, _ = startup
+    main.i18n.set_ui_language(lang)
+    modal = MagicMock()
+    modal.return_value.go.return_value = 1
+    monkeypatch.setattr(main.simpledialog, "SimpleDialog", modal)
+    assert not main._confirm_differential(app, "message")
+    options = modal.call_args.kwargs
+    assert options["default"] == options["cancel"] == 1
+    assert options["buttons"] == [main.i18n.t("u1.start_translation"), main.i18n.t("u6.cancel")]
+
+
+@pytest.mark.parametrize("mode", ["normal", "chinese"])
+def test_dictionary_and_notes_are_frozen_at_estimate(startup, monkeypatch, tmp_path, mode):
+    app, advance = startup
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *args: True)
+    advance(550)
+    chinese = mode == "chinese"
+    src = "simp_chinese" if chinese else "english"
+    path = tmp_path / ("sea_l_" + src + ".yml")
+    path.write_text("l_" + src + ':\n' + ''.join(f' k{i}:0 "Bank {i}"\n' for i in range(4)))
+    cache = tmp_path / "cache.json"
+    terms = tmp_path / "terms.json"
+    notes = main.core.glossary_variants_path(terms)
+    main.core.save_json(terms, {"Bank": "銀行"})
+    main.core.save_json(notes, {"Bank": {"note": "bank-original"}})
+    app.glossary_path_var.set(str(terms))
+    app.chinese_progress_var = Var()
+    app.provider_var.set("Ollama")
+    app.model_var.set("m")
+    app.preset_var.set("General")
+    item = dict(input=str(path), cache=str(cache), target_lang="japanese")
+    app._prepare_differential_cache = MagicMock(return_value={"counts": {"added": 4}})
+    main.core.save_cache(cache, {
+        main.core.translation_cache_key("Ollama", "m", "General", src, f"Bank {i}", {"Bank": "銀行"},
+            translation_mode="chinese_basis" if chinese else "standard"): "銀行" for i in (1, 2)})
+    app._start_differential_prepare([(0, item)], mode)
+    args = dict(app.events.queue)["differential_prepare_done"]
+    assert args[-2:] == (2, 0)
+    main.core.save_json(terms, {"Bank": "金融機関"})
+    main.core.save_json(notes, {"Bank": {"note": "bank-changed"}})
+    plan = args[1][0]
+    controller = main.core.TranslationController()
+    controller.confirmed_dictionaries = {"japanese": plan["dictionary"]}
+    controller.update_runtime_settings(glossary_path=str(terms), model="other")
+    assert main.core._qa_glossary(controller, "japanese", *plan["dictionary"]) == (
+        {"Bank": "銀行"}, {"Bank": {"note": "bank-original"}})
+    run = main.core.run_chinese_basis_translation if chinese else main.core.run_translation
+    calls = []
+    def fake(provider, url, model, user, system, *a, **kw):
+        calls.append((model, user))
+        return "0|||銀行"
+    monkeypatch.setattr(main.core, "call_llm_raw", fake)
+    run(path, tmp_path / "out", model="m", provider="Ollama", controller=controller,
+        cache_path=cache, glossary_path=terms, batch_size=1, workers=1, auto_qa=False)
+    assert calls == [("m", "0|||Bank 0"), ("m", "0|||Bank 3")]
+
+
+def test_retry_snapshot_survives_a_new_normal_save_without_replacing_it(startup, monkeypatch):
+    app, advance = startup
+    monkeypatch.setattr(main.messagebox, "askyesno", MagicMock(side_effect=RuntimeError("dialog")))
+    with pytest.raises(RuntimeError):
+        advance(550)
+    app.queue_items = [dict(mod_name="Later", input="new", output="out")]
+    app._write_session_file(active=True, restore_on_launch=True)
+    app._workspace_autosave_tick()
+    saved = main.core.load_json(main.WORKSPACE_STATE_PATH, {})
+    assert saved["normal_translation"]["queue"][0]["mod_name"] == "Later"
+    assert saved["pending_resume"]["queue"][0]["mod_name"] == "Sea"
+    assert not saved["pending_resume"]["restore_on_launch"]
+
+
+def test_invalid_registry_is_not_moved_during_estimate(startup, tmp_path, monkeypatch):
+    app, _ = startup
+    registry = tmp_path / "bad.json"
+    registry.write_bytes(b"{")
+    monkeypatch.setattr(main, "CACHE_REGISTRY_PATH", registry)
+    monkeypatch.setattr(main, "record_error", MagicMock())
+    with pytest.raises(ValueError):
+        app._find_previous_cache(tmp_path)
+    assert registry.read_bytes() == b"{"
