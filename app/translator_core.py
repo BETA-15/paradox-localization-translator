@@ -2990,8 +2990,10 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             current_term_meta = {}
         elif gp:
             try:
-                current_glossary = load_glossary(Path(gp))
-                current_term_meta = load_glossary_term_meta(Path(gp))
+                # GUIの実行中設定は言語別に展開する前の共通パス。
+                localized_path = glossary_path_for_language(gp, target_lang)
+                current_glossary = load_glossary(localized_path)
+                current_term_meta = load_glossary_term_meta(localized_path) if localized_path.is_file() else {}
             except Exception:
                 current_glossary = glossary
                 current_term_meta = term_meta
