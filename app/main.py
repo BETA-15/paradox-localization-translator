@@ -8165,6 +8165,8 @@ class App(BaseTk):
 
     def _queue_item_is_completed(self, item):
         status=str(item.get("status", ""))
+        if ui_status.parse_status(status)[0] == "done_unresolved":
+            return False
         return status.startswith("完了") or status == "上書き済み"
 
     def _selected_normal_queue_entries(self):
