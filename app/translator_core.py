@@ -2488,9 +2488,9 @@ def _stage_review(source, target, lang, rows, proposal, previous, failed, snapsh
         if not row:
             continue
         key = row.group("key").strip()
-        # Without a source snapshot two different edits cannot be reconciled silently.
-        conflict = key not in previous and key in old and key in installed and old[key] != installed[key]
-        if key in held or conflict or needs_quote_review(row, previous.get(key)):
+        # Identical output and installed copies may both contain the user's edit.
+        untracked = key not in previous and key in installed
+        if key in held or untracked or needs_quote_review(row, previous.get(key)):
             decisions.append(dict(key=key, line=number, source=row.value, old=old.get(key),
                                   installed=installed.get(key), new=new.get(key)))
     if not decisions and not prior and not (mod_unsafe or (unsafe and installed)):

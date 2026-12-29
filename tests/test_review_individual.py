@@ -122,3 +122,12 @@ def test_missing_close_after_whitespace(translate):
     src, dst, result = translate(' a:0 "Word" ', previous='Word" ')
     assert "旧訳" in dst.read_text()
     assert result["quote_reviews"] == 1
+
+
+@pytest.mark.parametrize("old", [None, ' a:0 "旧訳"'])
+def test_untracked_mod_edit_not_implied_consent(translate, old):
+    src, dst, result = translate(' a:0 "Wind 7"', old=old, mod=' a:0 "旧訳"')
+    assert result["quote_reviews"] == 1
+    assert main._invalid_output_problem({"status": "完了"}, [dst])
+    if old:
+        assert "旧訳" in dst.read_text()
