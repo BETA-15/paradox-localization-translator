@@ -2817,6 +2817,20 @@ def load_source_manifest(cache_file: Path) -> dict:
     return load_json(Path(cache_file).parent / SOURCE_MANIFEST_NAME, {})
 
 
+def _save_partial_manifest(cache_file, current, completed):
+    """更新済みのファイルだけ比較基準を進め、未処理分は前回のまま残す。"""
+    previous = load_source_manifest(cache_file)
+    files = {}
+    if (isinstance(previous, dict) and isinstance(previous.get("files"), dict)
+            and all(previous.get(k) == current.get(k)
+                    for k in ("input", "target_lang", "language_filter"))):
+        files.update(previous["files"])
+    for rel in completed:
+        if rel in current["files"]:
+            files[rel] = current["files"][rel]
+    save_source_manifest(cache_file, {**current, "files": files})
+
+
 def build_chinese_reference_map(input_path: Path) -> Dict[str, str]:
     refs = {}
     for p in gather_yml_files(input_path):
@@ -3148,6 +3162,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     else:
         cache_file = output_path / CACHE_FILE_NAME
     cache = load_cache(cache_file)
+    completed_sources = set()
     current_manifest = build_source_manifest(input_path, None if include_target_files else target_lang)
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
@@ -3287,6 +3302,8 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                     controller.checkpoint({"current_file": str(f), "file_error": safe_error,
                                            "timestamp": time.time()})
                 continue
+            if not stats["failed"]:
+                completed_sources.add(str(f.relative_to(base_dir)))
             processed += 1; total_jobs += stats["jobs"]; total_failed += stats["failed"]
             spaces_removed += stats.get("spaces_removed", 0)
             manual_review = manual_review or stats.get("manual_review", False)
@@ -3339,7 +3356,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                     raise StopRequested()
     except StopRequested:
         save_cache(cache_file, cache)
-        save_source_manifest(cache_file, current_manifest)
+        _save_partial_manifest(cache_file, current_manifest, completed_sources)
         report_path = save_error_report(interrupted=True)
         print(i18n.t('u9.saved_stop'))
         return {"processed": processed, "interrupted": True, "jobs": total_jobs, "failed": total_failed,
@@ -3348,7 +3365,10 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                 "warnings": sum(1 for row in file_errors if not row.get("skipped")),
                 "encoding_recoveries": encoding_recoveries, "error_report": str(report_path),
                 "cache": str(cache_file)}
-    save_source_manifest(cache_file, current_manifest)
+    if not total_failed and not any(row.get("skipped") for row in file_errors):
+        save_source_manifest(cache_file, current_manifest)
+    else:
+        _save_partial_manifest(cache_file, current_manifest, completed_sources)
     qa_report_path = output_path / "translation_qa_repair_report.json"
     if auto_qa:
         save_json(qa_report_path, {
@@ -4743,6 +4763,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     cache_file = Path(cache_path) if cache_path else output_path / "chinese_basis_translate_cache.json"
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     cache = load_cache(cache_file)
+    completed_sources = set()
     current_manifest = build_source_manifest_for_language(input_path, "simp_chinese")
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
@@ -4796,6 +4817,8 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                 batch_size, controller, glossary, preset, None, False,
                 cache_file, i, len(chinese_files), provider, api_key, True,
                 normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=term_meta)
+            if not stats["failed"]:
+                completed_sources.add(str(f.relative_to(base_dir)))
             processed += 1
             total_jobs += stats["jobs"]
             total_failed += stats["failed"]
@@ -4833,11 +4856,14 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                     raise StopRequested()
     except StopRequested:
         save_cache(cache_file, cache)
-        save_source_manifest(cache_file, current_manifest)
+        _save_partial_manifest(cache_file, current_manifest, completed_sources)
         return {"interrupted": True, "processed_files": processed, "jobs": total_jobs, "failed": total_failed, "cache": str(cache_file),
         "spaces_removed": spaces_removed,
                 "qa_errors": qa_errors, "qa_warnings": qa_warnings, "qa_notices": qa_notices}
-    save_source_manifest(cache_file, current_manifest)
+    if not total_failed:
+        save_source_manifest(cache_file, current_manifest)
+    else:
+        _save_partial_manifest(cache_file, current_manifest, completed_sources)
     qa_report_path = output_path / "chinese_basis_qa_report.json"
     if auto_qa:
         save_json(qa_report_path, {
