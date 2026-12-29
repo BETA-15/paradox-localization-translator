@@ -943,9 +943,15 @@ def _looks_untranslated_other(original: str, translated: str, source_lang: str, 
     return looks_foreign_in_target(trans, target_lang)
 
 
+def _requires_review(original, translated):
+    # 新たに検出した不良訳を、自動再送や既存の空欄の補充につなげない。
+    return bool(original.strip()) and not (translated or "").strip()
+
+
 def cache_entry_is_valid(original: str, cached: str, source_lang: str,
                          target_lang: str = DEFAULT_TARGET_LANG) -> bool:
-    return not unusable_translation(original, cached, source_lang, target_lang)
+    return (not _requires_review(original, cached)
+            and not unusable_translation(original, cached, source_lang, target_lang))
 
 
 @lru_cache(maxsize=None)
@@ -2257,7 +2263,8 @@ def translate_batch(url: str, model: str, jobs: list, source_lang: str,
             idx = int(idx_str.strip())
             if 0 <= idx < len(result):
                 result[idx] = translated
-    return [result[i] if result[i] is not None else jobs[i]["protected"] for i in range(len(jobs))]
+    # 欠番を原文で埋めると、短い語では「同じ綴りの正しい訳」と区別できない。
+    return [value or "" for value in result]
 
 
 def detect_source_lang(path: Path, first_lines: list) -> str:
@@ -2807,7 +2814,9 @@ def _apply_batch_result(batch, translated_list, results, cache, source_lang, fai
         return
     for j, protected_translation in zip(batch, translated_list):
         restored = restore_text(protected_translation, j["tokens"])
-        if unusable_translation(j["value"], restored, source_lang, target_lang):
+        if _requires_review(j["value"], restored):
+            j["manual_review"] = True
+        if not cache_entry_is_valid(j["value"], restored, source_lang, target_lang):
             results[j["line_idx"]] = j["value"]
             failed.add(j["line_idx"])
             cache.pop(j["hash"], None)
@@ -2861,6 +2870,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         print(i18n.t('u9.repair_source_notice', target_lang=target_lang))
 
     parsed_lines = []
+    held = {}
     jobs = []
     for line in lines:
         if HEADER_PATTERN.match(line):
@@ -2883,6 +2893,9 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                                   target_lang=target_lang, extra_rules=extra_rules)
         if h in cache and cache_entry_is_valid(value, cache[h], translation_source_lang, target_lang):
             continue
+        if h in cache and _requires_review(value, cache[h]):
+            held[idx] = (m.group("key").strip(), value)
+            continue
         if h in cache:
             cache.pop(h, None)
         protected, tokens = protect_text(value)
@@ -2896,8 +2909,8 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
     if verbose:
         print(i18n.t('u9.file_translation_summary_repair', source_lang=source_lang, total_keys=total_keys, translation_count=len(jobs)) if repair_target_file else i18n.t('u9.file_translation_summary', source_lang=source_lang, total_keys=total_keys, translation_count=len(jobs)))
 
-    results = {}
-    failed = set()
+    results = {idx: value for idx, (_, value) in held.items()}
+    failed = set(held)
     failure_reasons = {}
     deferred_systemic_failures = set()
     completed_jobs = 0
@@ -3011,10 +3024,10 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             cursor = len(jobs)
 
     if failed:
+        retry_jobs = [j for j in jobs if j["line_idx"] in failed and not j.get("manual_review")
+                      and j["line_idx"] not in deferred_systemic_failures]
         if verbose:
-            immediate_count = sum(1 for idx in failed if idx not in deferred_systemic_failures)
-            print(i18n.t('u9.single_retry_count', count=immediate_count))
-        retry_jobs = [j for j in jobs if j["line_idx"] in failed and j["line_idx"] not in deferred_systemic_failures]
+            print(i18n.t('u9.single_retry_count', count=len(retry_jobs)))
         for j in retry_jobs:
             if controller:
                 controller.wait_if_paused()
@@ -3030,7 +3043,9 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                                      controller, cfg["provider"], cfg["api_key"], chinese_basis,
                                           target_lang=target_lang, extra_rules=extra_rules, term_meta=cfg["term_meta"])
                 restored = restore_text(tr[0], j["tokens"])
-                if unusable_translation(j["value"], restored, translation_source_lang, target_lang):
+                if _requires_review(j["value"], restored):
+                    j["manual_review"] = True
+                if not cache_entry_is_valid(j["value"], restored, translation_source_lang, target_lang):
                     cache.pop(j["hash"], None)
                     failure_reasons[j["line_idx"]] = i18n.t('u9.single_retry_unusable')
                 else:
@@ -3080,7 +3095,11 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         }
         for j in jobs if j["line_idx"] in failed
     ]
+    failed_jobs.extend({"key": key, "reason": i18n.t("u9.unusable_llm_translation")}
+                       for key, _ in held.values())
     return {"jobs": len(jobs), "failed": len(failed), "keys": total_keys,
+            "manual_review": bool(held) or any(j.get("manual_review") for j in jobs),
+            "saved_jobs": len(jobs) - len(failed) + len(held),
             "failed_jobs": failed_jobs, "spaces_removed": 0 if preserved else spaces_removed,
             "preserved_existing": preserved}
 
@@ -3217,6 +3236,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     planned = {}
     processed = 0
     total_jobs = total_failed = spaces_removed = 0
+    manual_review = False
     try:
         for i, (f, source_lang) in enumerate(file_info, 1):
             if controller:
@@ -3245,10 +3265,11 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                 continue
             processed += 1; total_jobs += stats["jobs"]; total_failed += stats["failed"]
             spaces_removed += stats.get("spaces_removed", 0)
+            manual_review = manual_review or stats.get("manual_review", False)
             for failed_job in stats.get("failed_jobs", []):
                 llm_failures.append({"file": str(f), **failed_job})
             save_cache(cache_file, cache)
-            if auto_qa and not stats.get("preserved_existing") and out.exists():
+            if auto_qa and not stats.get("preserved_existing") and not stats.get("manual_review") and out.exists():
                 try:
                     source_ref = f if source_lang != target_lang else None
                     if source_ref:
@@ -3286,7 +3307,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             if controller:
                 if stats.get("preserved_existing"):
                     controller.notify(kind="file_preserved", message=i18n.t(
-                        "u9.output_preserved", path=str(out), saved=stats["jobs"] - stats["failed"],
+                        "u9.output_preserved", path=str(out), saved=stats["saved_jobs"],
                         failed=stats["failed"]))
                 else:
                     controller.notify(kind="file_done", file=str(f), file_no=i, file_total=len(file_info))
@@ -3319,7 +3340,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     else:
         print(i18n.t('u9.completed'))
     print(i18n.t('u9.spaces_removed', count=spaces_removed))
-    return {"processed": processed, "interrupted": False, "jobs": total_jobs, "failed": total_failed,
+    return {"processed": processed, "manual_review": manual_review, "interrupted": False, "jobs": total_jobs, "failed": total_failed,
             "spaces_removed": spaces_removed,
             "skipped": sum(1 for row in file_errors if row.get("skipped")), "file_errors": file_errors,
             "warnings": sum(1 for row in file_errors if not row.get("skipped")),
@@ -3851,7 +3872,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
         updates = {}
         for job, translated_value in zip(jobs, translated):
             restored = restore_text(translated_value, job["tokens"])
-            valid = (not unusable_translation(job["value"], restored, detected_lang, target_lang)
+            valid = (cache_entry_is_valid(job["value"], restored, detected_lang, target_lang)
                      and extract_protected_tokens(restored) == extract_protected_tokens(job["value"])
                      and "@@" not in restored)
             if valid:
@@ -4753,7 +4774,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
             total_failed += stats["failed"]
             spaces_removed += stats.get("spaces_removed", 0)
             save_cache(cache_file, cache)
-            if auto_qa and not stats.get("preserved_existing") and out.exists():
+            if auto_qa and not stats.get("preserved_existing") and not stats.get("manual_review") and out.exists():
                 qa_result = qa_file_with_auto_repair(
                     out, f, source_lang="simp_chinese", glossary=glossary,
                     model=model, url=url, provider=provider, api_key=api_key, preset=preset,
@@ -4777,7 +4798,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
             if controller:
                 if stats.get("preserved_existing"):
                     controller.notify(kind="file_preserved", message=i18n.t(
-                        "u9.output_preserved", path=str(out), saved=stats["jobs"] - stats["failed"],
+                        "u9.output_preserved", path=str(out), saved=stats["saved_jobs"],
                         failed=stats["failed"]))
                 else:
                     controller.notify(kind="file_done", file=str(f), file_no=i, file_total=len(chinese_files))

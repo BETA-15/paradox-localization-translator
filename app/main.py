@@ -10090,6 +10090,7 @@ class App(BaseTk):
         completed_ids = set()
         recovered_ids = set()
         unresolved_ids = set()
+        manual_review_ids = set()
         queue_error_records = []
         active = list(getattr(self, "_active_normal_item_ids", []))
         if not active:
@@ -10162,7 +10163,9 @@ class App(BaseTk):
             unresolved=bool(skipped or failed)
             if unresolved:
                 unresolved_ids.add(item_id)
-                item["status"]=(status_value("warn_retry", skipped=skipped, failed=failed) if not retry_pass
+                if result.get("manual_review"):
+                    manual_review_ids.add(item_id)
+                item["status"]=(status_value("warn_retry", skipped=skipped, failed=failed) if not retry_pass and item_id not in manual_review_ids
                                 else status_value("done_unresolved", skipped=skipped, failed=failed))
                 return
             if item_id in unresolved_ids:
@@ -10220,8 +10223,9 @@ class App(BaseTk):
 
             # Finish the healthy queue first. Then retry only unresolved items once,
             # using conservative concurrency so malformed responses are isolated.
-            if not interrupted and unresolved_ids:
-                retry_ids=[item_id for item_id in active if item_id in unresolved_ids]
+            retry_ids = [item_id for item_id in active
+                         if item_id in unresolved_ids and item_id not in manual_review_ids]
+            if not interrupted and retry_ids:
                 self.events.put(("normal_log",i18n.t('u1.retry_started', count=len(retry_ids))))
                 previous_runtime=self.controller.get_runtime_settings() if self.controller else {}
                 if self.controller:
