@@ -642,8 +642,8 @@ def text_hash(s: str) -> str:
 def _scan_localization_value(text: str, start: int = 0, *, writing: bool = False):
     """値と末尾を分ける。読み書きとも、直前の連続した逆斜線が奇数なら引用符は本文。"""
     slashes = 0
-    inner = False
     parts = []
+    quotes = []
     for pos in range(start, len(text)):
         ch = text[pos]
         if ch == "\\":
@@ -653,22 +653,48 @@ def _scan_localization_value(text: str, start: int = 0, *, writing: bool = False
             if writing:
                 parts.extend((text[start:pos], '\\"'))
                 start = pos + 1
-            elif inner:
-                inner = False
             else:
-                # 生の内側引用符も対で許す。外側の閉じの後だけコメントを認める。
-                after = pos + 1
-                while after < len(text) and text[after].isspace():
-                    after += 1
-                if after == len(text) or text[after] == "#":
-                    return text[start:pos], text[pos + 1:]
-                inner = True
+                quotes.append(pos)
         slashes = 0
     if writing:
         parts.append(text[start:])
         if slashes % 2:
             parts.append("\\")  # この後に書き足す外側の閉じ引用符を保護する。
         return "".join(parts), ""
+    # インチや分割台詞では本文中の引用符は対にならない。数ではなく、
+    # 右側に空白・注釈しかない引用符を境界の候補とする。
+    previous = start
+    last_format_end = text.rfind("#!", start)
+    for i, pos in enumerate(quotes):
+        # 外側が閉じないまま注釈らしい部分に入った。注釈の引用符では閉じない。
+        if re.search(r'(?:^|\s)#\s+', text[previous:pos]) and i + 1 < len(quotes):
+            return None
+        previous = pos + 1
+        after = previous
+        while after < len(text) and text[after].isspace():
+            after += 1
+        if after < len(text):
+            if text[after] != "#":
+                continue
+            # 書式の開始・終了を含む区間は本文。切り出せる境界がなければ保留。
+            if text.startswith("#!", after):
+                continue
+            attached = after == previous
+            more_quotes = i + 1 < len(quotes)
+            if after + 1 < len(text) and not text[after + 1].isspace():
+                if last_format_end > after and (attached or more_quotes):
+                    continue
+                if more_quotes:
+                    # "#1" 等は内側の引用。空白で区切られた注釈との区別が
+                    # つかない場合に注釈の引用符を外側の閉じにはしない。
+                    end = quotes[i + 1]
+                    if not any(ch.isspace() for ch in text[after:end]):
+                        if not text[end + 1:].strip():
+                            return None
+                        continue
+                    if attached:
+                        return None
+        return text[start:pos], text[pos + 1:]
     return None
 
 
