@@ -1,6 +1,10 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（korean）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'status.quote_review': '확인 필요 ({count})',
+    'review.button': '한 줄씩 확인',
+    'review.blocked': '대응 관계가 불분명하거나 파일이 변경되어 저장을 보류했습니다. 원문과 번역을 확인하세요.',
+    'review.ask': '원문 · {source}\n기존 번역 · {old}\nMod · {installed}\n새 번역 · {new}\n\n이 줄을 승인할까요? 모든 줄을 개별 승인하면 파일이 갱신됩니다.',
     'p0.tab_label.translate': '번역 / 대기열',
     'p0.tab_label.chinese': '중국어 기준 번역',
     'p0.tab_label.review': 'QA / 비교 편집',

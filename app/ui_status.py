@@ -14,6 +14,7 @@ import i18n
 # 内部の値のひな形（日本語。v0.12.0 までに保存された値と一字一句同じ。変えないこと）
 STATUS_VALUES = {
     # 翻訳キュー・中国語基準翻訳キュー
+    "quote_review": "確かめが要る（{count}件）",
     "waiting": "待機",
     "translating": "翻訳中",
     "interrupted": "中断",

@@ -694,7 +694,7 @@ def _scan_localization_value(text: str, start: int = 0, *, writing: bool = False
                         continue
                     if attached:
                         return None
-        return text[start:pos], text[pos + 1:]
+        return text[start:pos], text[pos + 1:], bool(i % 2)
     return None
 
 
@@ -2349,6 +2349,7 @@ class _LocalizationRow:
     prefix: re.Match
     value: str
     trailing: str
+    uncertain: bool = False
 
     def group(self, name):
         if name == "value":
@@ -2408,7 +2409,125 @@ def parse_localization_file(path: Path, *, allow_notes=True) -> Tuple[str, Dict[
     lines = localization_lines(read_localization_text(path))
     scan = scan_localization_lines(lines, allow_notes=allow_notes)
     scan.require_complete(path)
+    if not allow_notes:
+        require_no_review(path)
+        ambiguous = [i for i, r in enumerate(scan.rows, 1) if r and r.uncertain]
+        if ambiguous:
+            raise ValueError(invalid_source_message(path, ambiguous))
     return detect_source_lang(path, lines), scan.entries(), lines
+
+
+REVIEW_SUFFIX = ".review.json"
+
+
+def _review_path(path):
+    return Path(str(path) + REVIEW_SUFFIX)
+
+
+def read_review(path):
+    marker = _review_path(path)
+    if not marker.exists():
+        return {}
+    doc = load_json(marker, None)
+    if isinstance(doc, dict) and doc.get("version") == 1:
+        if doc.get("state") == "accepted":
+            return {}
+        rows = doc.get("rows")
+        if rows and isinstance(rows, list) and all(isinstance(r, dict) and "key" in r for r in rows):
+            return doc
+    # A damaged pending file must never grant permission to overwrite.
+    return {"blocked": True, "rows": []}
+
+
+def _fingerprint(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path and path.exists() else None
+
+
+def _mod_target(source, target_lang):
+    for folder in source.parents:
+        if folder.name.lower() in {"localization", "localisation"}:
+            lang = detect_source_lang(source, localization_lines(read_localization_text(source))[:5])
+            return folder / remap_rel_dir(source.parent.relative_to(folder), target_lang) / rename_for_target(source, target_lang, lang)
+    return None
+
+
+def _existing_values(path, target_lang):
+    if not path or not path.exists():
+        return {}, False
+    try:
+        lines = localization_lines(read_localization_text(path))
+        scan = scan_localization_lines(lines)
+        entries = scan.entries()
+        unsafe = (bool(scan.invalid_rows) or not entries or len(entries) != sum(bool(m) for m in scan.rows)
+                  or detect_source_lang(path, lines) != target_lang)
+        return entries, unsafe
+    except (ValueError, UnicodeError, OSError):
+        return {}, True
+
+
+def needs_quote_review(row, previous=None):
+    # An apparent final quote can also be the last quote in the dialogue.
+    return row.uncertain or bool(previous and previous == text_hash(row.value + '"'))
+
+
+def _stage_review(source, target, lang, rows, proposal, previous, failed, snapshot):
+    prior = read_review(target)
+    mod = _mod_target(source, lang)
+    old, unsafe = _existing_values(target, lang)
+    installed, mod_unsafe = _existing_values(mod, lang)
+    proposed = scan_localization_lines(localization_lines(proposal.lstrip("\ufeff")))
+    new = proposed.entries()
+    held = {r["key"] for r in prior.get("rows", [])}
+    decisions = []
+    for number, row in enumerate(rows, 1):
+        if not row:
+            continue
+        key = row.group("key").strip()
+        # Without a source snapshot two different edits cannot be reconciled silently.
+        conflict = key not in previous and key in old and key in installed and old[key] != installed[key]
+        if key in held or conflict or needs_quote_review(row, previous.get(key)):
+            decisions.append(dict(key=key, line=number, source=row.value, old=old.get(key),
+                                  installed=installed.get(key), new=new.get(key)))
+    if not decisions and not prior and not (mod_unsafe or (unsafe and installed)):
+        return 0
+    blocked = (unsafe or mod_unsafe or failed or bool(proposed.invalid_rows) or
+               len(new) != sum(bool(row) for row in rows) or not (old.keys() | installed.keys() | held) <= new.keys()
+               or not decisions or snapshot != _fingerprint(source))
+    if not decisions:
+        decisions = [{"key": "", "line": 0}]
+    if blocked:
+        print(f"{target} — " + i18n.t("review.blocked"))
+    expected = _fingerprint(target)
+    if expected is None and not blocked:
+        expected = hashlib.sha256(proposal.encode("utf-8")).hexdigest()
+    save_json(_review_path(target), dict(version=1, state="pending", rows=decisions,
+              blocked=blocked, proposal=proposal, target_hash=expected, source_hash=snapshot,
+              source_name=source.name, lang=lang, mod_hash=_fingerprint(mod)))
+    # Persist the gate before exposing even a brand new translation to bulk copy.
+    if expected and not blocked and not target.exists():
+        _replace_translation(target, text=proposal)
+    return len(decisions)
+
+
+def accept_review(target, doc, key, *, source):
+    """Approve one displayed row only. Apply a file after its last explicit decision."""
+    if (not doc or doc.get("blocked") or doc != read_review(target)
+            or target.is_symlink() or doc["target_hash"] != _fingerprint(target)
+            or doc["source_hash"] != _fingerprint(source)
+            or doc["mod_hash"] != _fingerprint(_mod_target(source, doc["lang"]))
+            or sum(r["key"] == key for r in doc["rows"]) != 1):
+        raise ValueError(i18n.t("review.blocked"))
+    remaining = [r for r in doc["rows"] if r["key"] != key]
+    if remaining:
+        save_json(_review_path(target), {**doc, "rows": remaining})
+        return
+    _replace_translation(target, text=doc["proposal"])
+    save_json(_review_path(target), {"version": 1, "state": "accepted"})
+
+
+def require_no_review(path):
+    if read_review(path):
+        raise ValueError(i18n.t("review.blocked") + " " + str(path))
 
 
 def gather_yml_files(input_path: Path, exclude_lang_dir: Optional[str] = None):
@@ -2973,7 +3092,8 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                  cache_file: Optional[Path] = None, file_no: int = 0, file_total: int = 0,
                  provider: str = "Ollama", api_key: str = "", chinese_basis: bool = False,
                  normalize_spacing: bool = True, *, extra_rules: str = "", term_meta: Optional[dict] = None,
-                 review_keys: Optional[set] = None):
+                 review_keys: Optional[set] = None, previous_keys=None):
+    snapshot = _fingerprint(in_path)
     if review_keys is None:
         review_keys = set()
     if target_lang in {"english", "simp_chinese"}:
@@ -3230,9 +3350,12 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         out_lines.append(f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped_translated}"{m.group("trailing") or ""}')
     # 一部でも失敗した再実行では既存の訳文を残し、成功分はキャッシュから再開する。
     preserved = bool(failed) and out_path.exists()
-    if not preserved:
+    proposal = "\ufeff" + "\n".join(out_lines) + "\n"
+    review_count = _stage_review(in_path, out_path, target_lang, rows, proposal,
+                                 previous_keys or {}, bool(failed), snapshot)
+    if not preserved and not review_count:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        _replace_translation(out_path, text="\ufeff" + "\n".join(out_lines) + "\n")
+        _replace_translation(out_path, text=proposal)
     failed_jobs = [
         {
             "key": j["key"],
@@ -3243,7 +3366,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
     failed_jobs.extend({"key": key, "reason": i18n.t("u9.unusable_llm_translation")}
                        for key, _ in held.values())
     return {"jobs": len(jobs), "failed": len(failed), "keys": total_keys,
-            "manual_review": bool(held) or any(j.get("manual_review") for j in jobs),
+            "quote_reviews": review_count, "manual_review": bool(review_count or held) or any(j.get("manual_review") for j in jobs),
             "saved_jobs": len(jobs) - len(failed) + len(held),
             "failed_jobs": failed_jobs, "spaces_removed": 0 if preserved else spaces_removed,
             "preserved_existing": preserved}
@@ -3282,6 +3405,9 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
         cache_file = output_path / CACHE_FILE_NAME
     cache = load_cache(cache_file)
     completed_sources = set()
+    previous_files = load_source_manifest(cache_file)
+    previous_files = previous_files.get("files", {}) if isinstance(previous_files, dict) else {}
+    quote_reviews = 0
     # 呼出元の同一キュー内だけで共有する。永続キャッシュには書き込まない。
     if review_keys is None:
         review_keys = set()
@@ -3430,7 +3556,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                                      batch_size, controller, glossary, preset, zh_refs, dual_source,
                                      cache_file, i, len(file_info), provider, api_key, False,
                                      normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=term_meta,
-                                     review_keys=review_keys)
+                                     review_keys=review_keys, previous_keys=previous_files.get(str(f.relative_to(base_dir)), {}).get("keys"))
             except StopRequested:
                 raise
             except Exception as exc:
@@ -3440,7 +3566,8 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                     controller.checkpoint({"current_file": str(f), "file_error": safe_error,
                                            "timestamp": time.time()})
                 continue
-            if not stats["failed"]:
+            quote_reviews += stats.get("quote_reviews", 0)
+            if not stats["failed"] and not stats.get("quote_reviews"):
                 completed_sources.add(str(f.relative_to(base_dir)))
             processed += 1; total_jobs += stats["jobs"]; total_failed += stats["failed"]
             spaces_removed += stats.get("spaces_removed", 0)
@@ -3503,7 +3630,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                 "warnings": sum(1 for row in file_errors if not row.get("skipped")),
                 "encoding_recoveries": encoding_recoveries, "error_report": str(report_path),
                 "cache": str(cache_file)}
-    if not total_failed and not any(row.get("skipped") for row in file_errors):
+    if not quote_reviews and not total_failed and not any(row.get("skipped") for row in file_errors):
         save_source_manifest(cache_file, current_manifest)
     else:
         _save_partial_manifest(cache_file, current_manifest, completed_sources)
@@ -3522,7 +3649,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     else:
         print(i18n.t('u9.completed'))
     print(i18n.t('u9.spaces_removed', count=spaces_removed))
-    return {"processed": processed, "manual_review": manual_review, "interrupted": False, "jobs": total_jobs, "failed": total_failed,
+    return {"processed": processed, "quote_reviews": quote_reviews, "manual_review": manual_review, "interrupted": False, "jobs": total_jobs, "failed": total_failed,
             "spaces_removed": spaces_removed,
             "skipped": sum(1 for row in file_errors if row.get("skipped")), "file_errors": file_errors,
             "warnings": sum(1 for row in file_errors if not row.get("skipped")),
@@ -3882,6 +4009,7 @@ def qa_file_with_syntax_repair(target_path: Path, source_path: Optional[Path] = 
                                target_lang: str = DEFAULT_TARGET_LANG) -> dict:
     """Run QA, safely repair missing edge tokens, persist, then QA again."""
     target_path = Path(target_path)
+    require_no_review(target_path)
     initial = qa_file(target_path, source_path, source_lang=source_lang, glossary=glossary, target_lang=target_lang)
     syntax_initial = [x for x in initial if x.get("type") == "syntax"]
     repaired = 0
@@ -3975,6 +4103,7 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
     if problem := _source_problem(source_lines, source_path):
         raise ValueError(problem)
     detected_lang = source_lang or detected_lang
+    require_no_review(target_path)
     initial = qa_file(target_path, source_path, source_lang=detected_lang, glossary=glossary, target_lang=target_lang, term_meta=term_meta)
     initial_errors = [x for x in initial if x.get("severity") == "error"]
     events = []
@@ -4850,6 +4979,7 @@ Glossary:\n{glossary_text}"""
 
 
 def _update_last_rows(path, lines, pending, *, allow_notes=False):
+    require_no_review(path)
     rows = scan_localization_lines(lines, allow_notes=allow_notes).require_complete(path)
     # parse_localization_file retains the last parsed occurrence of each key.
     for index in range(len(lines) - 1, -1, -1):
@@ -4917,6 +5047,9 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     cache = load_cache(cache_file)
     completed_sources = set()
+    previous_files = load_source_manifest(cache_file)
+    previous_files = previous_files.get("files", {}) if isinstance(previous_files, dict) else {}
+    quote_reviews = 0
     # 呼出元の同一キュー内だけで共有する。永続キャッシュには書き込まない。
     if review_keys is None:
         review_keys = set()
@@ -4996,8 +5129,9 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                 batch_size, controller, glossary, preset, None, False,
                 cache_file, i, len(chinese_files), provider, api_key, True,
                 normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=term_meta,
-                review_keys=review_keys)
-            if not stats["failed"]:
+                review_keys=review_keys, previous_keys=previous_files.get(str(f.relative_to(base_dir)), {}).get("keys"))
+            quote_reviews += stats.get("quote_reviews", 0)
+            if not stats["failed"] and not stats.get("quote_reviews"):
                 completed_sources.add(str(f.relative_to(base_dir)))
             processed += 1
             total_jobs += stats["jobs"]
@@ -5040,7 +5174,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
         return {"interrupted": True, "processed_files": processed, "jobs": total_jobs, "failed": total_failed, "skipped": skipped, "cache": str(cache_file),
         "spaces_removed": spaces_removed,
                 "qa_errors": qa_errors, "qa_warnings": qa_warnings, "qa_notices": qa_notices}
-    if not total_failed and not skipped:
+    if not quote_reviews and not total_failed and not skipped:
         save_source_manifest(cache_file, current_manifest)
     else:
         _save_partial_manifest(cache_file, current_manifest, completed_sources)
@@ -5055,7 +5189,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
             "issues":qa_report, "repair_events":qa_repair_events,
         })
     print(i18n.t('u9.chinese_spaces_removed', count=spaces_removed))
-    return {"interrupted": False, "processed_files": processed, "jobs": total_jobs, "failed": total_failed, "skipped": skipped, "cache": str(cache_file), "output": str(output_path),
+    return {"interrupted": False, "quote_reviews": quote_reviews, "processed_files": processed, "jobs": total_jobs, "failed": total_failed, "skipped": skipped, "cache": str(cache_file), "output": str(output_path),
     "spaces_removed": spaces_removed,
             "qa_errors": qa_errors, "qa_warnings": qa_warnings, "qa_notices":qa_notices, "qa_repaired":qa_repaired,
             "qa_report": str(qa_report_path) if auto_qa else "", "qa_backup":str(qa_backup_dir or "")}

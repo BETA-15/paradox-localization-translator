@@ -1,6 +1,10 @@
 """Traduction française — éléments communs."""
 
 STRINGS = {
+    'status.quote_review': 'À vérifier ({count})',
+    'review.button': 'Vérifier par ligne',
+    'review.blocked': 'Correspondance incertaine ou fichier modifié. Enregistrement suspendu. Vérifiez la source et les traductions.',
+    'review.ask': 'Source · {source}\nAvant · {old}\nMod · {installed}\nAprès · {new}\n\nAccepter cette ligne ? Le fichier sera mis à jour après validation individuelle de chaque ligne.',
     'p0.tab_label.translate': 'Traduire',
     'p0.tab_label.chinese': 'Base chinoise',
     'p0.tab_label.review': 'QA / Comparer',

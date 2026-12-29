@@ -1,6 +1,10 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'status.quote_review': 'Do sprawdzenia ({count})',
+    'review.button': 'Sprawdź osobno',
+    'review.blocked': 'Nie można dopasować wierszy lub zmieniono plik. Zapis wstrzymano. Sprawdź oryginał i tłumaczenia.',
+    'review.ask': 'Oryginał · {source}\nPoprzednie · {old}\nMod · {installed}\nNowe · {new}\n\nZatwierdzić ten wiersz? Plik zostanie zapisany po osobnym zatwierdzeniu każdego wiersza.',
     'p0.tab_label.translate': 'Tłumacz',
     'p0.tab_label.chinese': 'Baza chińska',
     'p0.tab_label.review': 'QA / Porównanie',

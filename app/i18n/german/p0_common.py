@@ -1,6 +1,10 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'status.quote_review': 'Prüfung nötig ({count})',
+    'review.button': 'Einzeln prüfen',
+    'review.blocked': 'Zuordnung unklar oder Datei geändert. Speichern ausgesetzt. Bitte Quelle und Übersetzungen prüfen.',
+    'review.ask': 'Quelle · {source}\nBisher · {old}\nMod · {installed}\nNeu · {new}\n\nDiese Zeile annehmen? Die Datei wird nach Einzelbestätigung aller Zeilen aktualisiert.',
     'p0.tab_label.translate': 'Übersetzen',
     'p0.tab_label.chinese': 'Chinesische Basis',
     'p0.tab_label.review': 'QA / Vergleich',

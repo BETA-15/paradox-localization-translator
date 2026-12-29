@@ -405,6 +405,10 @@ def _target_language_problems(items, diff_requested=False, preset=""):
 def _invalid_output_problem(item, files):
     # 旧版が完了とした出力も、Modを書き換える前に全ファイルを確かめる。
     for path in files:
+        review = core.read_review(path)
+        if review:
+            item["status"] = status_value("quote_review", count=max(1, len(review["rows"])))
+            return f"{path} — " + i18n.t("review.blocked" if review.get("blocked") else "review.button")
         lines = core.localization_lines(core.read_localization_text(path))
         _, rows = core._source_issue(lines)
         if rows:
@@ -2495,6 +2499,7 @@ class App(BaseTk):
         self.normal_import_cache_btn=ttk.Button(qbar,text=i18n.t('u1.add_cache'),command=self.import_cache_to_selected); qbar.add(self.normal_import_cache_btn, side="left",padx=(5,0))
 
         qbar2=FlowRow(qbox); qbar2.pack(fill="x",pady=(0,5))
+        qbar2.add(ttk.Button(qbar2, text=i18n.t("review.button"), command=lambda: self._review_rows(False)), side="left")
         self.normal_overwrite_btn=ttk.Button(qbar2,text=i18n.t('u1.overwrite_selected'),command=self.overwrite_selected_translation_to_mod); qbar2.add(self.normal_overwrite_btn, side="left")
         self.normal_qa_btn=ttk.Button(qbar2,text=i18n.t('u1.qa_selected'),command=self.run_selected_translation_qa); qbar2.add(self.normal_qa_btn, side="left",padx=(6,0))
         self.normal_glossary_btn=ttk.Button(qbar2,text=i18n.t('u1.create_glossary'),command=lambda:self.start_auto_glossary_generation("normal")); qbar2.add(self.normal_glossary_btn, side="left",padx=(6,0))
@@ -2628,6 +2633,7 @@ class App(BaseTk):
         self.chinese_import_cache_btn=ttk.Button(qbar,text=i18n.t("u2.add_cache"),command=self.import_cache_to_selected_chinese); qbar.add(self.chinese_import_cache_btn, side="left",padx=(5,0))
 
         qbar2=FlowRow(qbox); qbar2.pack(fill="x",pady=(0,5))
+        qbar2.add(ttk.Button(qbar2, text=i18n.t("review.button"), command=lambda: self._review_rows(True)), side="left")
         self.chinese_overwrite_btn=ttk.Button(qbar2,text=i18n.t("u2.overwrite_selected"),command=self.overwrite_selected_chinese_translation); qbar2.add(self.chinese_overwrite_btn, side="left")
         self.chinese_qa_btn=ttk.Button(qbar2,text=i18n.t("u2.qa_selected"),command=self.run_selected_chinese_qa); qbar2.add(self.chinese_qa_btn, side="left",padx=(6,0))
         self.chinese_glossary_btn=ttk.Button(qbar2,text=i18n.t("u2.auto_glossary"),command=lambda:self.start_auto_glossary_generation("chinese")); qbar2.add(self.chinese_glossary_btn, side="left",padx=(6,0))
@@ -3028,6 +3034,11 @@ class App(BaseTk):
                         self.events.put(("chinese_queue_status", (item_id, live_item["status"])))
                         self.events.put(("chinese_log", i18n.t("u9.completed_with_warnings",
                             skipped_file_count=skipped, failed_count=failed)))
+                        continue
+                    if count := result.get("quote_reviews"):
+                        total_skipped += 1
+                        live_item["status"] = status_value("quote_review", count=count)
+                        self.events.put(("chinese_queue_status", (item_id, live_item["status"])))
                         continue
                     completed += 1
                     if live_item.get("diff_mode"):
@@ -5796,6 +5807,9 @@ class App(BaseTk):
             text=core.read_localization_text(path)
             lines=core.localization_lines(text, keepends=True)
             rows=core.scan_localization_lines(lines).require_complete(path)
+            core.require_no_review(path)
+            if any(m and m.uncertain for m in rows):
+                raise ValueError(i18n.t("review.blocked") + " " + str(path))
             drop={i for i,m in enumerate(rows) if m and m.group("key").strip() in remove}
             if not drop:
                 continue
@@ -8250,6 +8264,54 @@ class App(BaseTk):
                 out.append((idx,self.chinese_queue_items[idx]))
         return out
 
+    def _review_rows(self, chinese):
+        if self._active_file_operation_names():
+            return
+        entries = self._selected_chinese_queue_entries() if chinese else self._selected_normal_queue_entries()
+        for _, item in entries:
+            root = Path(item["output"])
+            files = core.gather_yml_files(Path(item["input"]))
+            pending = 0
+            accepted = False
+            stopped = False
+            for marker in sorted(root.rglob("*.yml" + core.REVIEW_SUFFIX)):
+                target = marker.with_name(marker.name[:-len(core.REVIEW_SUFFIX)])
+                if not target.resolve().is_relative_to(root.resolve()):
+                    pending += 1
+                    continue
+                doc = core.read_review(target)
+                if not doc:
+                    continue
+                sources = [f for f in files if f.name == doc.get("source_name")
+                           and core._fingerprint(f) == doc.get("source_hash")]
+                try:
+                    if doc.get("blocked") or len(sources) != 1:
+                        raise ValueError
+                    for row in doc["rows"]:
+                        if stopped:
+                            break
+                        message = i18n.t("review.ask", **{k: row[k] if row[k] is not None else "—"
+                                                          for k in ("source", "old", "installed", "new")})
+                        choice = messagebox.askyesnocancel(APP_NAME, f'{target.name} · {row["line"]} · {row["key"]}\n{message}',
+                                                           default=messagebox.CANCEL)
+                        if choice is None:
+                            stopped = True
+                        elif choice:
+                            if self._active_file_operation_names():
+                                return
+                            core.accept_review(target, doc, row["key"], source=sources[0])
+                            accepted = True
+                            doc = core.read_review(target)
+                except (OSError, KeyError, ValueError, TypeError):
+                    messagebox.showwarning(APP_NAME, f'{target}\n' + i18n.t("review.blocked"))
+                if doc:
+                    pending += max(1, len(doc["rows"]))
+            if (pending or accepted) and ui_status.parse_status(item.get("status"))[0] == "quote_review":
+                item["status"] = status_value("quote_review", count=pending) if pending else status_value("done")
+            if stopped:
+                break
+        (self._refresh_chinese_queue_tree if chinese else self._refresh_queue_tree)()
+
     def _set_overwritten_status(self, item):
         item["status"]=status_value("overwritten")
 
@@ -10238,6 +10300,11 @@ class App(BaseTk):
                     manual_review_ids.add(item_id)
                 item["status"]=(status_value("warn_retry", skipped=skipped, failed=failed) if not retry_pass and item_id not in manual_review_ids
                                 else status_value("done_unresolved", skipped=skipped, failed=failed))
+                return
+            if count := result.get("quote_reviews"):
+                unresolved_ids.add(item_id)
+                manual_review_ids.add(item_id)
+                item["status"] = status_value("quote_review", count=count)
                 return
             if item_id in unresolved_ids:
                 unresolved_ids.discard(item_id)

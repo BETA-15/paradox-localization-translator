@@ -1,6 +1,10 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'status.quote_review': 'Revisão necessária ({count})',
+    'review.button': 'Revisar por linha',
+    'review.blocked': 'Correspondência incerta ou arquivo alterado. Gravação suspensa. Confira o original e as traduções.',
+    'review.ask': 'Original · {source}\nAnterior · {old}\nMod · {installed}\nNova · {new}\n\nAceitar esta linha? O arquivo será atualizado após a aprovação individual de todas as linhas.',
     'p0.tab_label.translate': 'Traduzir',
     'p0.tab_label.chinese': 'Base chinesa',
     'p0.tab_label.review': 'QA / Comparar',

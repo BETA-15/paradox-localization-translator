@@ -1,6 +1,10 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'status.quote_review': '需要确认（{count} 行）',
+    'review.button': '逐行确认',
+    'review.blocked': '行对应关系不明或文件已改变。已暂停保存，请检查原文和译文。',
+    'review.ask': '原文 · {source}\n旧译 · {old}\nMod · {installed}\n新译 · {new}\n\n接受此行吗？逐一接受所有行后才会更新文件。',
     'p0.tab_label.translate': '翻译 / 队列',
     'p0.tab_label.chinese': '以中文为基准的翻译',
     'p0.tab_label.review': 'QA / 对比编辑',

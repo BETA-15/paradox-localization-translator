@@ -1,6 +1,10 @@
 """P0 共通（タブ名・閉じる処理・全体のイベント・App の外の定数）（japanese）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'status.quote_review': '確かめが要る（{count}件）',
+    'review.button': '1行ずつ確認',
+    'review.blocked': '行の対応が不明か、確認中に内容が変わりました。保存を保留しました。原文と既存訳を確認してください。',
+    'review.ask': '原文 · {source}\n旧訳 · {old}\nMod · {installed}\n新訳 · {new}\n\nこの案を採用しますか？ 全件を個別に採用するとファイルを更新します。',
     'p0.tab_label.translate': '翻訳 / キュー',
     'p0.tab_label.chinese': '中国語基準翻訳',
     'p0.tab_label.review': 'QA / 比較編集',
