@@ -2348,16 +2348,39 @@ def localization_lines(text: str, *, keepends=False):
     return [line.rstrip("\r\n") for line in rows]
 
 
+@dataclass
+class _LocalizationScan:
+    rows: list
+    invalid_rows: list
+
+    def require_complete(self, path):
+        if self.invalid_rows:
+            raise ValueError(invalid_source_message(path, self.invalid_rows))
+        return self.rows
+
+    def entries(self):
+        return {m.group("key").strip(): m.group("value") for m in self.rows if m}
+
+
+def scan_localization_lines(lines):
+    """読めない行と、翻訳対象ではない行を区別し、物理行番号を保持する。"""
+    rows, invalid = [], []
+    for number, line in enumerate(lines, 1):
+        content = line.partition("#")[0].strip()
+        row = None
+        if content and not HEADER_PATTERN.fullmatch(content):
+            row = parse_line(line)
+            if not row:
+                invalid.append(number)
+        rows.append(row)
+    return _LocalizationScan(rows, invalid)
+
+
 def parse_localization_file(path: Path) -> Tuple[str, Dict[str, str], List[str]]:
-    raw = read_localization_text(path)
-    lines = localization_lines(raw)
-    lang = detect_source_lang(path, lines)
-    entries = {}
-    for line in lines:
-        m = parse_line(line)
-        if m:
-            entries[m.group("key").strip()] = m.group("value")
-    return lang, entries, lines
+    lines = localization_lines(read_localization_text(path))
+    scan = scan_localization_lines(lines)
+    scan.require_complete(path)
+    return detect_source_lang(path, lines), scan.entries(), lines
 
 
 def gather_yml_files(input_path: Path, exclude_lang_dir: Optional[str] = None):
@@ -2724,7 +2747,10 @@ def build_source_manifest(input_path: Path, exclude_lang_dir: Optional[str] = No
     }
     for f in files:
         try:
-            lang, entries, lines = parse_localization_file(f)
+            lines = localization_lines(read_localization_text(f))
+            lang = detect_source_lang(f, lines)
+            scan = scan_localization_lines(lines)
+            entries = scan.entries()
         except Exception:
             continue
         rel = str(f.relative_to(base)) if input_path.is_dir() else f.name
@@ -2732,7 +2758,7 @@ def build_source_manifest(input_path: Path, exclude_lang_dir: Optional[str] = No
             "language": lang,
             "keys": {k: text_hash(v) for k, v in entries.items()},
         }
-        _, invalid_rows = _source_issue(lines)
+        invalid_rows = scan.invalid_rows
         if invalid_rows:
             manifest["files"][rel]["invalid_rows"] = invalid_rows
     return manifest
@@ -2894,21 +2920,10 @@ def _apply_batch_result(batch, translated_list, results, cache, source_lang, fai
 
 def _source_issue(lines):
     """全物理行を調べる。コメント、言語見出し、値が空の正規の項目は破損ではない。"""
-    has_entry = False
-    has_content = False
-    invalid_rows = []
-    for number, line in enumerate(lines, 1):
-        content = line.partition("#")[0].strip()
-        if not content or HEADER_PATTERN.fullmatch(content):
-            continue
-        has_content = True
-        if parse_line(line):
-            has_entry = True
-        elif re.match(r'^[^":#]+:', content):
-            invalid_rows.append(number)
-    if invalid_rows or (has_content and not has_entry):
-        return "u9.invalid_source_rows", invalid_rows
-    return (None if has_entry else "u9.empty_source"), []
+    scan = scan_localization_lines(lines)
+    if scan.invalid_rows:
+        return "u9.invalid_source_rows", scan.invalid_rows
+    return (None if any(scan.rows) else "u9.empty_source"), []
 
 
 def invalid_source_message(path, rows):
@@ -2937,8 +2952,9 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         dual_source = False  # 翻訳先そのものを原文・参考訳にしない
     raw = read_localization_text(in_path)
     lines = localization_lines(raw)
-    if problem := _source_problem(lines, in_path):
-        raise ValueError(problem)
+    rows = scan_localization_lines(lines).require_complete(in_path)
+    if not any(rows):
+        raise ValueError(i18n.t("u9.empty_source"))
     source_lang = detect_source_lang(in_path, lines)
     repair_target_file = source_lang == target_lang
     # 翻訳先と同じ言語のファイルは「修復」：残った外国語（英語）だけを訳す。日本語は v0.11.80 と同じ。
@@ -3001,11 +3017,10 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
     parsed_lines = []
     held = {}
     jobs = []
-    for line in lines:
+    for line, m in zip(lines, rows):
         if HEADER_PATTERN.match(line):
             parsed_lines.append(("header", re.sub(r'l_[a-z_]+', f'l_{target_lang}', line)))
             continue
-        m = parse_line(line)
         if not m:
             parsed_lines.append(("raw", line)); continue
         value = m.group("value")
@@ -4093,6 +4108,14 @@ def target_language_of_pair(pair: dict, default: str = DEFAULT_TARGET_LANG) -> s
     return lang if lang in TARGET_LANGUAGES else default
 
 
+def _discard_new_qa_output(source, target):
+    # 修復中に原文・新規出力のどちらかが読めなくなった場合も削除しない。
+    if target.exists():
+        parse_localization_file(source)
+        parse_localization_file(target)
+        target.unlink(missing_ok=True)
+
+
 def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
                          model: str = DEFAULT_MODEL, url: str = DEFAULT_OLLAMA_URL,
                          provider: str = "Ollama", api_key: str = "", preset: str = "General",
@@ -4121,6 +4144,7 @@ def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
             pair_glossary = load_glossary(korean_glossary) if korean_glossary.is_file() else None
             pair_term_meta = load_glossary_term_meta(korean_glossary) if pair_glossary is not None else None
         created_target = False
+        rollback_attempted = False
         try:
             if controller:
                 controller.wait_if_paused()
@@ -4144,7 +4168,8 @@ def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
                 progress_context={"file_no":file_index,"file_total":len(pair_list)},
                 target_lang=pair_target, normalize_spacing=normalize_spacing, extra_rules=extra_rules)
             if created_target and result.get("final_errors", 0) >= result.get("initial_errors", 0):
-                target.unlink(missing_ok=True)
+                rollback_attempted = True
+                _discard_new_qa_output(source, target)
                 result["rolled_back"] = True
                 result["spaces_removed"] = 0
                 result.setdefault("events", []).append({
@@ -4174,8 +4199,11 @@ def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
             interrupted = True
             break
         except Exception as exc:
-            if created_target:
-                target.unlink(missing_ok=True)
+            if created_target and not rollback_attempted:
+                try:
+                    _discard_new_qa_output(source, target)
+                except Exception as cleanup_error:
+                    exc = cleanup_error
             failures.append({"source_file":str(source), "target_file":str(target),
                              "source_language":source_lang, "stage":"qa_auto_repair",
                              "error_type":type(exc).__name__, "message":str(exc), "message_parts": [ui_status.message_part("u9.exception_detail", detail=str(exc))],
@@ -4791,12 +4819,13 @@ Glossary:\n{glossary_text}"""
     return restore_text(raw.strip().strip('`').strip(), tokens)
 
 
-def _update_last_rows(lines, pending):
+def _update_last_rows(path, lines, pending):
+    rows = scan_localization_lines(lines).require_complete(path)
     # parse_localization_file retains the last parsed occurrence of each key.
     for index in range(len(lines) - 1, -1, -1):
         if not pending:
             break
-        m = parse_line(lines[index])
+        m = rows[index]
         if m and (key := m.group("key").strip()) in pending:
             escaped = escape_localization_value(pending.pop(key))
             lines[index] = f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped}"{m.group("trailing") or ""}'
@@ -4805,7 +4834,7 @@ def _update_last_rows(lines, pending):
 def update_localization_value(path: Path, key: str, new_value: str) -> bool:
     lines = localization_lines(read_localization_text(Path(path)))
     pending = {key: new_value}
-    _update_last_rows(lines, pending)
+    _update_last_rows(path, lines, pending)
     if pending:
         return False
     _replace_translation(Path(path), text="\ufeff" + "\n".join(lines) + "\n")
@@ -4892,10 +4921,13 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                 continue
             if rows:
                 invalid_files[f] = invalid_source_message(f, rows)
-            if not problem or rows:
+            # 見出し以外に項目が全くない破損ファイルを翻訳対象に数えない。
+            if not problem or (rows and any(":" in line.partition("#")[0] and
+                                            not HEADER_PATTERN.fullmatch(line.partition("#")[0])
+                                            for line in lines)):
                 chinese_files.append(f)
                 continue
-            message = i18n.t(problem)
+            message = invalid_files.get(f) or i18n.t(problem)
             if problem == "u9.empty_source":
                 print(f"{f}: {message}")
                 continue
@@ -5145,7 +5177,7 @@ def upsert_localization_values(path: Path, values: Dict[str, str], target_lang: 
         lines = [f"l_{target_lang}:"]
     pending = dict(values)
     out = lines
-    _update_last_rows(out, pending)
+    _update_last_rows(path, out, pending)
     changed = len(values) - len(pending)
     if pending:
         if not out:

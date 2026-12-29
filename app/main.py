@@ -5430,7 +5430,8 @@ class App(BaseTk):
             for f in core.gather_yml_files(loc):
                 try:
                     lang,entries,_=core.parse_localization_file(f)
-                except Exception:
+                except Exception as exc:
+                    meta[rid].setdefault("read_errors", {})[str(f)] = str(exc)
                     continue
                 if lang and lang != target_lang and (target_lang != "japanese" or lang in {"english","simp_chinese"}):
                     keys.update(entries)
@@ -5628,10 +5629,11 @@ class App(BaseTk):
         try: self_id=str(mod_root.resolve())
         except Exception: self_id=str(mod_root)
         source_keys=set(); jp_files=[]; english_files=[]; chinese_files=[]; jp_key_files={}; jp_values={}
+        read_errors = {}
         for f in core.gather_yml_files(loc):
             try: lang,entries,_=core.parse_localization_file(f)
             except Exception as exc:
-                result["issues"].append({"severity":"WARN","kind":"YAML読込エラー","file":str(f),"count":1,"detail":str(exc)})
+                read_errors[str(f)] = str(exc)
                 continue
             if lang=="english": english_files.append((f,entries))
             elif lang=="simp_chinese": chinese_files.append((f,entries))
@@ -5647,12 +5649,21 @@ class App(BaseTk):
         auto_rels=list(ctx.get("auto_relations") or [])
         candidate_rels=list(ctx.get("candidate_relations") or [])
         allowed_source_keys=set(ctx.get("allowed_keys") or source_keys)
+        # 原文の集合が不完全なら、別Modの翻訳も「不要」と判断できない。
+        for rid in [self_id] + [rel.get("source_path") for rel in auto_rels]:
+            read_errors.update(source_meta.get(rid, {}).get("read_errors", {}))
+        for file, detail in read_errors.items():
+            result["issues"].append({"severity":"ERROR","kind":"YAML読込エラー","file":file,"count":1,"detail":detail})
         has_repair_basis=bool(own_source_keys or auto_rels)
         result["stats"]={
             "english_files":len(english_files),"chinese_files":len(chinese_files),"japanese_files":len(jp_files),
             "source_keys":len(source_keys),"japanese_keys":len(jp_key_files),"allowed_keys":len(allowed_source_keys),
             "translation_sources":len(auto_rels),
         }
+
+        if read_errors:
+            result["read_errors"] = read_errors
+            return result
 
         if auto_rels:
             names=[]
@@ -5783,17 +5794,14 @@ class App(BaseTk):
             else:
                 original_encoding="utf-8"
             text=core.read_localization_text(path)
-            out=[]
-            for line in core.localization_lines(text,keepends=True):
-                m=core.parse_line(line)
-                if m and m.group("key").strip() in remove:
-                    removed += 1; continue
-                out.append(line)
-            new_text=''.join(out)
-            remaining=[]
-            for line in core.localization_lines(new_text):
-                m=core.parse_line(line)
-                if m: remaining.append(m.group("key").strip())
+            lines=core.localization_lines(text, keepends=True)
+            rows=core.scan_localization_lines(lines).require_complete(path)
+            drop={i for i,m in enumerate(rows) if m and m.group("key").strip() in remove}
+            if not drop:
+                continue
+            removed += len(drop)
+            new_text="".join(line for i,line in enumerate(lines) if i not in drop)
+            remaining=any(m for i,m in enumerate(rows) if i not in drop)
             if not remaining:
                 path.unlink(); files_deleted += 1
             else:
@@ -5906,6 +5914,9 @@ class App(BaseTk):
                 integration_summary=self._attach_diagnostic_integration_issues(before,integrations, target_lang=target_lang)
 
                 if repair:
+                    for analysis in before:
+                        if errors := analysis.get("read_errors"):
+                            raise ValueError(next(iter(errors.values())))
                     selected_ids=set()
                     for root in roots:
                         try: selected_ids.add(str(Path(root).resolve()))
@@ -5970,6 +5981,17 @@ class App(BaseTk):
                         if values:
                             move_values_by_target.setdefault(target_root,{}).update(values)
                     # Delete old definitions first, then write the selected/missing values once on the winner side.
+                    # 削除・統合は一組の処理。関連原文と統合先も含め、変更前に再検査する。
+                    inputs = set(touched)
+                    for rid in touched:
+                        for rel in allowed_context.get(rid, {}).get("auto_relations", []):
+                            inputs.add(rel["source_path"])
+                    for rid in sorted(inputs):
+                        loc = core.mod_localization_root(Path(rid))
+                        if not loc:
+                            raise FileNotFoundError(i18n.t("u7.localization_folder_not_found"))
+                        for path in core.gather_yml_files(loc):
+                            core.parse_localization_file(path)
                     changed=self._apply_localization_removal_plan(plan)
                     moved=0
                     for target_root,values in move_values_by_target.items():
