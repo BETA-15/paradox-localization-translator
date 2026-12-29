@@ -1,6 +1,17 @@
 """U7 総合診断・バックアップ復元（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "history.pending": 'Gravação não confirmada',
+    'history.file': 'Cópia de arquivo',
+    'history.rows': '{count} linhas alteradas',
+    'history.view': 'Ver alterações',
+    'history.delete': 'Excluir cópia',
+    'history.space': 'Total das cópias de arquivos {size}',
+    'history.select': 'Selecione uma cópia de arquivo.',
+    'history.busy': 'Aguarde o fim da operação atual.',
+    'history.remove': 'Excluir só esta cópia permanentemente?',
+    'history.restore': 'Restaurar este arquivo após salvar o conteúdo atual se for diferente?',
+    'history.restored': 'Restaurado {path}',
     'u7.restore_this_backup_game_target_mod': 'Restaurar este backup.\n\nJogo: {game}\nMod de destino: {mod}\nBackup: {gen} / {kind}\nEstado salvo: {state}\nRestaurar em: {target}\n\nAntes da restauração, toda a pasta localization atual será salva em “復元前退避”.\n',
     'u7.set_all_translation_conflicts_in_the': 'Definir todos os {count} conflitos de tradução dos resultados do diagnóstico como “{label}”.\n\nIsso define qual tradução usar, não onde colocar as chaves. As escolhas individuais podem ser alteradas depois. Continuar?',
     'u7.restore_target_not_identified_in_translation': 'Destino da restauração também não identificado em Situação da tradução',

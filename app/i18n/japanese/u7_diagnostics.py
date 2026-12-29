@@ -1,6 +1,17 @@
 """U7 総合診断・バックアップ復元（japanese）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "history.pending": '保存未確認の案',
+    'history.file': 'ファイル別の控え',
+    'history.rows': '変更 {count} 行',
+    'history.view': '変更行を見る',
+    'history.delete': '控えを削除',
+    'history.space': 'ファイル別の控え合計 {size}',
+    'history.select': 'ファイル別の控えを1件選んでください。',
+    'history.busy': '別の操作が終わってからお試しください。',
+    'history.remove': 'この控えだけを削除しますか？ 元に戻せません。',
+    'history.restore': '今の内容が異なるときは控えてから、このファイルを復元しますか？',
+    'history.restored': '復元しました。{path}',
     'u7.restore_this_backup_game_target_mod': 'バックアップを復元します。\n\nゲーム: {game}\n対象Mod: {mod}\nバックアップ: {gen} / {kind}\n保存状態: {state}\n復元先: {target}\n\n復元前に現在のlocalization全体を『復元前退避』へ保存します。\n',
     'u7.set_all_translation_conflicts_in_the': '診断結果にある訳文競合 {count}件を、すべて『{label}』に設定します。\n\nこれはキーの配置先指定ではなく、競合した訳文の採用方法です。あとから個別変更できます。続行しますか？',
     'u7.restore_target_not_identified_in_translation': '翻訳状況でも復元先未特定',

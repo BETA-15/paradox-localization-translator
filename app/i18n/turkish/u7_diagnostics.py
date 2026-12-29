@@ -1,6 +1,17 @@
 """U7 総合診断・バックアップ復元（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "history.pending": 'Yazma doğrulanmadı',
+    'history.file': 'Dosya yedeği',
+    'history.rows': '{count} satır değişti',
+    'history.view': 'Farkları göster',
+    'history.delete': 'Yedeği sil',
+    'history.space': 'Dosya yedekleri toplamı {size}',
+    'history.select': 'Bir dosya yedeği seçin.',
+    'history.busy': 'İşlemin bitmesini bekleyin.',
+    'history.remove': 'Yalnızca bu yedek kalıcı olarak silinsin mi?',
+    'history.restore': 'Geçerli içerik farklıysa önce yedekleyip bu dosya geri yüklensin mi?',
+    'history.restored': 'Geri yüklendi {path}',
     'u7.restore_this_backup_game_target_mod': 'Bu yedek geri yüklenecek.\n\nOyun: {game}\nHedef mod: {mod}\nYedek: {gen} / {kind}\nKayıtlı durum: {state}\nGeri yükleme hedefi: {target}\n\nGeri yüklemeden önce mevcut localization klasörünün tamamı “復元前退避” konumuna kaydedilir.\n',
     'u7.set_all_translation_conflicts_in_the': 'Tanılama sonuçlarındaki {count} çeviri çakışmasının tümü “{label}” olarak ayarlanacak.\n\nBu, anahtar konumunu değil çakışan çevirinin hangisinin kullanılacağını belirler. Sonradan tek tek değiştirebilirsiniz. Devam edilsin mi?',
     'u7.restore_target_not_identified_in_translation': "Geri yükleme hedefi Çeviri durumu'nda da belirlenemedi",

@@ -1,6 +1,17 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    "history.pending": '写入未确认',
+    'history.file': '单文件备份',
+    'history.rows': '已更改 {count} 行',
+    'history.view': '查看更改',
+    'history.delete': '删除备份',
+    'history.space': '文件备份合计 {size}',
+    'history.select': '请选择一个文件备份。',
+    'history.busy': '请等待其他操作结束。',
+    'history.remove': '永久删除这一份备份吗？',
+    'history.restore': '如果当前内容不同，先备份再恢复这个文件吗？',
+    'history.restored': '已恢复 {path}',
     "u7.restore_this_backup_game_target_mod": "将恢复此备份。\n\n游戏：{game}\n目标模组：{mod}\n备份：{gen} / {kind}\n保存状态：{state}\n恢复位置：{target}\n\n恢复前，会将当前整个 localization 目录保存到『復元前退避』。\n",
     "u7.set_all_translation_conflicts_in_the": "将诊断结果中的全部 {count} 处译文冲突设为『{label}』。\n\n这是选择采用哪种译文，而非指定键的存放位置。之后可逐项更改。是否继续？",
     "u7.restore_target_not_identified_in_translation": "翻译状况中也未确定恢复位置",

@@ -1,6 +1,17 @@
 """U7 総合診断・バックアップ復元（english）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "history.pending": 'Write unconfirmed',
+    'history.file': 'File backup',
+    'history.rows': '{count} changed lines',
+    'history.view': 'View changes',
+    'history.delete': 'Delete backup',
+    'history.space': 'File backups total {size}',
+    'history.select': 'Select one file backup.',
+    'history.busy': 'Wait for the other operation to finish.',
+    'history.remove': 'Permanently delete this backup only?',
+    'history.restore': 'Restore this file after backing up any different current contents?',
+    'history.restored': 'Restored {path}',
     'u7.restore_this_backup_game_target_mod': 'Restore this backup.\n\nGame: {game}\nTarget mod: {mod}\nBackup: {gen} / {kind}\nSaved state: {state}\nRestore to: {target}\n\nThe current localization folder will be saved to “復元前退避” before restoring.\n',
     'u7.set_all_translation_conflicts_in_the': 'Set all {count} translation conflicts in the diagnostic results to “{label}”.\n\nThis selects which translation to use, not where to place keys. You can change individual choices later. Continue?',
     'u7.restore_target_not_identified_in_translation': 'Restore target not identified in Translation Status either',

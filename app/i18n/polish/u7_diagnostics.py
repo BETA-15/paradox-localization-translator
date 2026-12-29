@@ -1,6 +1,17 @@
 """U7 総合診断・バックアップ復元（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "history.pending": 'Zapis niepotwierdzony',
+    'history.file': 'Kopia pliku',
+    'history.rows': 'Zmienione wiersze {count}',
+    'history.view': 'Pokaż zmiany',
+    'history.delete': 'Usuń kopię',
+    'history.space': 'Kopie plików łącznie {size}',
+    'history.select': 'Wybierz jedną kopię pliku.',
+    'history.busy': 'Poczekaj na zakończenie operacji.',
+    'history.remove': 'Trwale usunąć tylko tę kopię?',
+    'history.restore': 'Przywrócić plik po zapisaniu kopii aktualnej zawartości, jeśli się różni?',
+    'history.restored': 'Przywrócono {path}',
     'u7.restore_this_backup_game_target_mod': 'Przywróć tę kopię zapasową.\n\nGra: {game}\nMod docelowy: {mod}\nKopia zapasowa: {gen} / {kind}\nZapisany stan: {state}\nCel przywracania: {target}\n\nPrzed przywróceniem cały bieżący folder localization zostanie zapisany w „復元前退避”.\n',
     'u7.set_all_translation_conflicts_in_the': 'Ustaw wszystkie {count} konfliktów tłumaczenia w wynikach diagnostyki na „{label}”.\n\nTo wybór przyjmowanego tłumaczenia, nie miejsca kluczy. Później można zmieniać pojedyncze wybory. Kontynuować?',
     'u7.restore_target_not_identified_in_translation': 'Nie ustalono celu przywracania także w Stanie tłumaczenia',

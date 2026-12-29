@@ -283,6 +283,17 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     for p in sorted((root/'app/i18n/japanese').glob('*.py')):
         new.update(strings(p.read_text()))
     assert {k:new.get(k) for k in expected}==expected
+    assert new.pop("history.pending") == "保存未確認の案"
+    assert new.pop("history.file") == 'ファイル別の控え'
+    assert new.pop("history.rows") == '変更 {count} 行'
+    assert new.pop("history.view") == '変更行を見る'
+    assert new.pop("history.delete") == '控えを削除'
+    assert new.pop("history.space") == 'ファイル別の控え合計 {size}'
+    assert new.pop("history.select") == 'ファイル別の控えを1件選んでください。'
+    assert new.pop("history.busy") == '別の操作が終わってからお試しください。'
+    assert new.pop("history.remove") == 'この控えだけを削除しますか？ 元に戻せません。'
+    assert new.pop("history.restore") == '今の内容が異なるときは控えてから、このファイルを復元しますか？'
+    assert new.pop("history.restored") == '復元しました。{path}'
     assert new.pop("status.quote_review") == '確かめが要る（{count}件）'
     assert new.pop("review.button") == '1行ずつ確認'
     assert new.pop("review.blocked") == '行の対応が不明か、確認中に内容が変わりました。保存を保留しました。原文と既存訳を確認してください。'

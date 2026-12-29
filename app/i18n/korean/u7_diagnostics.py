@@ -1,6 +1,17 @@
 """U7 종합 진단·백업 복원（korean）。키 앞에는 단위 이름을 붙입니다."""
 
 STRINGS = {
+    "history.pending": '저장 미확인',
+    'history.file': '파일 백업',
+    'history.rows': '변경 {count}줄',
+    'history.view': '변경 내용 보기',
+    'history.delete': '백업 삭제',
+    'history.space': '파일 백업 합계 {size}',
+    'history.select': '파일 백업 하나를 선택하세요.',
+    'history.busy': '다른 작업이 끝날 때까지 기다리세요.',
+    'history.remove': '이 백업만 영구 삭제할까요?',
+    'history.restore': '현재 내용이 다르면 먼저 백업한 후 이 파일을 복원할까요?',
+    'history.restored': '복원 완료 {path}',
     'u7.restore_this_backup_game_target_mod': '이 백업을 복원합니다.\n\n게임: {game}\n대상 모드: {mod}\n백업: {gen} / {kind}\n저장된 상태: {state}\n복원 위치: {target}\n\n복원 전에 현재 localization 폴더 전체를 “復元前退避”에 저장합니다.\n',
     'u7.set_all_translation_conflicts_in_the': '진단 결과의 번역 충돌 {count}건을 모두 “{label}”로 설정합니다.\n\n키를 배치할 위치가 아니라 사용할 번역을 선택하는 설정입니다. 나중에 개별적으로 변경할 수 있습니다. 계속할까요?',
     'u7.restore_target_not_identified_in_translation': '번역 현황에서도 복원 대상을 확인하지 못함',

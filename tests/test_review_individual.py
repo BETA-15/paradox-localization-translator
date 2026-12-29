@@ -30,6 +30,12 @@ def translate(tmp_path, monkeypatch):
 @pytest.mark.parametrize("value", ['"Part one', 'Call "Bank', 'Wind 7'])
 def test_review_both_versions_survive_even_completed_queue(translate, zh, value):
     src, dst, result = translate(f' a:0 "{value}"', zh=zh, mod=' a:0 "別の訳"')
+    if value == "Wind 7":
+        assert result["quote_reviews"] == 0 and "新訳" in dst.read_text()
+        record, = [r for r in c.file_backups() if r["target_root"] == dst.resolve()]
+        c.restore_file_backup(record)
+        assert dst.read_bytes() == 'l_japanese:\r\n a:0 "旧訳"\r\n'.encode("utf-8-sig")
+        return
     assert '旧訳' in dst.read_text()
     assert result["quote_reviews"] == 1
     assert main._invalid_output_problem({"status": "完了"}, [dst])
@@ -125,9 +131,13 @@ def test_missing_close_after_whitespace(translate):
 
 
 @pytest.mark.parametrize("old", [None, ' a:0 "旧訳"'])
-def test_untracked_mod_edit_not_implied_consent(translate, old):
+def test_untracked_mod_edit_is_backed_up_on_replace(translate, old):
     src, dst, result = translate(' a:0 "Wind 7"', old=old, mod=' a:0 "旧訳"')
-    assert result["quote_reviews"] == 1
-    assert main._invalid_output_problem({"status": "完了"}, [dst])
-    if old:
-        assert "旧訳" in dst.read_text()
+    assert result["quote_reviews"] == 0 and "新訳" in dst.read_text()
+    mod = src.parent.parent / "japanese" / dst.name
+    before = mod.read_bytes()
+    main._copy_target_output(dst, mod, "japanese", set())
+    assert mod.read_bytes() == dst.read_bytes()
+    row, = [r for r in c.file_backups() if r["target_root"] == mod.resolve()]
+    c.restore_file_backup(row)
+    assert mod.read_bytes() == before

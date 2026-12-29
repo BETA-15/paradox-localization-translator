@@ -15,6 +15,8 @@ Features:
 from __future__ import annotations
 
 import concurrent.futures
+import difflib
+from datetime import datetime
 import hashlib
 import http.client
 from functools import lru_cache
@@ -408,27 +410,194 @@ def load_json(path: Path, default):
         return default
 
 
-def _replace_translation(path: Path, *, text=None, backup=None):
-    """Finish writing beside the destination before replacing it."""
+_TRANSLATION_LOCK = threading.RLock()
+
+
+def translation_backup_root():
+    """The GUI supplies its active data root. Standalone runs use the same default."""
+    base = os.environ.get("PARADOX_TRANSLATOR_DATA_ROOT")
+    return (Path(base) if base else Path.home() / "Documents" / "Paradox Localization Translator") / "バックアップ"
+
+
+def _history_root():
+    return Path(translation_backup_root()).resolve() / "files"
+
+
+def _mod_label(path):
+    for parent in path.parents:
+        if is_localization_dir_name(parent.name):
+            return detect_mod_name(parent.parent)
+    return path.parent.parent.name if path.parent.name in KNOWN_SOURCE_LANGS else path.parent.name
+
+
+def _line_changes(before, after):
+    def lines(raw):
+        try:
+            value, encoding = decode_text_bytes(raw)
+        except UnicodeError:
+            value, encoding = raw.decode("utf-8", "backslashreplace"), "?"
+        return localization_lines(value, keepends=True), encoding
+    old, enc1 = lines(before)
+    new, enc2 = lines(after or b"")
+    count = 0
+    changes = [enc1 + " → " + (enc2 if after is not None else "∅")]
+    for tag, a, b, x, y in difflib.SequenceMatcher(None, old, new).get_opcodes():
+        if tag == "equal":
+            continue
+        count += max(b - a, y - x)
+        for sign, rows, start, end in (("-", old, a, b), ("+", new, x, y)):
+            for n in range(start, end):
+                line = rows[n].rstrip("\r\n")
+                ending = rows[n][len(line):].encode("unicode_escape").decode("ascii")
+                changes.append(f"{sign} {n+1}  {line}  [{ending}]")
+    return count, "\n".join(changes)
+
+
+def _save_before_change(path, before, after, mod=None):
+    """Use the QA backup layout, one immutable entry per change, including deletions."""
+    root = _history_root()
+    if root.is_symlink() or path.is_relative_to(root.parent):
+        raise ValueError(str(path))
+    count, changes = _line_changes(before, after)
+    folder = create_qa_repair_backup_dir(root, uuid.uuid4().hex)
+    saved = _backup_qa_repair_target(path, folder, path.parent)
+    if saved.read_bytes() != before:
+        raise OSError(str(saved))
+    diff = folder / "changes.pending"
+    diff.write_text(changes, encoding="utf-8")
+    data = {
+        "schema": 2, "kind": "translation_file", "created_at": datetime.now().astimezone().isoformat(timespec="microseconds"),
+        "files": [{"original": str(path), "backup": str(saved.relative_to(folder))}],
+        "mod": mod or _mod_label(path), "count": count,
+        "digest": hashlib.sha256(before).hexdigest(),
+        "after": None if after is None else hashlib.sha256(after).hexdigest(),
+    }
+    manifest = folder / "manifest.json"
+    save_json(manifest, data)
+    for file in (saved, diff, manifest):
+        with file.open("rb") as stream:
+            os.fsync(stream.fileno())
+    if load_json(manifest, None) != data or path.read_bytes() != before:
+        raise OSError(str(path))
+    return folder
+
+
+def _read_backup(folder):
+    root = _history_root()
+    if root.is_symlink() or folder.parent != root or folder.resolve() != folder or not re.fullmatch(r"\d{8}_\d{6}_[0-9a-f]{32}", folder.name):
+        raise ValueError(str(folder))
+    manifest = folder / "manifest.json"
+    if manifest.is_symlink():
+        raise ValueError(str(manifest))
+    data = load_json(manifest, {})
+    if data["kind"] != "translation_file" or data["schema"] != 2:
+        raise ValueError(str(folder))
+    record, = data["files"]
+    path = Path(record["original"])
+    saved = folder / "files" / path.name
+    pending = (folder / "changes.pending").exists()
+    diff = folder / ("changes.pending" if pending else "changes.txt")
+    if (not path.is_absolute() or path.resolve() != path or path.suffix.lower() not in (".yml", ".yaml")
+            or path.is_relative_to(root.parent) or saved.resolve() != saved or diff.is_symlink()
+            or record["backup"] != str(saved.relative_to(folder))):
+        raise ValueError(str(folder))
+    return dict(entry_root=folder, target_root=path, backup=saved, mod=data["mod"], pending=pending, diff=diff,
+                count=int(data["count"]), created_at=data["created_at"], digest=data["digest"],
+                size=sum(f.stat().st_size for f in (manifest, saved, diff)))
+
+
+def file_backups():
+    root = _history_root()
+    if root.is_dir() and not root.is_symlink():
+        for folder in root.iterdir():
+            try:
+                yield _read_backup(folder)
+            except (KeyError, TypeError, OSError, ValueError):
+                continue
+
+
+def _verified_backup(row):
+    current = _read_backup(row["entry_root"])
+    if any(current[key] != row[key] for key in current):
+        raise ValueError(str(row["entry_root"]))
+    return current
+
+
+def file_changes(row):
+    return _verified_backup(row)["diff"].read_text(encoding="utf-8")
+
+
+def restore_file_backup(row):
+    with _TRANSLATION_LOCK:
+        current = _verified_backup(row)
+        raw = current["backup"].read_bytes()
+        if hashlib.sha256(raw).hexdigest() != current["digest"]:
+            raise ValueError(str(current["backup"]))
+        path = current["target_root"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _replace_translation(path, payload=raw, mod=current["mod"])
+
+
+def delete_file_backup(row):
+    """Delete the selected file record only. Never apply generations or age limits."""
+    with _TRANSLATION_LOCK:
+        current = _verified_backup(row)
+        folder = current["entry_root"]
+        current["backup"].unlink()
+        (folder / "files").rmdir()
+        current["diff"].unlink()
+        (folder / "manifest.json").unlink()
+        folder.rmdir()
+
+
+def _prepare_translation(path, after, mod=None):
+    if not path.exists():
+        return after is not None
+    before = path.read_bytes()
+    if before == after:
+        return False
+    return _save_before_change(path, before, after, mod)
+
+
+def _mark_written(folder):
+    if isinstance(folder, Path):
+        try:
+            (folder / "changes.pending").rename(folder / "changes.txt")
+        except OSError:
+            # The translation was written. Keep the backup and show an unconfirmed status.
+            pass
+
+
+def _delete_translation(path):
+    with _TRANSLATION_LOCK:
+        if path.is_symlink():
+            raise ValueError(str(path))
+        if saved := _prepare_translation(path.resolve(), None):
+            path.unlink()
+            _mark_written(saved)
+
+
+def _replace_translation(path: Path, *, text=None, backup=None, payload=None, mod=None):
+    """Stage, verify an independent backup of any different old bytes, then replace."""
     path = Path(path).resolve()
-    temp = path.with_name(f".plt-{uuid.uuid4().hex}.tmp")
-    stream = temp.open("xb" if backup is not None else "x", encoding=None if backup is not None else "utf-8")
-    try:
-        with stream:
+    if payload is None:
+        payload = Path(backup).read_bytes() if backup is not None else text.encode("utf-8")
+    with _TRANSLATION_LOCK:
+        temp = path.with_name(f".plt-{uuid.uuid4().hex}.tmp")
+        try:
+            with temp.open("xb") as stream:
+                stream.write(payload)
+            if path.exists() and not os.access(path, os.W_OK):
+                raise PermissionError(str(path))
             if backup is not None:
-                with Path(backup).open("rb") as source:
-                    shutil.copyfileobj(source, stream)
-            else:
-                stream.write(text)
-        if path.exists() and not os.access(path, os.W_OK):
-            raise PermissionError(str(path))
-        if backup is not None:
-            shutil.copystat(backup, temp)
-        elif path.exists():
-            shutil.copymode(path, temp)
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
+                shutil.copystat(backup, temp)
+            elif path.exists():
+                shutil.copymode(path, temp)
+            if saved := _prepare_translation(path, payload, mod):
+                temp.replace(path)
+                _mark_written(saved)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 def save_json(path: Path, data):
@@ -2488,9 +2657,7 @@ def _stage_review(source, target, lang, rows, proposal, previous, failed, snapsh
         if not row:
             continue
         key = row.group("key").strip()
-        # Identical output and installed copies may both contain the user's edit.
-        untracked = key not in previous and key in installed
-        if key in held or untracked or needs_quote_review(row, previous.get(key)):
+        if key in held or needs_quote_review(row, previous.get(key)):
             decisions.append(dict(key=key, line=number, source=row.value, old=old.get(key),
                                   installed=installed.get(key), new=new.get(key)))
     if not decisions and not prior and not (mod_unsafe or (unsafe and installed)):
@@ -2526,7 +2693,7 @@ def accept_review(target, doc, key, *, source):
     if remaining:
         save_json(_review_path(target), {**doc, "rows": remaining})
         return
-    _replace_translation(target, text=doc["proposal"])
+    _replace_translation(target, text=doc["proposal"], mod=_mod_label(source))
     save_json(_review_path(target), {"version": 1, "state": "accepted"})
 
 
@@ -3360,7 +3527,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                                  previous_keys or {}, bool(failed), snapshot)
     if not preserved and not review_count:
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        _replace_translation(out_path, text=proposal)
+        _replace_translation(out_path, text=proposal, mod=_mod_label(in_path))
     failed_jobs = [
         {
             "key": j["key"],
@@ -4279,7 +4446,7 @@ def _discard_new_qa_output(source, target):
     if target.exists():
         parse_localization_file(source, allow_notes=False)
         parse_localization_file(target, allow_notes=False)
-        target.unlink(missing_ok=True)
+        _delete_translation(target)
 
 
 def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,

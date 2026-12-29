@@ -1,6 +1,17 @@
 """U7 総合診断・バックアップ復元（spanish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    "history.pending": 'Escritura sin confirmar',
+    'history.file': 'Copia de archivo',
+    'history.rows': '{count} líneas modificadas',
+    'history.view': 'Ver cambios',
+    'history.delete': 'Borrar copia',
+    'history.space': 'Total de copias de archivos {size}',
+    'history.select': 'Selecciona una copia de archivo.',
+    'history.busy': 'Espera a que termine la operación.',
+    'history.remove': '¿Eliminar solo esta copia de forma permanente?',
+    'history.restore': '¿Restaurar este archivo después de guardar el contenido actual si es diferente?',
+    'history.restored': 'Restaurado {path}',
     'u7.restore_this_backup_game_target_mod': 'Se restaurará esta copia de seguridad.\n\nJuego: {game}\nMod de destino: {mod}\nCopia de seguridad: {gen} / {kind}\nEstado guardado: {state}\nRestaurar en: {target}\n\nAntes de restaurar, se guardará toda la carpeta localization actual en «復元前退避».\n',
     'u7.set_all_translation_conflicts_in_the': 'Se establecerán los {count} conflictos de traducción de los resultados en «{label}».\n\nEsto elige qué traducción usar, no dónde colocar las claves. Puede cambiar cada elección después. ¿Desea continuar?',
     'u7.restore_target_not_identified_in_translation': 'Destino de restauración tampoco identificado en Estado de la traducción',

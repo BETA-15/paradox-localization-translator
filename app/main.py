@@ -199,6 +199,16 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root):
                 staged = stage / f"new-{len(changes)}"
                 shutil.copy2(fp, staged)
                 changes.append((staged, dst))
+        # A legacy partial restore replaces files. A full restore can also remove
+        # files absent from the snapshot. Back up *all* changes before the first move.
+        file_records = []
+        for staged, dst in changes:
+            if exact and core._history_root().is_relative_to(dst.resolve()):
+                raise ValueError(str(dst))
+            for existing in dst.rglob("*") if exact else [dst]:
+                if existing.is_file() and existing.suffix.lower() in (".yml", ".yaml"):
+                    incoming = staged / existing.relative_to(dst) if exact else staged
+                    file_records.append(core._prepare_translation(existing.resolve(), incoming.read_bytes() if incoming.is_file() else None))
         undo = []
         try:
             for index, (staged, dst) in enumerate(changes):
@@ -209,6 +219,8 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root):
                     dst.rename(old)
                 undo.append((staged, dst, old))
                 staged.rename(dst)
+            for folder in file_records:
+                core._mark_written(folder)
         except Exception:
             for staged, dst, old in reversed(undo):
                 try:
@@ -896,6 +908,7 @@ def _configure_data_root(root: Path):
     CACHE_ROOT = DATA_ROOT / "キャッシュ"
     CACHE_REGISTRY_PATH = CACHE_ROOT / "cache_registry.json"
     BACKUP_ROOT = DATA_ROOT / "バックアップ"
+    core.translation_backup_root = lambda: BACKUP_ROOT
     LOG_ROOT = DATA_ROOT / "ログ"
     log_dirs=_log_category_dirs(LOG_ROOT)
     QA_LOG_ROOT=log_dirs["qa"]; ERROR_LOG_ROOT=log_dirs["error"]; JUDGEMENT_LOG_ROOT=log_dirs["judgement"]
@@ -4943,11 +4956,15 @@ class App(BaseTk):
             root=mod_dir / '復元前退避' / stamp
         else:
             root=mod_dir / self._safe_backup_mod_token(category) / stamp
-        root.mkdir(parents=True, exist_ok=True)
+        # A repeated timestamp must not discard an older generation.
+        try:
+            root.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            root = root.with_name(root.name + "_" + os.urandom(6).hex())
+            root.mkdir(parents=True, exist_ok=False)
         dst=root / 'localization'
         existed=loc.exists() and loc.is_dir()
         if existed:
-            if dst.exists(): shutil.rmtree(dst)
             shutil.copytree(loc, dst)
         else:
             dst.mkdir(parents=True, exist_ok=True)
@@ -5027,6 +5044,11 @@ class App(BaseTk):
         self.backup_restore_btn=ttk.Button(action,text=i18n.t('u7.restore_selected_backup'),command=self._restore_selected_backup,state='disabled')
         self.backup_restore_btn.pack(side='right',padx=(8,0))
 
+        filebar=ttk.Frame(right); filebar.pack(fill="x")
+        self.file_space=ttk.Label(filebar)
+        self.file_space.pack(side="left")
+        for action, title in (("preview", "history.view"), ("delete", "history.delete")):
+            ttk.Button(filebar, text=i18n.t(title), command=lambda a=action: self._selected_file_action(a)).pack(side="right")
         treebox=ttk.Frame(right); treebox.pack(fill='both',expand=True,pady=(8,0))
         cols=('generation','time','kind','state','target','format')
         self.backup_restore_tree=ttk.Treeview(treebox,columns=cols,show='headings',selectmode='browse',height=18)
@@ -5182,6 +5204,13 @@ class App(BaseTk):
                     e['generation']=order.get(str(e['entry_root']))
         for entry in entries:
             self._apply_translation_status_restore_resolution(entry, restore_rows=restore_rows)
+        # File records are pinned to their original paths, never retargeted by Mod name.
+        for row in core.file_backups():
+            path = row["target_root"]
+            entries.append(dict(row, file_record=True, kind=i18n.t("history.pending" if row["pending"] else "history.file"), generation=None,
+                                game=self._backup_game_name_for_root(path.parent),
+                                state=i18n.t("history.rows", count=row["count"]) + " · " + path.name,
+                                format=f'{row["size"]:,} B'))
         entries.sort(key=lambda e:str(e.get('created_at') or e['entry_root'].name),reverse=True)
         return entries
 
@@ -5280,7 +5309,12 @@ class App(BaseTk):
             gen=(i18n.t('u7.generation_2', value=int(e['generation'])) if e.get('generation') else '—')
             created=str(e.get('created_at') or '')
             target=str(e.get('target_root') or i18n.t('u7.restore_target_not_identified'))
+            if e.get("file_record"):
+                gen = e['mod']
             self.backup_restore_tree.insert('', 'end', iid=iid, values=(gen,created,ui_status.backup_kind_label(str(e['kind'])),e['state'],target,e['format']))
+        if hasattr(self, "file_space"):
+            total = sum(e["size"] for e in self.backup_restore_entries if e.get("file_record"))
+            self.file_space.config(text=i18n.t("history.space", size=f"{total:,} B"))
         scope=[]
         if game != i18n.t("p0.filter.all_games"): scope.append(game)
         if mod != i18n.t("p0.filter.all_mods"): scope.append(mod)
@@ -5299,6 +5333,10 @@ class App(BaseTk):
             self.backup_restore_btn.config(state='disabled'); return
         gen=i18n.t('u7.generation_2', value=int(e['generation'])) if e.get('generation') else i18n.t('u7.generation_not_recorded')
         target=e.get('target_root')
+        if e.get("file_record"):
+            self.backup_restore_detail_var.set(f'{e["mod"]} · {e["created_at"]} · {e["state"]} · {e["format"]}\n{target}')
+            self.backup_restore_btn.config(state="normal")
+            return
         exact=i18n.t('u7.the_entire_localization_folder_can_be') if e.get('exact') else i18n.t('u7.this_is_a_legacy_partial_backup')
         target_source=e.get('target_source') or (i18n.t('u7.backup_record') if target else i18n.t('u7.not_identified'))
         ambiguity=''
@@ -5309,12 +5347,54 @@ class App(BaseTk):
         )
         self.backup_restore_btn.config(state='normal' if target and Path(target).exists() else 'disabled')
 
+    def _selected_file_action(self, action):
+        sel = self.backup_restore_tree.selection()
+        row = self.backup_restore_entry_map.get(sel[0]) if sel else None
+        if not row or not row.get("file_record"):
+            messagebox.showinfo(APP_NAME, i18n.t("history.select"))
+            return
+        path = row["target_root"]
+        title = f'{row["mod"]} · {row["created_at"]} · {row["state"]}'
+        try:
+            if action == "preview":
+                changes = core.file_changes(row)
+                window = tk.Toplevel(self)
+                window.title(title)
+                self._show_glossary_import_text(window, f"{path}\n\n{changes}")
+                return
+            if self._active_file_operation_names():
+                messagebox.showinfo(APP_NAME, i18n.t("history.busy"))
+                return
+            question = i18n.t("history.remove" if action == "delete" else "history.restore")
+            if not messagebox.askyesno(APP_NAME, f"{question}\n{title}\n{path}", icon="warning", default=messagebox.NO):
+                return
+            if self._active_file_operation_names():
+                return
+            if action == "delete":
+                core.delete_file_backup(row)
+                self._refresh_backup_restore_entries()
+            elif action == "restore":
+                def work():
+                    try:
+                        core.restore_file_backup(row)
+                        self._invalidate_mod_status_cache_paths([str(_mod_root_of_localization_file(path) or path.parent)])
+                        self.events.put(("file_restore_done", str(path)))
+                    except Exception as exc:
+                        self.events.put(("backup_restore_error", str(exc)))
+                self.backup_restore_operation_thread = threading.Thread(target=work, daemon=True, name="file-restore")
+                self.backup_restore_operation_thread.start()
+                self._refresh_operation_states()
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+
     def _restore_selected_backup(self):
         if self.backup_restore_operation_thread is not None:
             messagebox.showinfo(APP_NAME,i18n.t('u7.a_backup_restore_is_already_running')); return
         sel=self.backup_restore_tree.selection() if hasattr(self,'backup_restore_tree') else ()
         e=self.backup_restore_entry_map.get(sel[0]) if sel else None
         if not e: return
+        if e.get("file_record"):
+            return self._selected_file_action("restore")
         target=Path(e.get('target_root') or '')
         if not target.exists():
             messagebox.showerror(APP_NAME,i18n.t('u7.cannot_identify_the_target_mod_no')); return
@@ -5817,17 +5897,17 @@ class App(BaseTk):
             new_text="".join(line for i,line in enumerate(lines) if i not in drop)
             remaining=any(m for i,m in enumerate(rows) if i not in drop)
             if not remaining:
-                path.unlink(); files_deleted += 1
+                core._delete_translation(path); files_deleted += 1
             else:
                 payload=new_text.lstrip('\ufeff')
                 if original_encoding=="utf-16-le":
-                    path.write_bytes(b"\xff\xfe"+payload.encode("utf-16-le"))
+                    core._replace_translation(path, payload=b"\xff\xfe"+payload.encode("utf-16-le"))
                 elif original_encoding=="utf-16-be":
-                    path.write_bytes(b"\xfe\xff"+payload.encode("utf-16-be"))
+                    core._replace_translation(path, payload=b"\xfe\xff"+payload.encode("utf-16-be"))
                 elif original_encoding=="utf-8-sig":
-                    path.write_bytes(b"\xef\xbb\xbf"+payload.encode("utf-8"))
+                    core._replace_translation(path, payload=b"\xef\xbb\xbf"+payload.encode("utf-8"))
                 else:
-                    path.write_bytes(payload.encode("utf-8"))
+                    core._replace_translation(path, payload=payload.encode("utf-8"))
                 files_changed += 1
         return {"removed_keys":removed,"changed_files":files_changed,"deleted_files":files_deleted}
 
@@ -7890,7 +7970,7 @@ class App(BaseTk):
         lines = [f"l_{source_lang}:"]
         for key in sorted(values):
             lines.append(f' {key}: "{core.escape_localization_value(values[key])}"')
-        out.write_text("\ufeff" + "\n".join(lines) + "\n", encoding="utf-8")
+        core._replace_translation(out, text="\ufeff" + "\n".join(lines) + "\n")
         return work
 
     def transfer_selected_queue_to_opposite(self, queue_kind="normal", missing_only=False):
@@ -13323,6 +13403,12 @@ class App(BaseTk):
                     self.progress_text.set(i18n.t('p0.bulk_overwrite_2', pos=pos, total=total, name=name))
                 elif kind=="bulk_overwrite_done":
                     self._apply_bulk_overwrite_done(*payload)
+                elif kind=="file_restore_done":
+                    self.backup_restore_operation_thread = None
+                    self._refresh_diagnostic_targets()
+                    self._refresh_backup_restore_entries()
+                    if not self._closing:
+                        messagebox.showinfo(APP_NAME, i18n.t("history.restored", path=payload))
                 elif kind=="backup_restore_done":
                     self.backup_restore_operation_thread=None
                     target,safety_root=payload

@@ -1,6 +1,17 @@
 """Traduction française — diagnostic et restauration."""
 
 STRINGS = {
+    "history.pending": 'Écriture non confirmée',
+    'history.file': 'Copie de fichier',
+    'history.rows': '{count} lignes modifiées',
+    'history.view': 'Voir les changements',
+    'history.delete': 'Supprimer la copie',
+    'history.space': 'Copies de fichiers au total {size}',
+    'history.select': 'Sélectionnez une copie de fichier.',
+    'history.busy': 'Attendez la fin de l’opération en cours.',
+    'history.remove': 'Supprimer définitivement cette seule copie ?',
+    'history.restore': 'Restaurer ce fichier après sauvegarde du contenu actuel s’il diffère ?',
+    'history.restored': 'Fichier restauré {path}',
     'u7.restore_this_backup_game_target_mod': 'Restaurer cette sauvegarde.\n\nJeu : {game}\nMod cible : {mod}\nSauvegarde : {gen} / {kind}\nÉtat enregistré : {state}\nRestaurer dans : {target}\n\nToute la localisation actuelle sera enregistrée dans « 復元前退避 » avant restauration.\n',
     'u7.set_all_translation_conflicts_in_the': 'Définir les {count} conflits de traduction du diagnostic sur « {label} ».\n\nCe choix indique quelle traduction utiliser, pas où placer les clés. Vous pourrez ensuite modifier chaque choix. Continuer ?',
     'u7.restore_target_not_identified_in_translation': 'Destination de restauration non identifiée dans État de la traduction non plus',
