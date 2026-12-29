@@ -3147,6 +3147,17 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             "preserved_existing": preserved}
 
 
+def _reserve_output(planned, output, language):
+    """同じファイルを先に予約した原文言語を返す。大文字小文字の区別は保存先に従う。"""
+    path = output.resolve()
+    bucket = planned.setdefault(str(path).casefold(), [])
+    for previous, source_lang in bucket:
+        if previous == path or (path.exists() and previous.exists() and path.samefile(previous)):
+            return source_lang
+    bucket.append((path, language))
+    return None
+
+
 def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OLLAMA_URL,
                     target_lang=DEFAULT_TARGET_LANG, workers=1, batch_size=40,
                     cache_path=None, cache_dir=None, resume=True, verbose=True,
@@ -3288,11 +3299,15 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             try:
                 rel = f.parent.relative_to(base_dir) if input_path.is_dir() else Path(".")
                 out = output_path / remap_rel_dir(rel, target_lang) / rename_for_target(f, target_lang, source_lang)
-                key = str(out.resolve())
-                if key in planned:
-                    print(i18n.t('u9.duplicate_output_skip', index=i, total=len(file_info), file_name=f.name))
+                previous = _reserve_output(planned, out, source_lang)
+                if previous is not None:
+                    message = i18n.t("u9.duplicate_output_skip", index=i, total=len(file_info), file_name=f.name)
+                    if previous == source_lang:
+                        manual_review = True
+                        collect_file_error(f, message, ValueError(str(out)))
+                    else:
+                        print(message)
                     continue
-                planned[key] = str(f)
                 print(f"[{i}/{len(file_info)}] {f.relative_to(base_dir) if input_path.is_dir() else f.name} -> {out}")
                 stats = process_file(f, out, url, model, target_lang, cache, workers, verbose,
                                      batch_size, controller, glossary, preset, zh_refs, dual_source,
@@ -4818,17 +4833,20 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     qa_repair_events = []
     qa_backup_dir = (create_qa_repair_backup_dir(Path(qa_backup_root), "chinese_basis_translation")
                      if auto_qa and qa_backup_root else None)
-    planned = set()
+    planned = {}
     try:
         for i, f in enumerate(chinese_files, 1):
             if controller:
                 controller.wait_if_paused()
             rel = f.parent.relative_to(base_dir) if input_path.is_dir() else Path(".")
             out = output_path / remap_rel_dir(rel, target_lang) / rename_for_target(f, target_lang, "simp_chinese")
-            out_key = str(out.resolve())
-            if out_key in planned:
+            if _reserve_output(planned, out, "simp_chinese") is not None:
+                skipped += 1
+                message = i18n.t("u9.duplicate_output_skip", index=i, total=len(chinese_files), file_name=f.name)
+                print(message)
+                if controller:
+                    controller.notify(kind="file_error", file=str(f), message=message, skipped=True)
                 continue
-            planned.add(out_key)
             stats = process_file(
                 f, out, url, model, target_lang, cache, workers, True,
                 batch_size, controller, glossary, preset, None, False,
