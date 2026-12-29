@@ -676,14 +676,22 @@ def glossary_path_for_language(base_path, target_lang) -> Path:
     return base_path.with_name(f"{base_path.stem}_{target_lang}.json")
 
 
-def translation_glossary_path(base, target):
+def translation_glossary_path(base, target, *, resolved=False, must_exist=True):
+    """Check explicit language tags even for a concrete path supplied to the core API."""
     if not base:
         return None
     stem = Path(base).stem.casefold()
     if any(stem.endswith("_" + lang) and lang != target for lang in TARGET_LANGUAGES):
         return None
-    path = glossary_path_for_language(base, target)
-    return path if path.is_file() else None
+    path = Path(base) if resolved else glossary_path_for_language(base, target)
+    return path if not must_exist or path.is_file() else None
+
+
+def _translation_dictionary(base, target, *, resolved=False):
+    path = translation_glossary_path(base, target, resolved=resolved)
+    if path is None:
+        return {}, {}
+    return load_glossary(path), load_glossary_term_meta(path)
 
 
 def _applied_glossary(settings, target, terms, meta):
@@ -691,10 +699,7 @@ def _applied_glossary(settings, target, terms, meta):
     # An empty field or absent file must never revive an earlier selection.
     if settings.get("glossary_path") is None:
         return terms, meta
-    path = translation_glossary_path(settings["glossary_path"], target)
-    if path is None:
-        return {}, {}
-    return load_glossary(path), load_glossary_term_meta(path)
+    return _translation_dictionary(settings["glossary_path"], target)
 
 
 def _qa_glossary(controller, target, terms, meta):
@@ -3598,8 +3603,7 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     current_manifest = build_source_manifest(input_path, None if include_target_files else target_lang)
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
-    glossary = load_glossary(Path(glossary_path)) if glossary_path else {}
-    term_meta = load_glossary_term_meta(Path(glossary_path)) if glossary_path and Path(glossary_path).is_file() else {}
+    glossary, term_meta = _translation_dictionary(glossary_path, target_lang, resolved=True)
     zh_refs = build_chinese_reference_map(input_path) if input_path.is_dir() else {}
     exclude = None if include_target_files else target_lang
     files = gather_yml_files(input_path, exclude)
@@ -4476,8 +4480,7 @@ def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
                          target_lang: str = DEFAULT_TARGET_LANG,
                          normalize_spacing: bool = True, extra_rules: str = "") -> dict:
     """Repair every error in QA pairs while isolating file failures."""
-    glossary = load_glossary(Path(glossary_path)) if glossary_path else {}
-    term_meta = load_glossary_term_meta(Path(glossary_path)) if glossary_path else {}
+    dictionaries = {}
     backup_dir = create_qa_repair_backup_dir(Path(backup_root), label)
     results, failures = [], []
     spaces_removed = 0
@@ -4489,12 +4492,11 @@ def auto_repair_qa_pairs(pairs: Iterable[dict], *, backup_root: Path,
         target = Path(pair.get("target_file") or pair.get("target") or "")
         source_lang = str(pair.get("source_language") or pair.get("lang") or "english")
         pair_target = target_language_of_pair(pair, target_lang)
-        pair_glossary = glossary if pair_target == DEFAULT_TARGET_LANG else None
-        pair_term_meta = term_meta if pair_glossary is not None else None
-        if pair_target == "korean" and glossary_path:
-            korean_glossary = glossary_path_for_language(glossary_path, pair_target)
-            pair_glossary = load_glossary(korean_glossary) if korean_glossary.is_file() else None
-            pair_term_meta = load_glossary_term_meta(korean_glossary) if pair_glossary is not None else None
+        # Manual bulk repair still supports dictionaries for Japanese and Korean only.
+        if pair_target not in dictionaries:
+            base = glossary_path if pair_target in (DEFAULT_TARGET_LANG, "korean") else None
+            dictionaries[pair_target] = _translation_dictionary(base, pair_target)
+        pair_glossary, pair_term_meta = dictionaries[pair_target]
         created_target = False
         rollback_attempted = False
         try:
@@ -5112,8 +5114,7 @@ def bulk_unify_qa_terms(target_path: Path, source_path: Path, glossary_path: Pat
     target_path = Path(target_path); source_path = Path(source_path); glossary_path = Path(glossary_path)
     source_lang, source_entries, _ = parse_localization_file(source_path)
     _, target_entries, _ = parse_localization_file(target_path)
-    glossary = load_glossary(glossary_path)
-    meta = load_glossary_term_meta(glossary_path)
+    glossary, meta = _translation_dictionary(glossary_path, DEFAULT_TARGET_LANG)
     changed = {}
     skipped = 0
     for key, src in source_entries.items():
@@ -5249,8 +5250,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     current_manifest = build_source_manifest_for_language(input_path, "simp_chinese")
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
-    glossary = load_glossary(Path(glossary_path)) if glossary_path else {}
-    term_meta = load_glossary_term_meta(Path(glossary_path)) if glossary_path and Path(glossary_path).is_file() else {}
+    glossary, term_meta = _translation_dictionary(glossary_path, target_lang, resolved=True)
 
     if input_path.is_file():
         files = [input_path]
@@ -5400,7 +5400,7 @@ def qa_translation_output(input_path: Path, output_path: Path, glossary_path=Non
     """
     input_path = Path(input_path)
     output_path = Path(output_path)
-    glossary = load_glossary(Path(glossary_path)) if glossary_path else {}
+    glossary, _ = _translation_dictionary(glossary_path, target_lang, resolved=True)
     if input_path.is_file():
         files = [input_path]
         base_dir = input_path.parent
@@ -5461,7 +5461,7 @@ def qa_chinese_basis_translation(input_path: Path, output_path: Path, glossary_p
         raise ValueError("Chinese-basis translation supports only Japanese and Korean")
     input_path = Path(input_path)
     output_path = Path(output_path)
-    glossary = load_glossary(Path(glossary_path)) if glossary_path else {}
+    glossary, _ = _translation_dictionary(glossary_path, target_lang, resolved=True)
     if input_path.is_file():
         files = [input_path]
         base_dir = input_path.parent

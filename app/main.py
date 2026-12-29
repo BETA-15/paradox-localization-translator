@@ -12277,8 +12277,8 @@ class App(BaseTk):
         if not dst:
             messagebox.showinfo(APP_NAME, i18n.t('u4.enter_translation', target_name=i18n.t("lang." + target_lang)))
             return
-        p=core.glossary_path_for_language(self.glossary_path_var.get() or DEFAULT_GLOSSARY,target_lang)
-        if core.glossary_file_problem(p):
+        p=core.translation_glossary_path(self.glossary_path_var.get() or DEFAULT_GLOSSARY, target_lang, must_exist=False)
+        if p is None or core.glossary_file_problem(p):
             _show_unsupported_glossary_save()
             return
         gl=core.load_glossary(p)
@@ -12348,7 +12348,11 @@ class App(BaseTk):
         if not messagebox.askyesno(APP_NAME, i18n.t('u3.unify_confirm', count=len(term_issues))):
             return
         try:
-            result=core.bulk_unify_qa_terms(dst, src, Path(self.glossary_path_var.get() or DEFAULT_GLOSSARY))
+            path = _existing_language_glossary(self.glossary_path_var.get().strip(), core.DEFAULT_TARGET_LANG)
+            if not path:
+                messagebox.showinfo(APP_NAME, i18n.t("u1.no_glossary"))
+                return
+            result=core.bulk_unify_qa_terms(dst, src, path)
             self.load_review()
             messagebox.showinfo(APP_NAME, i18n.t('u3.unify_complete', changed=result.get('changed',0), skipped=result.get('skipped',0)))
         except Exception as exc:
