@@ -1,6 +1,8 @@
 """U1 翻訳/キュー（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u1.diff_resend_fee': 'Mit dem aktuellen Glossar und den aktuellen Einstellungen werden {repeated} von {total} zu sendenden Zeilen erneut übersetzt. Für diese Zeilen können erneut Kosten anfallen.',
+    'u1.diff_settings_changed': 'Die Einstellungen haben sich geändert. Starten Sie die Übersetzung der Unterschiede erneut.',
     'u1.no_target_yaml': 'Keine übersetzten YAML-Dateien für {target_name} vorhanden.',
     'u1.confirm_target_missing_overwrite': 'Nur die {count} fehlenden Übersetzungen zum vorhandenen Text für {target_name} hinzufügen.\n\nZiel: {target}\n\nVorhandene Werte werden nicht ersetzt. Fortfahren?',
     'u1.normal_translation': 'Normale Übersetzung',

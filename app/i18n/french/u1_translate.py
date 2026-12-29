@@ -1,6 +1,8 @@
 """Traduction française — traduction et file d’attente."""
 
 STRINGS = {
+    'u1.diff_resend_fee': 'Avec le glossaire et les paramètres actuels, {repeated} des {total} lignes à envoyer seront retraduites. Ces lignes pourront vous être facturées à nouveau.',
+    'u1.diff_settings_changed': 'Les paramètres ont changé. Relancez la traduction des différences.',
     'u1.no_target_yaml': 'Aucun fichier YAML traduit en {target_name} n’est disponible.',
     'u1.confirm_target_missing_overwrite': 'Ajouter uniquement les {count} traductions manquantes au texte existant en {target_name}.\n\nCible : {target}\n\nLes valeurs existantes ne seront pas remplacées. Continuer ?',
     'u1.normal_translation': 'Traduction normale',

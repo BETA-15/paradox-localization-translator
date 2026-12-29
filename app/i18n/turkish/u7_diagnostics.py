@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.restore_retry': 'Kaydedilemedi. Bir sonraki açılışta geri yüklemek isteyip istemediğiniz tekrar sorulacak.',
     'u7.history.incomplete': 'Eksik (geri yüklenemez)',
     'u7.history.remaining': 'Silme tamamlanmadı. Kalan klasör ve öğeler\n{path}\n{items}',
     "u7.history.pending": 'Yazma doğrulanmadı',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': 'Çalışma alanı durumu',
     'u7.work_restored_saved_by_v_start': 'Çalışma geri yüklendi (kaydeden sürüm: v{previous_version}). Devam etmek için çeviriyi başlatın.',
     'u7.restoring_from_the_resume_log_shared': '\n\nSürümler arası ortak devam günlüğünden geri yüklenir.',
-    'u7.unfinished_work_remains_from_your_last': 'Önceki oturumdan tamamlanmamış çalışma var (kaydeden sürüm: v{previous_version}).\nKaldığı yerden geri yüklensin mi?{source_note}',
+    'u7.unfinished_work_remains_from_your_last': 'Önceki oturumdan tamamlanmamış çalışma var (kaydeden sürüm: v{previous_version}).\nKaldığı yerden geri yüklensin mi?{source_note}\nHayır seçeneğini seçerseniz bir sonraki açılışta bu soru gösterilmez.',
     'u7.diagnostic_targets_from_translation_status': "Tanılama hedefleri (Çeviri durumu'ndan alınır)",
     'u7.current_status': 'Mevcut durum',
     'u7.location': 'Konum',

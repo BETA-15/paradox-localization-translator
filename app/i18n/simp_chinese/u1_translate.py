@@ -1,6 +1,8 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u1.diff_resend_fee': '根据当前术语表和设置，预计发送的 {total} 行中有 {repeated} 行需要重新翻译。这些行可能会再次收费。',
+    'u1.diff_settings_changed': '设置已更改。请重新开始差异翻译。',
     "u1.no_target_yaml": "没有已译为{target_name}的 YAML 文件。",
     "u1.confirm_target_missing_overwrite": "仅将缺失的 {count} 条翻译添加到现有的{target_name}文本中。\n\n目标：{target}\n\n不会替换现有值。是否继续？",
     "u1.normal_translation": "常规翻译",

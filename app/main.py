@@ -437,6 +437,31 @@ def _cache_for_target(cache_path, lang):
     return path
 
 
+def _diff_settings(app):
+    # Snapshot Tk values on the main thread, before starting the file scan.
+    def value(name):
+        var = getattr(app, name, None)
+        return var.get() if var is not None else ""
+
+    return dict(provider=value("provider_var"), model=value("model_var").strip(),
+                preset=value("preset_var"), glossary_path=value("glossary_path_var").strip(),
+                repair=bool(app.repair_var.get()), extra_rules=_global_extra_rules(app))
+
+
+def _preflight_start(app, diff_requested, start):
+    if not diff_requested:
+        return start
+    settings = _diff_settings(app)
+
+    def checked():
+        if settings != _diff_settings(app):
+            messagebox.showinfo(APP_NAME, i18n.t("u1.diff_settings_changed"))
+            return
+        start()
+
+    return checked
+
+
 def _target_language_problems(items, diff_requested=False, preset=""):
     """翻訳開始前の確認：(止める理由, ゲームが読めない言語の警告の一覧) を返す。"""
     warnings=[]
@@ -3032,7 +3057,8 @@ class App(BaseTk):
         if not _llm_ready:
             indices=tuple(selected_indices)
             self._begin_llm_preflight("中国語基準翻訳",
-                lambda:self._start_chinese_selected(indices,diff_requested=diff_requested,_llm_ready=True))
+                _preflight_start(self, diff_requested, lambda: self._start_chinese_selected(
+                    indices, diff_requested=diff_requested, _llm_ready=True)))
             return
         for idx in selected_indices:
             self._ensure_isolated_item_output(self.chinese_queue_items[idx], mode="chinese")
@@ -3828,7 +3854,7 @@ class App(BaseTk):
         self._save_diagnostic_state("app_exit")
         self._save_shared_mod_state_cache("app_exit")
         self._save_workspace_state("app_exit")
-        if getattr(self, "_startup_restore_pending", False):
+        if getattr(self, "_startup_restore_pending", False) or getattr(self, "_resume_retry_pending", False):
             return  # 起動直後の終了でも復元元を残す
         running=bool(self.worker and self.worker.is_alive())
         unfinished=any(not self._queue_item_is_completed(item) for item in self.queue_items)
@@ -10228,11 +10254,13 @@ class App(BaseTk):
             stop,_warnings=_target_language_problems([item for _idx,item in entries], diff_requested=True)
             if stop:
                 messagebox.showinfo(APP_NAME, stop); return
-        repair_enabled=bool(self.repair_var.get())
+        settings = _diff_settings(self)
+        repair_enabled = settings["repair"]
         if mode=='chinese': self.chinese_progress_var.set(i18n.t('u3.diff_prepare_progress', count=len(entries)))
         else: self.progress_text.set(i18n.t('u3.diff_prepare_progress', count=len(entries)))
         def prepare_work():
             unavailable=[]; notices=[]; prepared=[]
+            total = repeated = 0
             for pos,(idx,item) in enumerate(entries,1):
                 target_lang = _overwrite_target_lang(self, item)
                 source_language = 'simp_chinese' if mode == 'chinese' or target_lang == 'english' else 'english'
@@ -10268,8 +10296,16 @@ class App(BaseTk):
                 elif changed_total==0:
                     item['status']=status_value("done_no_diff")
                 else:
+                    cache = Path(self._ensure_item_cache(item))
+                    if mode != "chinese":
+                        cache = _cache_for_target(cache, target_lang)
+                    config = dict(settings, extra_rules=core.combine_extra_rules(settings["extra_rules"], item.get("extra_rules", "")))
+                    rows, previous = core.differential_row_counts(item["input"], cache, target_lang,
+                                                                  chinese=mode == "chinese", **config)
+                    total += rows
+                    repeated += previous
                     item['status']=status_value("waiting"); prepared.append(idx)
-            self.events.put(('differential_prepare_done',(mode,prepared,unavailable,notices)))
+            self.events.put(('differential_prepare_done',(mode,prepared,unavailable,notices,settings,total,repeated)))
         def work():
             try:
                 prepare_work()
@@ -10279,7 +10315,8 @@ class App(BaseTk):
         self.differential_prepare_thread=threading.Thread(target=work,daemon=True,name=f'differential-prepare-{mode}'); self.differential_prepare_thread.start()
         self._refresh_operation_states()
 
-    def _apply_differential_prepare_done(self, mode, prepared_indices, unavailable, language_complete_notices):
+    def _apply_differential_prepare_done(self, mode, prepared_indices, unavailable, language_complete_notices,
+                                         settings, total, repeated):
         self.differential_prepare_thread=None
         self._differential_prepare_mode=None
         if mode=='chinese': self._refresh_chinese_queue_tree()
@@ -10293,6 +10330,21 @@ class App(BaseTk):
             messagebox.showinfo(APP_NAME,msg)
         if prepared_indices:
             if language_complete_notices: messagebox.showinfo(APP_NAME,i18n.t('u3.some_completed', value='\n'.join(language_complete_notices[:10])))
+            if settings != _diff_settings(self):
+                messagebox.showinfo(APP_NAME, i18n.t("u1.diff_settings_changed"))
+                return
+            warnings = []
+            if mode != "chinese":
+                _, warnings = _target_language_problems([self.queue_items[i] for i in prepared_indices],
+                                                         True, settings["preset"])
+            if repeated:
+                warnings.append(i18n.t("u1.diff_resend_fee", total=total, repeated=repeated))
+            if warnings and not messagebox.askyesno(
+                    APP_NAME, i18n.t("u1.language_warning", warnings="\n\n".join(warnings)),
+                    icon="warning", default=messagebox.NO):
+                progress = self.chinese_progress_var if mode == "chinese" else self.progress_text
+                progress.set(i18n.t("u6.cancel"))
+                return
             if mode=='chinese': self._start_chinese_selected(prepared_indices,diff_requested=True)
             else: self._start_normal_selected(prepared_indices,diff_requested=True)
         elif language_complete_notices and not unavailable:
@@ -10335,11 +10387,12 @@ class App(BaseTk):
                                                     preset_var.get() if preset_var is not None else "")
             if stop:
                 messagebox.showinfo(APP_NAME, stop); return
-            if warnings and not messagebox.askyesno(i18n.t('u1.unsupported_language'), i18n.t("u1.language_warning", warnings="\n\n".join(warnings)), icon="warning"):
+            if warnings and not diff_requested and not messagebox.askyesno(i18n.t('u1.unsupported_language'), i18n.t("u1.language_warning", warnings="\n\n".join(warnings)), icon="warning"):
                 return
             indices=tuple(selected_indices)
             self._begin_llm_preflight(i18n.t('u1.normal_translation'),
-                lambda:self._start_normal_selected(indices,diff_requested=diff_requested,_llm_ready=True))
+                _preflight_start(self, diff_requested, lambda: self._start_normal_selected(
+                    indices, diff_requested=diff_requested, _llm_ready=True)))
             return
         for idx in selected_indices:
             self._ensure_isolated_item_output(self.queue_items[idx], mode="normal")
@@ -10958,8 +11011,9 @@ class App(BaseTk):
         }
 
     def _save_workspace_state(self, reason="autosave"):
-        if getattr(self, "_startup_restore_pending", False):
-            return
+        if reason != "session_restored" and (getattr(self, "_startup_restore_pending", False)
+                                             or getattr(self, "_resume_retry_pending", False)):
+            return False
         if threading.current_thread() is not threading.main_thread():
             try: self.after(0, lambda r=reason:self._save_workspace_state(r))
             except Exception: pass
@@ -10967,8 +11021,12 @@ class App(BaseTk):
         try:
             data=self._collect_workspace_state(reason)
             core.save_json(WORKSPACE_STATE_PATH,data)
+            if reason == "session_restored" and self._workspace_saved_at_ns() != data["saved_at_ns"]:
+                return False
+            return True
         except Exception as e:
             record_error(i18n.t('u1.workspace_save'),e)
+            return False
 
     def _workspace_autosave_tick(self):
         try:
@@ -11045,7 +11103,7 @@ class App(BaseTk):
 
             q=data.get("qa_review") or {}; self.review_src_var.set(remap(q.get("source","")) or ""); self.review_dst_var.set(remap(q.get("target","")) or "")
             d=data.get("diff") or {}; self.diff_src_var.set(remap(d.get("source","")) or ""); self.diff_dst_var.set(remap(d.get("target","")) or "")
-            g=data.get("glossary") or {}; self.glossary_path_var.set(remap(g.get("path",str(DEFAULT_GLOSSARY))) or str(DEFAULT_GLOSSARY))
+            g=data.get("glossary") or {}; self.glossary_path_var.set(remap(g.get("path",str(DEFAULT_GLOSSARY))) or "")
             _reload_restored_glossary(self)
 
             m=data.get("models") or {}
@@ -11152,7 +11210,7 @@ class App(BaseTk):
             return {"extra_rules":_session_extra_rules(self),"provider":st.get("provider",""),"url":st.get("url",""),"model":st.get("model",""),"preset":st.get("preset","CK3"),
                     "batch":st.get("batch",40),"workers":st.get("workers",1),"repair":st.get("repair",True),
                     "normalize_spacing":st.get("normalize_spacing", True),
-                    "dual":st.get("dual",False),"autoqa":st.get("autoqa",True),"glossary":st.get("glossary") or str(DEFAULT_GLOSSARY)}
+                    "dual":st.get("dual",False),"autoqa":st.get("autoqa",True),"glossary":st.get("glossary",str(DEFAULT_GLOSSARY)) or ""}
         return {"provider":self.provider_var.get(),"url":self.url_var.get(),"model":self.model_var.get(),"preset":self.preset_var.get(),
                 "batch":self.batch_var.get(),"workers":self.workers_var.get(),"repair":self.repair_var.get(),
                 "extra_rules":_session_extra_rules(self),
@@ -11219,6 +11277,8 @@ class App(BaseTk):
             per_file = _sanitize_persisted_secrets(per_file)
             core.save_json(target_path, per_file)
             last_written = per_file
+        # A new, explicitly saved job can supersede a failed startup decision.
+        self._resume_retry_pending = False
         # Checkpoints may occur every batch; keep the human-readable history compact.
         if checkpoint is None:
             self._append_resume_history("state_saved",last_written)
@@ -11273,6 +11333,16 @@ class App(BaseTk):
         settings=data.get("settings") or {}
         if isinstance(settings,dict) and settings.get("glossary"):
             settings["glossary"]=_remap_saved_data_path(settings.get("glossary"),saved_root)
+            # Older workers wrote the default path even when the field was cleared.
+            # Only trust explicit evidence from the same saved queue.
+            workspace = getattr(self, "_workspace_restore_data", {})
+            if (settings["glossary"] == str(DEFAULT_GLOSSARY)
+                    and data.get("state_revision") == workspace.get("revision")
+                    and (workspace.get("glossary") or {}).get("path") == ""):
+                previous = (workspace.get("normal_translation") or {}).get("queue") or []
+                ids = [row.get("queue_item_id") for row in data["queue"] if isinstance(row, dict)]
+                if ids and all(ids) and ids == [row.get("queue_item_id") for row in previous if isinstance(row, dict)]:
+                    settings["glossary"] = ""
         return data,path
 
     def restore_session(self, data=None):
@@ -11293,33 +11363,42 @@ class App(BaseTk):
             self._ensure_item_cache(item)
             if item.get("status") == "翻訳中": item["status"]=status_value("interrupted_resumable")
         previous_version=data.get("app_version") or data.get("version") or "不明"
-        # 復元直後は古いactiveフラグを解除し、新バージョン形式へ移行して保存する。
-        self._write_session_file(active=False,restore_on_launch=False)
         self._refresh_queue_tree()
-        self._save_workspace_state("session_restored")
+        # Keep the checkpoint eligible until the atomic workspace replacement succeeds.
+        if not self._save_workspace_state("session_restored"):
+            self.progress_text.set(i18n.t("u7.restore_retry"))
+            return False
+        self._write_session_file(active=False,restore_on_launch=False)
         self.progress_text.set(i18n.t('u7.work_restored_saved_by_v_start', previous_version=previous_version))
+        return True
 
     def _offer_restore_session(self):
+        # A failed prompt must not let autosave or shutdown bury the checkpoint.
+        self._resume_retry_pending = True
         try:
             data,path=self._load_resume_candidate()
             if not data:
+                self._resume_retry_pending = False
                 return
             previous_version=data.get("app_version") or data.get("version") or "不明"
             source_note=""
             if path==RESUME_STATE_PATH:
                 source_note=i18n.t('u7.restoring_from_the_resume_log_shared')
             accepted = messagebox.askyesno(APP_NAME,i18n.t('u7.unfinished_work_remains_from_your_last', previous_version=previous_version, source_note=source_note))
+            if accepted:
+                self._resume_retry_pending = not self.restore_session(data)
+            elif App._disable_resume_offer(self, data):
+                self._delete_session()
+                self._resume_retry_pending = False
+            else:
+                self.progress_text.set(i18n.t("u7.restore_retry"))
         finally:
             self._startup_restore_pending = False
-        if accepted:
-            self.restore_session(data)
-        else:
-            self._disable_resume_offer()
-            self._delete_session()
 
-    def _disable_resume_offer(self):
+    def _disable_resume_offer(self, data=None):
         try:
-            data=core.load_json(RESUME_STATE_PATH,{})
+            if data is None:
+                data=core.load_json(RESUME_STATE_PATH,{})
             if isinstance(data,dict) and data:
                 s_obj = data.get("settings")
                 if isinstance(s_obj, dict) and isinstance(s_obj.get("url"), str):
@@ -11334,9 +11413,13 @@ class App(BaseTk):
                 data["active"]=False; data["restore_on_launch"]=False
                 data["saved_at"]=datetime.now().isoformat(timespec="seconds")
                 core.save_json(RESUME_STATE_PATH,data)
+                if core.load_json(RESUME_STATE_PATH, None) != data:
+                    return False
                 self._append_resume_history("restore_declined",data)
-        except Exception:
-            pass
+                return True
+        except Exception as exc:
+            record_error(i18n.t("u1.workspace_save"), exc)
+        return False
 
     def _delete_session(self):
         try: SESSION_PATH.unlink(missing_ok=True)
@@ -13015,7 +13098,13 @@ class App(BaseTk):
             if tree is not None and hasattr(tree,"heading"):
                 tree.heading("dst",text=label)
                 fit_tree_headings(tree)
-        p=_selected_glossary_path(self, silent=silent, display=getattr(self,"glossary_actual_path_var",None))
+        display = getattr(self, "glossary_actual_path_var", None)
+        if silent and not self.glossary_path_var.get().strip():
+            p = None
+            if display is not None:
+                display.set(i18n.t("u1.no_glossary"))
+        else:
+            p = _selected_glossary_path(self, silent=silent, display=display)
         if p is None:
             self._glossary_loaded_path=None
             for name in ("glossary_tree", "auto_glossary_tree"):

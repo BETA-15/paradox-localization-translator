@@ -1,6 +1,7 @@
 """U7 종합 진단·백업 복원（korean）。키 앞에는 단위 이름을 붙입니다."""
 
 STRINGS = {
+    'u7.restore_retry': '저장하지 못했습니다. 다음 실행 시 복원 여부를 다시 묻습니다.',
     'u7.history.incomplete': '미완료(복원 불가)',
     'u7.history.remaining': '삭제가 완료되지 않았습니다. 남은 폴더와 항목\n{path}\n{items}',
     "u7.history.pending": '저장 미확인',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': '작업 공간 상태',
     'u7.work_restored_saved_by_v_start': '작업을 복원했습니다 (저장 버전 v{previous_version}). 번역을 시작하면 이어서 진행합니다.',
     'u7.restoring_from_the_resume_log_shared': '\n\n여러 버전에서 공유하는 재개 로그로 복원합니다.',
-    'u7.unfinished_work_remains_from_your_last': '이전 세션의 미완료 작업이 남아 있습니다 (저장 버전 v{previous_version}).\n복원하여 이어서 진행할까요?{source_note}',
+    'u7.unfinished_work_remains_from_your_last': '이전 세션의 미완료 작업이 남아 있습니다 (저장 버전 v{previous_version}).\n복원하여 이어서 진행할까요?{source_note}\n‘아니요’를 선택하면 다음 실행 시 이 질문이 표시되지 않습니다.',
     'u7.diagnostic_targets_from_translation_status': '진단 대상 모드 (번역 현황에서 가져옴)',
     'u7.current_status': '현재 상태',
     'u7.location': '위치',

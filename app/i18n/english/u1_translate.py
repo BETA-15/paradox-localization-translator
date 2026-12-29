@@ -1,6 +1,8 @@
 """U1 翻訳/キュー（english）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u1.diff_resend_fee': 'With the current glossary and settings, {repeated} of the {total} lines to be sent will be translated again. You may be charged again for those lines.',
+    'u1.diff_settings_changed': 'Settings changed. Start the differential translation again.',
     'u1.no_target_yaml': 'No translated {target_name} YAML files are available.',
     'u1.confirm_target_missing_overwrite': 'Add only the {count} missing translations to the existing {target_name} text.\n\nTarget: {target}\n\nExisting values will not be replaced. Continue?',
     "u1.normal_translation": "Normal translation",

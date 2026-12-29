@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.restore_retry': 'Speichern fehlgeschlagen. Beim nächsten Start werden Sie erneut nach der Wiederherstellung gefragt.',
     'u7.history.incomplete': 'Unvollständig (nicht wiederherstellbar)',
     'u7.history.remaining': 'Löschen unvollständig. Verbleibender Ordner und Inhalt\n{path}\n{items}',
     "u7.history.pending": 'Speichern unbestätigt',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': 'Arbeitsbereichszustand',
     'u7.work_restored_saved_by_v_start': 'Arbeit wiederhergestellt (gespeichert mit v{previous_version}). Übersetzung starten, um fortzusetzen.',
     'u7.restoring_from_the_resume_log_shared': '\n\nWiederherstellung aus dem versionsübergreifenden Fortsetzungsprotokoll.',
-    'u7.unfinished_work_remains_from_your_last': 'Unfertige Arbeit aus der letzten Sitzung vorhanden (gespeichert mit v{previous_version}).\nWiederherstellen und fortsetzen?{source_note}',
+    'u7.unfinished_work_remains_from_your_last': 'Unfertige Arbeit aus der letzten Sitzung vorhanden (gespeichert mit v{previous_version}).\nWiederherstellen und fortsetzen?{source_note}\nWenn Sie Nein wählen, erscheint diese Frage beim nächsten Start nicht mehr.',
     'u7.diagnostic_targets_from_translation_status': 'Diagnose-Zielmods (aus Übersetzungsstatus)',
     'u7.current_status': 'Aktueller Status',
     'u7.location': 'Speicherort',

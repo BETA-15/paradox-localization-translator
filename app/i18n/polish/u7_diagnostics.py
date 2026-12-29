@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.restore_retry': 'Nie udało się zapisać danych. Przy następnym uruchomieniu ponownie pojawi się pytanie o przywrócenie pracy.',
     'u7.history.incomplete': 'Niepełna (nie można przywrócić)',
     'u7.history.remaining': 'Nie udało się usunąć wszystkiego. Pozostały folder i elementy\n{path}\n{items}',
     "u7.history.pending": 'Zapis niepotwierdzony',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': 'Stan obszaru roboczego',
     'u7.work_restored_saved_by_v_start': 'Przywrócono pracę (zapis z v{previous_version}). Rozpocznij tłumaczenie, aby wznowić.',
     'u7.restoring_from_the_resume_log_shared': '\n\nPrzywracanie ze wspólnego dla wersji dziennika wznawiania.',
-    'u7.unfinished_work_remains_from_your_last': 'Pozostała nieukończona praca z ostatniej sesji (zapis z v{previous_version}).\nPrzywrócić i wznowić?{source_note}',
+    'u7.unfinished_work_remains_from_your_last': 'Pozostała nieukończona praca z ostatniej sesji (zapis z v{previous_version}).\nPrzywrócić i wznowić?{source_note}\nJeśli wybierzesz „Nie”, to pytanie nie pojawi się przy następnym uruchomieniu.',
     'u7.diagnostic_targets_from_translation_status': 'Mody do diagnostyki (z karty Stan tłumaczenia)',
     'u7.current_status': 'Bieżący stan',
     'u7.location': 'Lokalizacja',

@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.restore_retry': 'Não foi possível salvar. A restauração será oferecida novamente na próxima vez que abrir o aplicativo.',
     'u7.history.incomplete': 'Incompleto (não pode ser restaurado)',
     'u7.history.remaining': 'Exclusão incompleta. Pasta e itens restantes\n{path}\n{items}',
     "u7.history.pending": 'Gravação não confirmada',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': 'Estado do espaço de trabalho',
     'u7.work_restored_saved_by_v_start': 'Trabalho restaurado (salvo pela v{previous_version}). Inicie a tradução para continuar de onde parou.',
     'u7.restoring_from_the_resume_log_shared': '\n\nRestaurando a partir do log de retomada compartilhado entre versões.',
-    'u7.unfinished_work_remains_from_your_last': 'Há trabalho inacabado da sessão anterior (salvo pela v{previous_version}).\nRestaurar para continuar de onde parou?{source_note}',
+    'u7.unfinished_work_remains_from_your_last': 'Há trabalho inacabado da sessão anterior (salvo pela v{previous_version}).\nRestaurar para continuar de onde parou?{source_note}\nSe escolher Não, esta pergunta não aparecerá na próxima vez que abrir o aplicativo.',
     'u7.diagnostic_targets_from_translation_status': 'Mods para diagnóstico (obtidos de Situação da tradução)',
     'u7.current_status': 'Estado atual',
     'u7.location': 'Local',

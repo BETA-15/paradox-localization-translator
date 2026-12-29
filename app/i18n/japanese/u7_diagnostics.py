@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（japanese）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.restore_retry': '保存できませんでした。次回起動時にもう一度復元を確認します。',
     'u7.history.incomplete': '未完了（復元不可）',
     'u7.history.remaining': '削除が完了しませんでした。残った場所と項目\n{path}\n{items}',
     "u7.history.pending": '保存未確認の案',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': 'ワークスペース状態',
     'u7.work_restored_saved_by_v_start': '作業を復元しました（保存元 v{previous_version}）。翻訳開始で続きから再開します。',
     'u7.restoring_from_the_resume_log_shared': '\n\nバージョン共通の再開ログから復元します。',
-    'u7.unfinished_work_remains_from_your_last': '前回の未完了作業が残っています（保存元 v{previous_version}）。\n続きから復元しますか？{source_note}',
+    'u7.unfinished_work_remains_from_your_last': '前回の未完了作業が残っています（保存元 v{previous_version}）。\n続きから復元しますか？{source_note}\n「いいえ」を選ぶと、次回はこの問いを表示しません。',
     'u7.diagnostic_targets_from_translation_status': '診断対象Mod（翻訳状況から取得）',
     'u7.current_status': '現在の状態',
     'u7.location': '場所',

@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（russian）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.restore_retry': 'Не удалось сохранить данные. При следующем запуске вам снова предложат восстановить работу.',
     'u7.history.incomplete': 'Неполная копия (восстановление невозможно)',
     'u7.history.remaining': 'Удаление не завершено. Оставшаяся папка и её содержимое\n{path}\n{items}',
     "u7.history.pending": 'Запись не подтверждена',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': 'Состояние рабочего пространства',
     'u7.work_restored_saved_by_v_start': 'Работа восстановлена (сохранена версией v{previous_version}). Начните перевод, чтобы продолжить.',
     'u7.restoring_from_the_resume_log_shared': '\n\nВосстановление из общего для всех версий журнала возобновления.',
-    'u7.unfinished_work_remains_from_your_last': 'Осталась незавершённая работа предыдущего сеанса (сохранена версией v{previous_version}).\nВосстановить и продолжить?{source_note}',
+    'u7.unfinished_work_remains_from_your_last': 'Осталась незавершённая работа предыдущего сеанса (сохранена версией v{previous_version}).\nВосстановить и продолжить?{source_note}\nЕсли выбрать «Нет», при следующем запуске этот вопрос не появится.',
     'u7.diagnostic_targets_from_translation_status': 'Моды для диагностики (из раздела «Состояние перевода»)',
     'u7.current_status': 'Текущее состояние',
     'u7.location': 'Расположение',

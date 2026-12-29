@@ -1,6 +1,7 @@
 """Traduction française — diagnostic et restauration."""
 
 STRINGS = {
+    'u7.restore_retry': 'Échec de l’enregistrement. La restauration vous sera proposée au prochain lancement.',
     'u7.history.incomplete': 'Incomplet (restauration impossible)',
     'u7.history.remaining': 'Suppression incomplète. Dossier et éléments restants\n{path}\n{items}',
     "u7.history.pending": 'Écriture non confirmée',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': 'État de l’espace de travail',
     'u7.work_restored_saved_by_v_start': 'Travail restauré (enregistré par v{previous_version}). Démarrez la traduction pour reprendre.',
     'u7.restoring_from_the_resume_log_shared': '\n\nRestauration depuis le journal de reprise partagé entre versions.',
-    'u7.unfinished_work_remains_from_your_last': 'Un travail inachevé de la dernière session subsiste (enregistré par v{previous_version}).\nRestaurer et reprendre ?{source_note}',
+    'u7.unfinished_work_remains_from_your_last': 'Un travail inachevé de la dernière session subsiste (enregistré par v{previous_version}).\nRestaurer et reprendre ?{source_note}\nSi vous choisissez Non, cette question ne sera plus posée au prochain lancement.',
     'u7.diagnostic_targets_from_translation_status': 'Mods à diagnostiquer (depuis État de la traduction)',
     'u7.current_status': 'État actuel',
     'u7.location': 'Emplacement',

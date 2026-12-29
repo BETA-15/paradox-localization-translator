@@ -1,6 +1,7 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u7.restore_retry': '保存失败。下次启动时会再次询问是否恢复。',
     'u7.history.incomplete': '未完成（无法恢复）',
     'u7.history.remaining': '删除未完成。剩余文件夹及内容\n{path}\n{items}',
     "u7.history.pending": '写入未确认',
@@ -50,7 +51,7 @@ STRINGS = {
     "u7.workspace_state": "工作区状态",
     "u7.work_restored_saved_by_v_start": "已恢复工作（保存版本 v{previous_version}）。开始翻译即可续接。",
     "u7.restoring_from_the_resume_log_shared": "\n\n将从各版本共用的恢复日志中恢复。",
-    "u7.unfinished_work_remains_from_your_last": "上次尚有未完成的工作（保存版本 v{previous_version}）。\n是否恢复并继续？{source_note}",
+    "u7.unfinished_work_remains_from_your_last": "上次尚有未完成的工作（保存版本 v{previous_version}）。\n是否恢复并继续？{source_note}\n如果选择“否”，下次启动时将不再显示此提示。",
     "u7.diagnostic_targets_from_translation_status": "诊断目标模组（从翻译状况获取）",
     "u7.current_status": "当前状态",
     "u7.location": "位置",

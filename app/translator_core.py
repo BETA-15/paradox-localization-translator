@@ -3369,6 +3369,51 @@ def _source_problem(lines, path):
     return i18n.t(key) if key else None
 
 
+def differential_row_counts(source, cache_file, target, *, chinese, provider, model, preset,
+                            glossary_path, repair, extra_rules):
+    """Count planned source rows and previous translations missed by this configuration.
+
+    v6 cache keys keep the source hash separate from the translation settings.
+    A changed settings hash need not be caused by the glossary alone.
+    """
+    cache = load_cache(cache_file)
+    translated = {key.rsplit(":", 1)[-1] for key in cache if key.startswith("v6:")}
+    terms, _ = _translation_dictionary(glossary_path, target)
+    mode = "chinese_basis" if chinese else "standard"
+    total = repeated = 0
+    planned = set()
+    for path in gather_yml_files(Path(source), None if repair or chinese else target):
+        try:
+            lines = localization_lines(read_localization_text(path))
+            if _source_problem(lines, path):
+                continue
+            language = detect_source_lang(path, lines)
+        except (OSError, UnicodeError):
+            continue
+        if chinese and language != "simp_chinese":
+            continue
+        repairing = language == target
+        original = "english" if repairing else language
+        # Within one file each row becomes a job. Later files reuse earlier results.
+        queued = set()
+        for line in lines:
+            row = parse_line(line)
+            if not row:
+                continue
+            value = row.group("value")
+            if not value or looks_untranslatable(value) or (repairing and not foreign_in_output(value, target)):
+                continue
+            key = translation_cache_key(provider, model, preset, original, value, glossary=terms,
+                                        translation_mode=mode, target_lang=target, extra_rules=extra_rules)
+            if key in planned or (key in cache and cache_entry_is_valid(value, cache[key], original, target)):
+                continue
+            total += 1
+            repeated += key.rsplit(":", 1)[-1] in translated
+            queued.add(key)
+        planned.update(queued)
+    return total, repeated
+
+
 def process_file(in_path: Path, out_path: Path, url: str, model: str,
                  target_lang: str, cache: dict, workers: int, verbose: bool,
                  batch_size: int = 40, controller: Optional[TranslationController] = None,

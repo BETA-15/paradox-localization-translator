@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（english）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.restore_retry': 'Could not save. You will be asked about restoring again at the next launch.',
     'u7.history.incomplete': 'Incomplete (cannot restore)',
     'u7.history.remaining': 'Deletion incomplete. Remaining folder and items\n{path}\n{items}',
     "u7.history.pending": 'Write unconfirmed',
@@ -50,7 +51,7 @@ STRINGS = {
     'u7.workspace_state': 'Workspace state',
     'u7.work_restored_saved_by_v_start': 'Work restored (saved by v{previous_version}). Start translation to resume.',
     'u7.restoring_from_the_resume_log_shared': '\n\nRestoring from the resume log shared across versions.',
-    'u7.unfinished_work_remains_from_your_last': 'Unfinished work remains from your last session (saved by v{previous_version}).\nRestore and resume?{source_note}',
+    'u7.unfinished_work_remains_from_your_last': 'Unfinished work remains from your last session (saved by v{previous_version}).\nRestore and resume?{source_note}\nIf you choose No, this prompt will not appear next time.',
     'u7.diagnostic_targets_from_translation_status': 'Diagnostic targets (from Translation Status)',
     'u7.current_status': 'Current status',
     'u7.location': 'Location',

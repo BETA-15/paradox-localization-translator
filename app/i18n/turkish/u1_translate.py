@@ -1,6 +1,8 @@
 """U1 翻訳/キュー（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u1.diff_resend_fee': 'Geçerli sözlük ve ayarlarla gönderilecek toplam satır sayısı {total}, yeniden çevrilecek satır sayısı {repeated}. Bu satırlar için tekrar ücret alınabilir.',
+    'u1.diff_settings_changed': 'Ayarlar değişti. Farkları çevirmeyi yeniden başlatın.',
     'u1.no_target_yaml': 'Çevrilmiş {target_name} YAML dosyası yok.',
     'u1.confirm_target_missing_overwrite': 'Eksik {count} çeviri mevcut {target_name} metnine eklenecek.\n\nHedef: {target}\n\nMevcut değerler değiştirilmeyecek. Devam edilsin mi?',
     'u1.normal_translation': 'Normal çeviri',

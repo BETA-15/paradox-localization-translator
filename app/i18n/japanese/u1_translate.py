@@ -1,6 +1,8 @@
 """U1 翻訳/キュー（japanese）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u1.diff_resend_fee': '用語集などの設定により、送信予定の{total}行のうち{repeated}行は訳し直しです。訳し直す行にも利用料金がかかる場合があります。',
+    'u1.diff_settings_changed': '設定が変わりました。差分翻訳をもう一度開始してください。',
     'u1.no_target_yaml': '翻訳済み{target_name} YAMLがありません。',
     'u1.confirm_target_missing_overwrite': '不足していた翻訳 {count}件だけを既存{target_name}本文へ追加します。\n\n対象: {target}\n\n既存の値は置き換えません。続行しますか？',
     "u1.normal_translation": "通常翻訳",

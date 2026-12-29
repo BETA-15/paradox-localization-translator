@@ -1,6 +1,8 @@
 """U1 翻訳/キュー（korean）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u1.diff_resend_fee': '현재 용어집과 설정에 따라 전송할 {total}행 중 {repeated}행을 다시 번역합니다. 다시 번역하는 행에도 요금이 부과될 수 있습니다.',
+    'u1.diff_settings_changed': '설정이 변경되었습니다. 차이점 번역을 다시 시작하세요.',
     'u1.no_target_yaml': '번역된 {target_name} YAML 파일이 없습니다.',
     'u1.confirm_target_missing_overwrite': '누락된 번역 {count}개만 기존 {target_name} 본문에 추가합니다.\n\n대상: {target}\n\n기존 값은 교체하지 않습니다. 계속하시겠습니까?',
     'u1.normal_translation': '일반 번역',
