@@ -2950,12 +2950,54 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         英中併用は英語の原文のときだけ使う（v0.12.0 まで、英語以外の原文では探すキーにだけ参考訳が入り、
         保存したキーと食い違ってキャッシュが当たらなかった）。
         """
-        if not dual_source or translation_source_lang != "english":
+        if translation_source_lang != "english":
             return ""
         return (zh_refs or {}).get(key, "")
     if repair_target_file and verbose:
         print(i18n.t('u9.repair_source_notice', target_lang=target_lang))
 
+    def runtime_cfg():
+        cfg = controller.get_runtime_settings() if controller else {}
+        current_provider = cfg.get("provider", provider)
+        current_model = cfg.get("model", model)
+        current_url = cfg.get("url", url)
+        current_preset = cfg.get("preset", preset)
+        current_dual = target_lang not in {"english", "simp_chinese"} and bool(cfg.get("dual_source", dual_source))
+        current_api_key = cfg.get("api_key", api_key)
+        current_batch = max(1, int(cfg.get("batch_size", batch_size) or batch_size))
+        current_workers = max(1, int(cfg.get("workers", workers) or workers))
+        current_glossary = glossary
+        current_term_meta = term_meta
+        gp = cfg.get("glossary_path")
+        if gp == "":
+            current_glossary = {}
+            current_term_meta = {}
+        elif gp:
+            try:
+                current_glossary = load_glossary(Path(gp))
+                current_term_meta = load_glossary_term_meta(Path(gp))
+            except Exception:
+                current_glossary = glossary
+                current_term_meta = term_meta
+        # 既存の保存キーを変えず、今回の保留にだけ接続先と用語の照合条件を加える。
+        endpoint = (current_url or default_url_for_provider(current_provider)).strip().rstrip("/")
+        review_context = text_hash(json.dumps([endpoint, current_term_meta or {}], sort_keys=True))
+        return {
+            "provider": current_provider, "model": current_model, "url": current_url,
+            "preset": current_preset, "dual_source": current_dual, "api_key": current_api_key,
+            "batch_size": current_batch, "workers": current_workers, "glossary": current_glossary,
+            "term_meta": current_term_meta, "review_context": review_context,
+        }
+
+    def job_hash(cfg, value, zh_ref):
+        return translation_cache_key(
+            cfg["provider"], cfg["model"], cfg["preset"], translation_source_lang, value,
+            glossary=cfg["glossary"], dual_source=cfg["dual_source"], zh_ref=zh_ref if cfg["dual_source"] else "",
+            translation_mode="chinese_basis" if chinese_basis else "standard",
+            target_lang=target_lang, extra_rules=extra_rules)
+
+    cfg = runtime_cfg()
+    results = {}
     parsed_lines = []
     held = {}
     jobs = []
@@ -2973,14 +3015,12 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             continue
         if repair_target_file and not foreign_in_output(value, target_lang):
             continue
-        h = translation_cache_key(provider, model, preset, translation_source_lang, value,
-                                  glossary=glossary, dual_source=dual_source,
-                                  zh_ref=key_zh_ref(m.group("key").strip()),
-                                  translation_mode="chinese_basis" if chinese_basis else "standard",
-                                  target_lang=target_lang, extra_rules=extra_rules)
+        zh_ref = key_zh_ref(m.group("key").strip())
+        h = job_hash(cfg, value, zh_ref)
         if h in cache and cache_entry_is_valid(value, cache[h], translation_source_lang, target_lang):
+            results[idx] = cache[h]
             continue
-        if h in review_keys or (h in cache and _requires_review(value, cache[h])):
+        if h in cache and _requires_review(value, cache[h]):
             held[idx] = (m.group("key").strip(), value)
             continue
         if h in cache:
@@ -2989,46 +3029,19 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         jobs.append({
             "line_idx": idx, "key": m.group("key").strip(), "value": value,
             "protected": protected, "tokens": tokens, "hash": h,
-            "zh_ref": key_zh_ref(m.group("key").strip()),
+            "zh_ref": zh_ref,
         })
 
     total_keys = sum(1 for k, _ in parsed_lines if k == "line")
     if verbose:
         print(i18n.t('u9.file_translation_summary_repair', source_lang=source_lang, total_keys=total_keys, translation_count=len(jobs)) if repair_target_file else i18n.t('u9.file_translation_summary', source_lang=source_lang, total_keys=total_keys, translation_count=len(jobs)))
 
-    results = {idx: value for idx, (_, value) in held.items()}
+    results.update({idx: value for idx, (_, value) in held.items()})
     failed = set(held)
     failure_reasons = {}
     deferred_systemic_failures = set()
     completed_jobs = 0
     cursor = 0
-
-    def runtime_cfg():
-        cfg = controller.get_runtime_settings() if controller else {}
-        current_provider = cfg.get("provider", provider)
-        current_model = cfg.get("model", model)
-        current_url = cfg.get("url", url)
-        current_preset = cfg.get("preset", preset)
-        current_dual = bool(cfg.get("dual_source", dual_source))
-        current_api_key = cfg.get("api_key", api_key)
-        current_batch = max(1, int(cfg.get("batch_size", batch_size) or batch_size))
-        current_workers = max(1, int(cfg.get("workers", workers) or workers))
-        current_glossary = glossary
-        current_term_meta = term_meta
-        gp = cfg.get("glossary_path")
-        if gp:
-            try:
-                current_glossary = load_glossary(Path(gp))
-                current_term_meta = load_glossary_term_meta(Path(gp))
-            except Exception:
-                current_glossary = glossary
-                current_term_meta = term_meta
-        return {
-            "provider": current_provider, "model": current_model, "url": current_url,
-            "preset": current_preset, "dual_source": current_dual, "api_key": current_api_key,
-            "batch_size": current_batch, "workers": current_workers, "glossary": current_glossary,
-            "term_meta": current_term_meta,
-        }
 
     # v0.7.6: バッチ境界ごとにGUI側の最新設定を読み直す。
     # モデル・URL・プロバイダ・バッチ・並列・プリセット等を翻訳途中でも安全に切り替えられる。
@@ -3040,18 +3053,13 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         for _ in range(cfg["workers"]):
             if cursor >= len(jobs):
                 break
-            b = jobs[cursor:cursor + cfg["batch_size"]]
-            cursor += len(b)
-            for j in b:
-                j["hash"] = translation_cache_key(
-                    cfg["provider"], cfg["model"], cfg["preset"], translation_source_lang, j["value"],
-                    glossary=cfg["glossary"], dual_source=cfg["dual_source"], zh_ref=j.get("zh_ref") or "",
-                    translation_mode="chinese_basis" if chinese_basis else "standard",
-                                  target_lang=target_lang, extra_rules=extra_rules)
-            # 同じファイルでも前のバッチで不良と分かった訳は再送しない。
+            # 実行中の保留は送信直前の設定で判定し、保留行はバッチの枠を使わない。
             pending = []
-            for j in b:
-                if j["hash"] in review_keys:
+            while cursor < len(jobs) and len(pending) < cfg["batch_size"]:
+                j = jobs[cursor]
+                cursor += 1
+                j["hash"] = job_hash(cfg, j["value"], j["zh_ref"])
+                if (j["hash"], cfg["review_context"]) in review_keys:
                     j["manual_review"] = True
                     failed.add(j["line_idx"])
                     results[j["line_idx"]] = j["value"]
@@ -3086,7 +3094,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             _apply_batch_result(b, translated, results, cache, translation_source_lang, failed, target_lang)
             for job in b:
                 if job.get("manual_review"):
-                    review_keys.add(job["hash"])
+                    review_keys.add((job["hash"], cfg["review_context"]))
                 line_idx = job["line_idx"]
                 if line_idx in failed:
                     failure_reasons[line_idx] = err or i18n.t('u9.unusable_llm_translation')
@@ -3134,12 +3142,8 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             if controller:
                 controller.wait_if_paused()
             cfg = runtime_cfg()
-            j["hash"] = translation_cache_key(
-                cfg["provider"], cfg["model"], cfg["preset"], translation_source_lang, j["value"],
-                glossary=cfg["glossary"], dual_source=cfg["dual_source"], zh_ref=j.get("zh_ref") or "",
-                translation_mode="chinese_basis" if chinese_basis else "standard",
-                                  target_lang=target_lang, extra_rules=extra_rules)
-            if j["hash"] in review_keys:
+            j["hash"] = job_hash(cfg, j["value"], j["zh_ref"])
+            if (j["hash"], cfg["review_context"]) in review_keys:
                 j["manual_review"] = True
                 continue
             try:
@@ -3150,7 +3154,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                 restored = restore_text(tr[0], j["tokens"])
                 if _requires_review(j["value"], restored):
                     j["manual_review"] = True
-                    review_keys.add(j["hash"])
+                    review_keys.add((j["hash"], cfg["review_context"]))
                 if not cache_entry_is_valid(j["value"], restored, translation_source_lang, target_lang):
                     cache.pop(j["hash"], None)
                     failure_reasons[j["line_idx"]] = i18n.t('u9.single_retry_unusable')
@@ -3173,17 +3177,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         if kind == "raw": out_lines.append(data); continue
         m = data
         orig = m.group("value")
-        if idx in results:
-            translated = results[idx]
-        elif orig and not looks_untranslatable(orig):
-            zh_ref = key_zh_ref(m.group("key").strip())
-            h = translation_cache_key(provider, model, preset, translation_source_lang, orig,
-                                      glossary=glossary, dual_source=dual_source, zh_ref=zh_ref,
-                                      translation_mode="chinese_basis" if chinese_basis else "standard",
-                                  target_lang=target_lang, extra_rules=extra_rules)
-            translated = cache.get(h, orig)
-        else:
-            translated = orig
+        translated = results.get(idx, orig)
         if normalize_spacing and (not repair_target_file or foreign_in_output(orig, target_lang)):
             translated, removed = normalize_cjk_spacing(translated, target_lang)
             spaces_removed += removed
