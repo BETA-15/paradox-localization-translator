@@ -1,6 +1,8 @@
 """U1 翻訳/キュー（english）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u1.diff_added_rows': 'New rows were added. They were not sent. Check the differences again.',
+    'u1.diff_registry': 'The history index is damaged. After reusing readable translations, {total} rows will be sent. Charges may apply. Starting will back up and rebuild the index.',
     'u1.diff_resend_fee': 'With the current glossary and settings, {repeated} of the {total} lines to be sent will be translated again. You may be charged again for those lines.',
     'u1.diff_settings_changed': 'Settings changed. Start the differential translation again.',
     'u1.no_target_yaml': 'No translated {target_name} YAML files are available.',

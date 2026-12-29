@@ -301,6 +301,8 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     assert new.pop("review.blocked") == '行の対応が不明か、確認中に内容が変わりました。保存を保留しました。原文と既存訳を確認してください。'
     assert new.pop("review.ask") == '原文 · {source}\n旧訳 · {old}\nMod · {installed}\n新訳 · {new}\n\nこの案を採用しますか？ 全件を個別に採用するとファイルを更新します。'
     assert new.pop("u9.output_preserved") == "{path} は変更していません。成功した {saved} 行はキャッシュに保存し、{failed} 行は翻訳に失敗しました。"
+    assert new.pop("u1.diff_added_rows") == '新しく増えた行があります。今回は送信していません。もう一度差分を確認してください。'
+    assert new.pop("u1.diff_registry") == '履歴の一覧が壊れています。読める訳を使い、{total}行を送信します。利用料金がかかる場合があります。開始時に元の一覧を別名で残し、作り直します。'
     assert new.pop("u1.diff_resend_fee") == "用語集などの設定により、送信予定の{total}行のうち{repeated}行は訳し直しです。訳し直す行にも利用料金がかかる場合があります。"
     assert new.pop("u1.diff_settings_changed") == "設定が変わりました。差分翻訳をもう一度開始してください。"
     assert new.pop("u7.restore_retry") == "保存できませんでした。次回起動時にもう一度復元を確認します。"

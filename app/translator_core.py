@@ -35,6 +35,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
+from contextlib import contextmanager
+from contextvars import ContextVar
+from collections import Counter
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -307,6 +310,7 @@ class TranslationController:
     checkpoint_callback: Optional[Callable[[dict], None]] = None
     runtime_settings: dict = field(default_factory=dict)
     confirmed_dictionaries: dict = field(default_factory=dict, repr=False)
+    approved_sources: dict = field(default_factory=dict, repr=False)
     settings_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def pause(self):
@@ -899,6 +903,49 @@ def save_glossary(path: Path, glossary: dict, *, preserve_raw: bool = True, rena
         save_json(path, payload)
 
 
+# Scope the read-only view to one worker, including manifest generation and QA.
+_source_view = ContextVar("source_view", default=None)
+
+
+@contextmanager
+def approved_source(snapshot):
+    token = _source_view.set(snapshot)
+    try:
+        yield
+    finally:
+        _source_view.reset(token)
+
+
+class ApprovedSource:
+    def __init__(self, root, exclude=None, sparse=None, watch=None):
+        self.watch = watch
+        self.root = Path(root)
+        self.exclude = exclude
+        self.files = ({sparse[1]: sparse[2].encode("utf-8")} if sparse else
+                      {p: p.read_bytes() for p in gather_yml_files(self.root, exclude)})
+        self.jobs = set()
+        self.qa_rows = set()
+
+    def has_new_rows(self):
+        # Sparse inputs are generated from the original mod directory.
+        if self.watch is not None:
+            return self.watch.has_new_rows()
+        for path in gather_yml_files(self.root, self.exclude):
+            try:
+                current = path.read_bytes()
+                previous = self.files.get(path, b"")
+                if current == previous:
+                    continue
+                def keys(data):
+                    lines = localization_lines(decode_text_bytes(data)[0])
+                    return Counter(r.group("key").strip() for line in lines if (r := parse_line(line)))
+                if keys(current) - keys(previous):
+                    return True
+            except (OSError, UnicodeError):
+                continue
+        return False
+
+
 def read_localization_text_with_encoding(path: Path) -> tuple[str, str]:
     """Read a Paradox localization file with BOM-aware encoding detection.
 
@@ -908,6 +955,9 @@ def read_localization_text_with_encoding(path: Path) -> tuple[str, str]:
     """
     path = Path(path)
     try:
+        view = _source_view.get()
+        if view is not None and path in view.files:
+            return decode_text_bytes(view.files[path])
         return decode_text_bytes(path.read_bytes())
     except UnicodeDecodeError as exc:
         raise UnicodeDecodeError(
@@ -2820,6 +2870,10 @@ def require_no_review(path):
 
 
 def gather_yml_files(input_path: Path, exclude_lang_dir: Optional[str] = None):
+    view = _source_view.get()
+    if view is not None and input_path == view.root:
+        return [p for p in view.files if p == input_path or not exclude_lang_dir
+                or exclude_lang_dir.lower() not in [part.lower() for part in p.parts]]
     if input_path.is_file():
         return [input_path]
     files = []
@@ -3413,6 +3467,10 @@ def differential_row_counts(source, cache_file, target, *, chinese, provider, mo
                                         translation_mode=mode, target_lang=target, extra_rules=extra_rules)
             if key in planned or (key in cache and cache_entry_is_valid(value, cache[key], original, target)):
                 continue
+            view = _source_view.get()
+            if view is not None:
+                view.jobs.add((path, row.group("key").strip(), key))
+                view.qa_rows.add((path, row.group("key").strip()))
             total += 1
             repeated += key.rsplit(":", 1)[-1] in translated
             queued.add(key)
@@ -3429,7 +3487,9 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                  provider: str = "Ollama", api_key: str = "", chinese_basis: bool = False,
                  normalize_spacing: bool = True, *, extra_rules: str = "", term_meta: Optional[dict] = None,
                  review_keys: Optional[set] = None, previous_keys=None):
-    snapshot = _fingerprint(in_path)
+    view = _source_view.get()
+    snapshot = (hashlib.sha256(view.files[in_path]).hexdigest()
+                if view is not None and in_path in view.files else _fingerprint(in_path))
     if review_keys is None:
         review_keys = set()
     if target_lang in {"english", "simp_chinese"}:
@@ -3510,6 +3570,9 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         if h in cache and _requires_review(value, cache[h]):
             held[idx] = (m.group("key").strip(), value)
             continue
+        view = _source_view.get()
+        if view is not None and (in_path, m.group("key").strip(), h) not in view.jobs:
+            raise ValueError(i18n.t("u1.diff_settings_changed"))
         if h in cache:
             cache.pop(h, None)
         protected, tokens = protect_text(value)
@@ -4483,6 +4546,9 @@ def qa_file_with_auto_repair(target_path: Path, source_path: Path, *,
             if issue.get("severity") != "error" or not issue.get("repairable"):
                 continue
             key = issue.get("key")
+            view = _source_view.get()
+            if view is not None and (source_path, key) not in view.qa_rows:
+                continue
             if key in manual_review_keys:
                 continue
             if key in source_entries and issue.get("type") in {"missing_key", "untranslated", "placeholder", "syntax"}:

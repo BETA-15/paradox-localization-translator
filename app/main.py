@@ -482,6 +482,40 @@ def _confirm_differential(app, message):
         default=1, cancel=1).go() == 0
 
 
+def _merge_resume_queue(current, current_index, saved, workspace_ns):
+    """Preserve queue order. A newer checkpoint can refresh a matching folder."""
+    merged = []
+    positions = {}
+    try:
+        newer = int(saved.get("saved_at_ns") or 0) > workspace_ns
+    except (TypeError, ValueError):
+        newer = False
+    selected = None
+    for incoming, rows, index in ((False, current, current_index),
+                                  (True, saved.get("queue", []), int(saved.get("queue_index") or 0))):
+        for i, row in enumerate(rows):
+            if not isinstance(row, dict):
+                continue
+            path = row.get("input")
+            identity = os.path.normcase(os.path.realpath(path)) if path else (incoming, i)
+            if identity not in positions:
+                positions[identity] = len(merged)
+                merged.append(row)
+            elif incoming and newer:
+                merged[positions[identity]] = row
+            if i == index and (selected is None or newer):
+                selected = positions[identity]
+    return merged, selected if selected is not None else 0
+
+
+def _source_rows_added(controller):
+    sources = getattr(controller, "approved_sources", {})
+    try:
+        return any(source.has_new_rows() for source in sources.values())
+    finally:
+        sources.clear()
+
+
 def _estimate_cache_path(item):
     if item.get("cache"):
         return Path(_remap_legacy_data_path(item["cache"]))
@@ -493,6 +527,53 @@ def _save_sparse_source(sparse):
     path.parent.mkdir(parents=True, exist_ok=True)
     core._replace_translation(path, text=text)
     return work
+
+
+def _registry_snapshot():
+    """Return the usable index and, only if damaged, its original bytes."""
+    try:
+        raw = CACHE_REGISTRY_PATH.read_bytes()
+    except FileNotFoundError:
+        return {}, None
+    try:
+        data = json.loads(core.decode_text_bytes(raw)[0])
+        if isinstance(data, dict) and all(
+            isinstance(rows, list) and all(isinstance(row, dict) and isinstance(row.get("cache"), str)
+                                           and row["cache"] for row in rows)
+            for rows in data.values()
+        ):
+            return data, None
+    except (ValueError, RecursionError):
+        pass
+    recovered = {}
+    for manifest in CACHE_ROOT.rglob(core.SOURCE_MANIFEST_NAME):
+        cache = manifest.parent / core.CACHE_FILE_NAME
+        info = core.load_source_manifest(cache)
+        if not isinstance(info, dict) or not isinstance(info.get("input"), str) or not cache.is_file():
+            continue
+        try:
+            core.load_cache(cache)
+        except ValueError:
+            continue
+        source = info["input"]
+        mode = "chinese" if info.get("language_filter") == "simp_chinese" else "normal"
+        row = dict(cache=str(cache), input=source, mode=mode,
+                   target_lang=info.get("target_lang") or core.DEFAULT_TARGET_LANG)
+        recovered.setdefault(source, []).append(row)
+    return recovered, raw
+
+
+def _repair_registry():
+    registry, damaged = _registry_snapshot()
+    if damaged is None:
+        return
+    path = CACHE_REGISTRY_PATH
+    backup = path.with_name(path.name + ".corrupt_" + uuid.uuid4().hex)
+    with backup.open("xb") as stream:
+        stream.write(damaged)
+    if backup.read_bytes() != damaged or path.read_bytes() != damaged:
+        raise OSError(i18n.t("u5.cache_registry"))
+    core.save_json(path, registry)
 
 
 def _commit_diff_plans(app, queue, plans):
@@ -518,6 +599,7 @@ def _write_diff_plans(app, queue, plans):
         if core.load_cache(plan["current"]) != plan["before"]:
             messagebox.showinfo(APP_NAME, i18n.t("u1.diff_settings_changed"))
             return False
+    _repair_registry()
     for index, plan in plans.items():
         item = plan["item"]
         if plan["sparse"]:
@@ -3140,6 +3222,8 @@ class App(BaseTk):
         self.chinese_progress["value"]=0; self.chinese_progress_var.set(i18n.t("u2.preparing")); self.llm_operation="中国語基準翻訳"
         self.chinese_controller=core.TranslationController(progress_callback=lambda x:self.events.put(("chinese_progress",x)))
         if plans:
+            self.chinese_controller.approved_sources = {
+                app_state.ensure_queue_item_id(self.chinese_queue_items[i]): plan["source"] for i, plan in plans.items()}
             self.chinese_controller.confirmed_dictionaries = {
                 _item_target_lang(plan["item"]): plan["dictionary"] for plan in plans.values()}
         self.chinese_start_btn.config(state="disabled"); self.chinese_pause_btn.config(state="normal", text=i18n.t("u2.pause")); self.chinese_stop_btn.config(state="normal")
@@ -3167,8 +3251,9 @@ class App(BaseTk):
                     cache=Path(item.get("cache", "")) if item.get("cache") else self._new_cache_path(inp)
                     item["output"]=str(out); item["cache"]=str(cache)
                     live_item["output"]=str(out); live_item["cache"]=str(cache)
-                    result=core.run_chinese_basis_translation(inp,out,target_lang=_item_target_lang(item),model=settings["model"],url=settings["url"],workers=settings["workers"],batch_size=settings["batch"],cache_path=cache,controller=self.chinese_controller,glossary_path=None if plans else _queue_glossary(self.events, "chinese_log", self.chinese_controller.get_runtime_settings().get("glossary_path", settings["glossary"]), _item_target_lang(item)),preset=settings["preset"],auto_qa=settings["autoqa"],provider=settings["provider"],api_key=settings["api_key"],qa_backup_root=BACKUP_ROOT/"QA自動修復",normalize_spacing=settings["normalize_spacing"],extra_rules=core.combine_extra_rules(settings["extra_rules"],item.get("extra_rules", "")),
-                        review_keys=review_keys)
+                    with core.approved_source(getattr(self.chinese_controller, "approved_sources", {}).get(item_id)):
+                        result=core.run_chinese_basis_translation(inp,out,target_lang=_item_target_lang(item),model=settings["model"],url=settings["url"],workers=settings["workers"],batch_size=settings["batch"],cache_path=cache,controller=self.chinese_controller,glossary_path=None if plans else _queue_glossary(self.events, "chinese_log", self.chinese_controller.get_runtime_settings().get("glossary_path", settings["glossary"]), _item_target_lang(item)),preset=settings["preset"],auto_qa=settings["autoqa"],provider=settings["provider"],api_key=settings["api_key"],qa_backup_root=BACKUP_ROOT/"QA自動修復",normalize_spacing=settings["normalize_spacing"],extra_rules=core.combine_extra_rules(settings["extra_rules"],item.get("extra_rules", "")),
+                            review_keys=review_keys)
                     self.events.put(("chinese_log", i18n.t("u2.spaces_removed", count=result.get('spaces_removed',0))))
                     qa_errors += int(result.get("qa_errors",0) or 0)
                     qa_warnings += int(result.get("qa_warnings",0) or 0)
@@ -3210,7 +3295,7 @@ class App(BaseTk):
                         final_status = status_value("done")
                     live_item["status"]=final_status
                     self.events.put(("chinese_queue_status",(item_id,final_status)))
-                self.events.put(("chinese_done",{"interrupted":self.chinese_controller.stop_event.is_set(),"processed_files":completed,"failed":total_failed,"skipped":total_skipped,"jobs":0,"output":str(out_root),"queue_total":total,"qa_errors":qa_errors,"qa_warnings":qa_warnings,"qa_notices":qa_notices,"qa_repaired":qa_repaired,"qa_reports":qa_reports,"qa_backups":qa_backups}))
+                self.events.put(("chinese_done",{"new_source_rows":_source_rows_added(self.chinese_controller), "interrupted":self.chinese_controller.stop_event.is_set(),"processed_files":completed,"failed":total_failed,"skipped":total_skipped,"jobs":0,"output":str(out_root),"queue_total":total,"qa_errors":qa_errors,"qa_warnings":qa_warnings,"qa_notices":qa_notices,"qa_repaired":qa_repaired,"qa_reports":qa_reports,"qa_backups":qa_backups}))
             except Exception as exc:
                 if live_item is not None and live_item.get("status") == status_value("translating"):
                     live_item["status"] = status_value("unresolved_error")
@@ -9557,7 +9642,7 @@ class App(BaseTk):
 
     def _load_cache_registry(self) -> dict:
         # Estimates must not quarantine or rewrite a damaged registry.
-        return core.load_cache(CACHE_REGISTRY_PATH)
+        return _registry_snapshot()[0]
 
     def _save_cache_registry(self, data: dict):
         core.save_json(CACHE_REGISTRY_PATH, data)
@@ -9571,12 +9656,8 @@ class App(BaseTk):
         if not cache.exists() or not (cache.parent / core.SOURCE_MANIFEST_NAME).exists():
             return
         sid = self._source_id(Path(item["input"]))
-        try:
-            reg = self._load_cache_registry()
-        except ValueError:
-            reg = load_persistent_json(CACHE_REGISTRY_PATH, {}, i18n.t('u5.cache_registry'))
-            if not isinstance(reg, dict):
-                reg = {}
+        _repair_registry()
+        reg = self._load_cache_registry()
         rows = [r for r in reg.get(sid, []) if Path(r.get("cache", "")).exists()]
         rows = [r for r in rows if r.get("cache") != str(cache)]
         row = {"cache": str(cache), "input": item["input"], "output": item.get("output", ""),
@@ -9589,10 +9670,10 @@ class App(BaseTk):
         self._save_cache_registry(reg)
 
     def _find_previous_cache(self, p: Path, exclude: Path | None = None, mode: str = "normal",
-                             target_lang: str = core.DEFAULT_TARGET_LANG) -> Path | None:
+                             target_lang: str = core.DEFAULT_TARGET_LANG, registry=None) -> Path | None:
         sid = self._source_id(p)
         candidates = []
-        reg = self._load_cache_registry()
+        reg = self._load_cache_registry() if registry is None else registry
         for row in reg.get(sid, []):
             row_mode = row.get("mode")
             if mode == "chinese" and row_mode != "chinese":
@@ -9626,7 +9707,7 @@ class App(BaseTk):
             for mf in CACHE_ROOT.glob(f"*/{core.SOURCE_MANIFEST_NAME}"):
                 try:
                     manifest = core.load_json(mf, {})
-                    language_matches = (target_lang == core.DEFAULT_TARGET_LANG or manifest.get("target_lang") == target_lang)
+                    language_matches = (manifest.get("target_lang", core.DEFAULT_TARGET_LANG) == target_lang)
                     mode_matches = (manifest.get("language_filter") == "simp_chinese" if mode == "chinese"
                                     else not manifest.get("language_filter"))
                     if manifest.get("input") == sid and mode_matches and language_matches:
@@ -9642,7 +9723,13 @@ class App(BaseTk):
             return None
         # manifestの更新時刻を優先。
         unique = {str(c.resolve()): c for c in candidates}
-        return max(unique.values(), key=lambda c: (c.parent / core.SOURCE_MANIFEST_NAME).stat().st_mtime)
+        for candidate in sorted(unique.values(), key=lambda c: (c.parent / core.SOURCE_MANIFEST_NAME).stat().st_mtime, reverse=True):
+            try:
+                core.load_cache(candidate)
+            except ValueError:
+                continue
+            return candidate
+        return None
 
     def _new_cache_path(self, p: Path) -> Path:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -9754,7 +9841,7 @@ class App(BaseTk):
             "other_unavailable_count": len(other_unavailable),
         }
 
-    def _prepare_differential_cache(self, item: dict, silent: bool = True, mode: str = "normal", repair_enabled=None) -> dict | None:
+    def _prepare_differential_cache(self, item: dict, silent: bool = True, mode: str = "normal", repair_enabled=None, registry=None) -> dict | None:
         p = Path(item["input"])
         output_root = Path(item.get("output", ""))
         current_cache = _estimate_cache_path(item)
@@ -9771,9 +9858,10 @@ class App(BaseTk):
         target_lang = _overwrite_target_lang(self, item)
         if mode == "normal":
             current_cache = _cache_for_target(current_cache, target_lang, create=False)
-        previous = (self._find_previous_cache(p, exclude=current_cache, mode=mode)
-                    if target_lang == core.DEFAULT_TARGET_LANG else
-                    self._find_previous_cache(p, exclude=current_cache, mode=mode, target_lang=target_lang))
+        lookup = {"registry": registry} if registry is not None else {}
+        if target_lang != core.DEFAULT_TARGET_LANG:
+            lookup["target_lang"] = target_lang
+        previous = self._find_previous_cache(p, exclude=current_cache, mode=mode, **lookup)
         old_manifest = core.load_source_manifest(previous) if previous else {}
         try:
             if mode == "chinese":
@@ -10348,9 +10436,10 @@ class App(BaseTk):
             unavailable=[]; notices=[]; prepared={}; completed={}
             total = repeated = 0
             dictionaries = {}
+            registry, damaged = _registry_snapshot()
             for pos,(idx,original) in enumerate(entries,1):
                 item = dict(original)
-                sparse = None
+                sparse = watch = None
                 target_lang = _overwrite_target_lang(self, item)
                 source_language = 'simp_chinese' if mode == 'chinese' or target_lang == 'english' else 'english'
                 self.events.put(('differential_prepare_progress',(mode,pos,len(entries),item.get('mod_name') or Path(item.get('input','')).name)))
@@ -10358,15 +10447,19 @@ class App(BaseTk):
                 if problem:
                     name = item.get('mod_name') or Path(item.get('input','')).name
                     unavailable.append(f"{name}: {problem}"); continue
-                diff=self._prepare_differential_cache(item,silent=True,mode=mode,repair_enabled=repair_enabled)
+                diff=self._prepare_differential_cache(item,silent=True,mode=mode,repair_enabled=repair_enabled,registry=registry)
                 if diff is None:
                     unavailable.append(item.get('source_error') or item.get('mod_name') or Path(item.get('input','')).name); continue
                 if target_lang != core.DEFAULT_TARGET_LANG:
                     missing_keys = diff.get('missing', {}).get('selected_keys', [])
                     if missing_keys:
                         loc, mod_root = self._infer_mod_target_for_item(item)
-                        sparse = self._write_missing_source_subset(Path(loc), source_language, missing_keys,
-                                                                   item.get('mod_name') or Path(mod_root).name, preview=True) if loc and mod_root else None
+                        if loc and mod_root:
+                            watch = core.ApprovedSource(loc, target_lang)
+                            with core.approved_source(watch):
+                                sparse = self._write_missing_source_subset(
+                                    Path(loc), source_language, missing_keys,
+                                    item.get('mod_name') or Path(mod_root).name, preview=True)
                         if not sparse:
                             unavailable.append(item.get('mod_name') or Path(item.get('input','')).name); continue
                         item['mod_localization'] = str(loc)
@@ -10397,20 +10490,23 @@ class App(BaseTk):
                         dictionaries[target_lang] = core._translation_dictionary(path, target_lang, resolved=True)
                     dictionary = dictionaries[target_lang]
                     config = dict(settings, extra_rules=core.combine_extra_rules(settings["extra_rules"], item.get("extra_rules", "")))
-                    rows, previous = core.differential_row_counts(
-                        item["input"], current, target_lang, chinese=mode == "chinese",
-                        cache=merged, dictionary=dictionary, sparse=sparse, **config)
+                    exclude = None if repair_enabled or mode == "chinese" else target_lang
+                    source = core.ApprovedSource(item["input"], exclude, sparse, watch)
+                    with core.approved_source(source):
+                        rows, previous = core.differential_row_counts(
+                            item["input"], current, target_lang, chinese=mode == "chinese",
+                            cache=merged, dictionary=dictionary, **config)
                     total += rows
                     repeated += previous
                     item['status']=status_value("waiting")
-                    prepared[idx] = dict(original=original, options=options, item=item, current=current,
+                    prepared[idx] = dict(original=original, options=options, item=item, current=current, source=source,
                         before=before, cache=merged, dictionary=dictionary, sparse=sparse,
                         chinese=mode == "chinese", report=dict(previous_cache=item.get("previous_cache", ""),
                         current_input=original["input"], detected_at=datetime.now().isoformat(timespec="seconds"), diff=diff))
                 if not changed_total:
                     completed[idx] = (original, item["status"])
             self.events.put(('differential_prepare_done',(mode,prepared,unavailable,notices,
-                dict(settings, completed=completed),total,repeated)))
+                dict(settings, completed=completed, damaged_registry=damaged is not None),total,repeated)))
         def work():
             try:
                 prepare_work()
@@ -10425,6 +10521,7 @@ class App(BaseTk):
         self.differential_prepare_thread=None
         self._differential_prepare_mode=None
         settings = dict(settings)
+        damaged_registry = settings.pop("damaged_registry", False)
         entries = self.chinese_queue_items if mode == "chinese" else self.queue_items
         for idx, (original, status) in settings.pop("completed", {}).items():
             if idx < len(entries) and entries[idx] == original:
@@ -10447,6 +10544,8 @@ class App(BaseTk):
             if mode != "chinese":
                 _, warnings = _target_language_problems([self.queue_items[i] for i in prepared_indices],
                                                          True, settings["preset"])
+            if damaged_registry:
+                warnings.append(i18n.t("u1.diff_registry", total=total))
             if repeated:
                 warnings.append(i18n.t("u1.diff_resend_fee", total=total, repeated=repeated))
             if warnings and not _confirm_differential(
@@ -10513,6 +10612,10 @@ class App(BaseTk):
         self.llm_operation = i18n.t('u1.translation')
         self.controller=core.TranslationController(progress_callback=lambda x:self.events.put(("progress",x)), checkpoint_callback=self._checkpoint)
         if plans:
+            self.controller.approved_items = {
+                app_state.ensure_queue_item_id(self.queue_items[i]): dict(self.queue_items[i]) for i in plans}
+            self.controller.approved_sources = {
+                app_state.ensure_queue_item_id(self.queue_items[i]): plan["source"] for i, plan in plans.items()}
             self.controller.confirmed_dictionaries = {
                 _item_target_lang(plan["item"]): plan["dictionary"] for plan in plans.values()}
         self.controller.update_runtime_settings(
@@ -10566,24 +10669,26 @@ class App(BaseTk):
             phase = i18n.t("u1.queue_retry", mod=item_label(item), pos=pos+1, total=total) if retry_pass else i18n.t("u1.queue_start", mod=item_label(item), pos=pos+1, total=total)
             self.events.put(("normal_log", phase))
             self._checkpoint({"queue_index":i,"queue_item_id":item_id,"retry_pass":retry_pass})
-            target_lang=_item_target_lang(item)
-            cache_file=_cache_for_target(self._ensure_item_cache(item), target_lang)
+            job = getattr(self.controller, "approved_items", {}).get(item_id, item)
+            target_lang=_item_target_lang(job)
+            cache_file=_cache_for_target(self._ensure_item_cache(job), target_lang)
             st=getattr(self,"translation_start_settings",{})
             glossary_path = (None if getattr(self.controller, "confirmed_dictionaries", None) else
                              _queue_glossary(self.events, "normal_log", st.get("glossary"), target_lang))
-            result=core.run_translation(
-                item["input"], item["output"], model=st.get("model", ""), url=st.get("url", ""),
-                workers=max(1,int(st.get("workers",1) or 1)), batch_size=max(1,int(st.get("batch",40) or 40)), cache_path=cache_file,
-                resume=True, verbose=True, include_target_files=bool(st.get("repair",True)), controller=self.controller,
-                glossary_path=glossary_path,
-                preset=st.get("preset","CK3"),
-                dual_source=False, auto_qa=bool(st.get("autoqa",True)),
-                provider=st.get("provider","Ollama"), api_key=st.get("api_key", ""),
-                qa_backup_root=BACKUP_ROOT/"QA自動修復", target_lang=target_lang,
-                normalize_spacing=bool(st.get("normalize_spacing", True)),
-                extra_rules=core.combine_extra_rules(st.get("extra_rules", ""),item.get("extra_rules", "")),
-                review_keys=review_keys)
-            self._register_cache_job(item)
+            with core.approved_source(getattr(self.controller, "approved_sources", {}).get(item_id)):
+                result=core.run_translation(
+                    job["input"], job["output"], model=st.get("model", ""), url=st.get("url", ""),
+                    workers=max(1,int(st.get("workers",1) or 1)), batch_size=max(1,int(st.get("batch",40) or 40)), cache_path=cache_file,
+                    resume=True, verbose=True, include_target_files=bool(st.get("repair",True)), controller=self.controller,
+                    glossary_path=glossary_path,
+                    preset=st.get("preset","CK3"),
+                    dual_source=False, auto_qa=bool(st.get("autoqa",True)),
+                    provider=st.get("provider","Ollama"), api_key=st.get("api_key", ""),
+                    qa_backup_root=BACKUP_ROOT/"QA自動修復", target_lang=target_lang,
+                    normalize_spacing=bool(st.get("normalize_spacing", True)),
+                    extra_rules=core.combine_extra_rules(st.get("extra_rules", ""),job.get("extra_rules", "")),
+                    review_keys=review_keys)
+            self._register_cache_job(job)
             skipped=int(result.get("skipped",0) or 0)
             failed=int(result.get("failed",0) or 0)
             warnings=int(result.get("warnings",0) or 0)
@@ -10747,6 +10852,7 @@ class App(BaseTk):
                 record_error(i18n.t('u1.report_save'),report_exc)
                 queue_report_path=Path("")
             self.events.put(("done", {
+                "new_source_rows": _source_rows_added(self.controller),
                 "interrupted": interrupted,
                 "processed_items": len(completed_ids),
                 "selected_total": len(active),
@@ -11365,7 +11471,7 @@ class App(BaseTk):
         backward compatibility) and resume_state.json serve as fallback sources that may
         prompt to restore the normal queue when workspace_state.json cannot be read or
         when a newer valid candidate remains after a crash. Applying this fallback
-        replaces the normal queue, queue index, and settings (not settings alone), and
+        merges the normal queue and restores settings, and
         progress is not guaranteed lossless if stopped before write or if cache is missing.
         """
         data={
@@ -11426,8 +11532,8 @@ class App(BaseTk):
         Normal launches auto-restore from workspace_state.json. This fallback path may
         prompt for normal-queue restoration when workspace_state.json is unreadable or
         when a newer valid candidate (such as a worker checkpoint saved after the last
-        workspace autosave) remains after a crash. Restoring from this snapshot replaces
-        the normal queue, queue index, and settings, and lossless recovery is not guaranteed
+        workspace autosave) remains after a crash. Restoring merges the queues and
+        restores settings. Lossless recovery is not guaranteed
         if a stop occurs before persistence or if the translation cache is missing.
         """
         workspace_ns=self._workspace_saved_at_ns()
@@ -11478,8 +11584,9 @@ class App(BaseTk):
             data,_=self._load_resume_candidate()
         if not data:
             messagebox.showinfo(APP_NAME,i18n.t('u7.no_saved_work')); return
-        self.queue_items=data.get("queue",[])
-        self.current_queue_index=max(0,int(data.get("queue_index",0) or 0))
+        self.queue_items, self.current_queue_index = _merge_resume_queue(
+            getattr(self, "queue_items", []), getattr(self, "current_queue_index", -1),
+            data, App._workspace_saved_at_ns(self))
         s=data.get("settings",{})
         self.provider_var.set(s.get("provider",self.provider_var.get())); self.url_var.set(s.get("url",self.url_var.get())); self.model_var.set(s.get("model",self.model_var.get())); self.preset_var.set(s.get("preset",self.preset_var.get()))
         self._last_valid_url = _initial_valid_endpoint_url(self.url_var.get(), self.provider_var.get())
@@ -13853,6 +13960,8 @@ class App(BaseTk):
                         self._set_llm_idle(i18n.t('p0.llm_idle'),i18n.t('p0.chinese_based_translation_completed'))
                         source_notice=self._source_gap_notice_for_items(self.chinese_queue_items)
                         msg=i18n.t('p0.chinese_based_translation_completed_auto', qa_e=qa_e, qa_w=qa_w, qa_n=qa_n, qa_r=qa_r)
+                        if payload.get("new_source_rows"):
+                            msg += "\n\n" + i18n.t("u1.diff_added_rows")
                         if source_notice:
                             msg += "\n\n" + source_notice
                         if not self._closing: messagebox.showinfo(APP_NAME,msg)
@@ -14127,6 +14236,8 @@ class App(BaseTk):
                             msg += i18n.t('p0.unattended_run_report', queue_report=info.get('queue_report'))
                         if unresolved:
                             msg += i18n.t('p0.unresolved_items_remain_in_the')
+                        if info.get("new_source_rows"):
+                            msg += "\n\n" + i18n.t("u1.diff_added_rows")
                         if source_notice:
                             msg += "\n\n" + source_notice
                         if not self._closing: messagebox.showinfo(APP_NAME,msg)

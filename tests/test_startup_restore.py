@@ -444,6 +444,69 @@ def test_invalid_registry_is_not_moved_during_estimate(startup, tmp_path, monkey
     registry.write_bytes(b"{")
     monkeypatch.setattr(main, "CACHE_REGISTRY_PATH", registry)
     monkeypatch.setattr(main, "record_error", MagicMock())
-    with pytest.raises(ValueError):
-        app._find_previous_cache(tmp_path)
+    assert app._find_previous_cache(tmp_path) is None
     assert registry.read_bytes() == b"{"
+
+
+@pytest.mark.parametrize("newer_fallback", [False, True])
+def test_restore_unions_folders_preferring_latest_state(startup, tmp_path, monkeypatch, newer_fallback):
+    app, advance = startup
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *a: True)
+    advance(550)
+    def entry(name, status):
+        return dict(input=str(tmp_path / name), mod_name=name, status=status, output=str(tmp_path / "out"))
+    app.queue_items = [entry("first", "new"), entry("both", "current"), entry("last", "new")]
+    app._save_workspace_state()
+    old = entry("both", "fallback")
+    old["input"] += "/."
+    assert app.restore_session(dict(queue=[old, entry("older", "old")],
+                                    saved_at_ns=app._workspace_saved_at_ns() + (1 if newer_fallback else -1)))
+    restored = main.core.load_json(main.WORKSPACE_STATE_PATH, {})["normal_translation"]["queue"]
+    assert [row["mod_name"] for row in restored] == ["first", "both", "last", "older"]
+    assert restored[1]["status"] == ("fallback" if newer_fallback else "current")
+
+
+@pytest.mark.parametrize("chinese", [True, False])
+def test_approved_sources_ignore_changed_and_added_files(startup, tmp_path, monkeypatch, chinese):
+    app, advance = startup
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *a: True)
+    advance(550)
+    src = "simp_chinese" if chinese else "english"
+    folder = tmp_path / "source"
+    folder.mkdir()
+    path = folder / f"sea_l_{src}.yml"
+    path.write_text(f'l_{src}:\n k:0 "Approved only"\n')
+    item = dict(input=str(folder), output=str(tmp_path / "out"), cache=str(tmp_path / "cache.json"),
+                target_lang="japanese")
+    app._prepare_differential_cache = MagicMock(return_value={"counts": {"added": 1}})
+    app.chinese_progress_var = Var()
+    app.glossary_path_var.set("")
+    app._start_differential_prepare([(0, item)], "chinese" if chinese else "normal")
+    args = dict(app.events.queue)["differential_prepare_done"]
+    assert args[-2:] == (1, 0)
+    path.write_text(f'l_{src}:\n k:0 "Changed"\n extra:0 "New row"\n')
+    (folder / f"extra_l_{src}.yml").write_bytes(path.read_bytes())
+    snapshot = args[1][0]["source"]
+    with main.core.approved_source(snapshot):
+        assert main.core.gather_yml_files(folder) == [path]
+        assert main.core.parse_localization_file(path)[1] == {"k": "Approved only"}
+    assert snapshot.has_new_rows()
+
+
+@pytest.mark.parametrize("raw", [b"{", b"[]", b'{"broken":42}'])
+def test_registry_is_rebuilt_only_after_start(startup, tmp_path, monkeypatch, raw):
+    app, _ = startup
+    registry = tmp_path / "cache_registry.json"
+    monkeypatch.setattr(main, "CACHE_REGISTRY_PATH", registry)
+    monkeypatch.setattr(main, "CACHE_ROOT", tmp_path)
+    cache = tmp_path / "history" / main.core.CACHE_FILE_NAME
+    main.core.save_cache(cache, {"ok": "手直し"})
+    main.core.save_source_manifest(cache, {"input": str(tmp_path.resolve()), "files": {},
+                                          "language_filter": "simp_chinese"})
+    registry.write_bytes(raw)
+    assert app._find_previous_cache(tmp_path, mode="chinese") == cache
+    assert registry.read_bytes() == raw and not list(tmp_path.glob("cache_registry.json.*"))
+    main._repair_registry()
+    assert main.core.load_cache(cache) == {"ok": "手直し"}
+    assert main.core.load_json(registry, {})[str(tmp_path.resolve())][0]["cache"] == str(cache)
+    assert [p.read_bytes() for p in tmp_path.glob("cache_registry.json.*")] == [raw]

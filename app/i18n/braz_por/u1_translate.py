@@ -1,6 +1,8 @@
 """U1 翻訳/キュー（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u1.diff_added_rows': 'Novas linhas foram adicionadas e não foram enviadas. Verifique as diferenças novamente.',
+    'u1.diff_registry': 'O índice do histórico está danificado. Após reutilizar as traduções legíveis, serão enviadas {total} linhas. Pode haver cobranças. Ao iniciar, o índice será copiado e reconstruído.',
     'u1.diff_resend_fee': 'Com o glossário e as configurações atuais, {repeated} das {total} linhas a enviar serão traduzidas novamente. Essas linhas poderão ser cobradas de novo.',
     'u1.diff_settings_changed': 'As configurações mudaram. Inicie novamente a tradução das diferenças.',
     'u1.no_target_yaml': 'Não há arquivos YAML já traduzidos para {target_name}.',

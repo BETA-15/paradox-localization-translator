@@ -1,6 +1,8 @@
 """U1 翻訳/キュー（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u1.diff_added_rows': 'Dodano nowe wiersze. Nie zostały wysłane. Ponownie sprawdź różnice.',
+    'u1.diff_registry': 'Indeks historii jest uszkodzony. Po wykorzystaniu czytelnych tłumaczeń do wysłania pozostanie {total} wierszy. Mogą obowiązywać opłaty. Po rozpoczęciu indeks zostanie skopiowany i odbudowany.',
     'u1.diff_resend_fee': 'Przy obecnym glosariuszu i ustawieniach liczba wierszy do wysłania wynosi {total}, w tym do ponownego tłumaczenia {repeated}. Za ponowne tłumaczenie może zostać naliczona dodatkowa opłata.',
     'u1.diff_settings_changed': 'Ustawienia się zmieniły. Ponownie uruchom tłumaczenie różnic.',
     'u1.no_target_yaml': 'Brak przetłumaczonych plików YAML w języku {target_name}.',

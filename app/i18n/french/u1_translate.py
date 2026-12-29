@@ -1,6 +1,8 @@
 """Traduction française — traduction et file d’attente."""
 
 STRINGS = {
+    'u1.diff_added_rows': 'De nouvelles lignes ont été ajoutées. Elles n’ont pas été envoyées. Revérifiez les différences.',
+    'u1.diff_registry': 'L’index de l’historique est endommagé. Après réutilisation des traductions lisibles, {total} lignes seront envoyées. Des frais sont possibles. Au démarrage, l’index sera sauvegardé et reconstruit.',
     'u1.diff_resend_fee': 'Avec le glossaire et les paramètres actuels, {repeated} des {total} lignes à envoyer seront retraduites. Ces lignes pourront vous être facturées à nouveau.',
     'u1.diff_settings_changed': 'Les paramètres ont changé. Relancez la traduction des différences.',
     'u1.no_target_yaml': 'Aucun fichier YAML traduit en {target_name} n’est disponible.',
