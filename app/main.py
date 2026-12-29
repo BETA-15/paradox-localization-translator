@@ -2979,6 +2979,8 @@ class App(BaseTk):
             try:
                 total=len(snapshot); completed=0; qa_errors=0; qa_warnings=0; qa_notices=0; qa_repaired=0
                 qa_reports=[]; qa_backups=[]
+                total_failed = total_skipped = 0
+                live_item = None
                 for pos,(item_id,item) in enumerate(snapshot):
                     if self.chinese_controller.stop_event.is_set(): break
                     live_item=app_state.queue_item_by_id(self.chinese_queue_items,item_id)
@@ -3004,6 +3006,16 @@ class App(BaseTk):
                     if result.get("interrupted"):
                         live_item["status"]=status_value("interrupted")
                         self.events.put(("chinese_queue_status",(item_id,status_value("interrupted")))); break
+                    failed = int(result.get("failed") or 0)
+                    skipped = int(result.get("skipped") or 0)
+                    if failed or skipped:
+                        total_failed += failed
+                        total_skipped += skipped
+                        live_item["status"] = status_value("unresolved_error")
+                        self.events.put(("chinese_queue_status", (item_id, live_item["status"])))
+                        self.events.put(("chinese_log", i18n.t("u9.completed_with_warnings",
+                            skipped_file_count=skipped, failed_count=failed)))
+                        continue
                     completed += 1
                     if live_item.get("diff_mode"):
                         lang_done = self._differential_language_completion(live_item, "simp_chinese")
@@ -3019,8 +3031,12 @@ class App(BaseTk):
                         final_status = status_value("done")
                     live_item["status"]=final_status
                     self.events.put(("chinese_queue_status",(item_id,final_status)))
-                self.events.put(("chinese_done",{"interrupted":self.chinese_controller.stop_event.is_set(),"processed_files":completed,"jobs":0,"output":str(out_root),"queue_total":total,"qa_errors":qa_errors,"qa_warnings":qa_warnings,"qa_notices":qa_notices,"qa_repaired":qa_repaired,"qa_reports":qa_reports,"qa_backups":qa_backups}))
-            except Exception as exc: self.events.put(("chinese_error",str(exc)))
+                self.events.put(("chinese_done",{"interrupted":self.chinese_controller.stop_event.is_set(),"processed_files":completed,"failed":total_failed,"skipped":total_skipped,"jobs":0,"output":str(out_root),"queue_total":total,"qa_errors":qa_errors,"qa_warnings":qa_warnings,"qa_notices":qa_notices,"qa_repaired":qa_repaired,"qa_reports":qa_reports,"qa_backups":qa_backups}))
+            except Exception as exc:
+                if live_item is not None and live_item.get("status") == status_value("translating"):
+                    live_item["status"] = status_value("unresolved_error")
+                    self.events.put(("chinese_queue_status", (item_id, live_item["status"])))
+                self.events.put(("chinese_error", str(exc)))
         self.chinese_worker=threading.Thread(target=worker,daemon=True); self.chinese_worker.start()
         self._refresh_operation_states()
 
@@ -13258,6 +13274,8 @@ class App(BaseTk):
                         done,total=payload.get("done",0),max(1,payload.get("total",1)); self.chinese_progress["value"]=done/total*100
                         self.chinese_progress_var.set(i18n.t('p0.queue_file_lines', value=self.chinese_queue_index+1, count=len(self.chinese_queue_items), file_no=payload.get('file_no',0), file_total=payload.get('file_total',0), done=done, total=total))
                         self._append_chinese_log(i18n.t('p0.translating_lines', name=Path(payload.get('file','')).name, done=done, total=total))
+                    elif payload.get("kind")=="file_error":
+                        self._append_chinese_log(f"{payload.get('file', '')} {payload.get('message', '')}")
                     elif payload.get("kind")=="file_preserved":
                         self._append_chinese_log(payload["message"])
                     elif payload.get("kind")=="file_done":
@@ -13268,6 +13286,15 @@ class App(BaseTk):
                     if payload.get("interrupted"):
                         self.chinese_progress_var.set(i18n.t('p0.stopped_cache_saved'))
                         self._set_llm_idle(i18n.t('p0.llm_idle'),i18n.t('p0.chinese_based_translation_stopped'))
+                    elif payload.get("failed") or payload.get("skipped"):
+                        msg = i18n.t("u9.completed_with_warnings",
+                                     skipped_file_count=payload.get("skipped", 0),
+                                     failed_count=payload.get("failed", 0))
+                        self.chinese_progress_var.set(msg)
+                        self._append_chinese_log(msg)
+                        self._set_llm_idle(i18n.t("p0.llm_idle"), msg)
+                        if not self._closing:
+                            messagebox.showwarning(APP_NAME, msg)
                     else:
                         self.chinese_progress["value"]=100
                         qa_e=payload.get('qa_errors',0); qa_w=payload.get('qa_warnings',0); qa_n=payload.get('qa_notices',0); qa_r=payload.get('qa_repaired',0)

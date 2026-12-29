@@ -2864,7 +2864,7 @@ def _apply_batch_result(batch, translated_list, results, cache, source_lang, fai
             failed.discard(j["line_idx"])
 
 
-def _source_problem(lines):
+def _source_problem_key(lines):
     malformed = False
     for line in lines:
         content = line.partition("#")[0].strip()
@@ -2873,7 +2873,12 @@ def _source_problem(lines):
         if parse_line(line):
             return None
         malformed = True
-    return i18n.t("u9.invalid_source_rows" if malformed else "u9.empty_source")
+    return "u9.invalid_source_rows" if malformed else "u9.empty_source"
+
+
+def _source_problem(lines):
+    key = _source_problem_key(lines)
+    return i18n.t(key) if key else None
 
 
 def process_file(in_path: Path, out_path: Path, url: str, model: str,
@@ -4777,20 +4782,32 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
         base_dir = input_path
         files = gather_yml_files(input_path)
     chinese_files = []
+    skipped = 0
     for f in files:
         try:
-            text = read_localization_text(f)
-            lines = localization_lines(text)
-            if message := _source_problem(lines):
-                print(f"{f}: {message}")
-                if controller:
-                    controller.notify(kind="file_error", file=str(f), message=message, skipped=True)
+            lines = localization_lines(read_localization_text(f))
+        except Exception as exc:
+            # 読めず言語不明のファイルは黙って除外しない。別言語と分かる場合だけ除外する。
+            other_languages = set(KNOWN_SOURCE_LANGS) - {"simp_chinese"}
+            if any(f"_l_{lang}" in f.name.lower() or lang in f.parts for lang in other_languages):
                 continue
-            lang = detect_source_lang(f, lines[:5])
-        except Exception:
-            continue
-        if lang == "simp_chinese":
-            chinese_files.append(f)
+            message = redact_sensitive_obj(str(exc))
+        else:
+            problem = _source_problem_key(lines)
+            if detect_source_lang(f, lines[:5]) != "simp_chinese" and not (
+                    problem and "simp_chinese" in f.parts):
+                continue
+            if not problem:
+                chinese_files.append(f)
+                continue
+            message = i18n.t(problem)
+            if problem == "u9.empty_source":
+                print(f"{f}: {message}")
+                continue
+        skipped += 1
+        print(f"{f}: {message}")
+        if controller:
+            controller.notify(kind="file_error", file=str(f), message=message, skipped=True)
     if not chinese_files:
         raise RuntimeError(i18n.t('u9.no_chinese_yaml'))
 
@@ -4857,10 +4874,10 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     except StopRequested:
         save_cache(cache_file, cache)
         _save_partial_manifest(cache_file, current_manifest, completed_sources)
-        return {"interrupted": True, "processed_files": processed, "jobs": total_jobs, "failed": total_failed, "cache": str(cache_file),
+        return {"interrupted": True, "processed_files": processed, "jobs": total_jobs, "failed": total_failed, "skipped": skipped, "cache": str(cache_file),
         "spaces_removed": spaces_removed,
                 "qa_errors": qa_errors, "qa_warnings": qa_warnings, "qa_notices": qa_notices}
-    if not total_failed:
+    if not total_failed and not skipped:
         save_source_manifest(cache_file, current_manifest)
     else:
         _save_partial_manifest(cache_file, current_manifest, completed_sources)
@@ -4875,7 +4892,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
             "issues":qa_report, "repair_events":qa_repair_events,
         })
     print(i18n.t('u9.chinese_spaces_removed', count=spaces_removed))
-    return {"interrupted": False, "processed_files": processed, "jobs": total_jobs, "failed": total_failed, "cache": str(cache_file), "output": str(output_path),
+    return {"interrupted": False, "processed_files": processed, "jobs": total_jobs, "failed": total_failed, "skipped": skipped, "cache": str(cache_file), "output": str(output_path),
     "spaces_removed": spaces_removed,
             "qa_errors": qa_errors, "qa_warnings": qa_warnings, "qa_notices":qa_notices, "qa_repaired":qa_repaired,
             "qa_report": str(qa_report_path) if auto_qa else "", "qa_backup":str(qa_backup_dir or "")}
