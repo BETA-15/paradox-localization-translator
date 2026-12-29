@@ -1117,6 +1117,11 @@ def _copy_newer_file(src: Path, dst: Path, *, private_log: bool = False) -> bool
         dst.parent.mkdir(parents=True, exist_ok=True)
         if private_log:
             _copy_private_log_file(src, dst)
+        elif dst.is_relative_to(OUTPUT_ROOT) and dst.suffix.lower() in (".yml", ".yaml"):
+            core._replace_translation(dst, backup=src)
+        elif dst.is_relative_to(BACKUP_ROOT / "files") and os.path.lexists(dst):
+            # A newer legacy tree must not mutate an existing recovery record.
+            return False
         else:
             shutil.copy2(src, dst)
         return True

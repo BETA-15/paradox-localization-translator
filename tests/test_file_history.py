@@ -171,3 +171,23 @@ def test_file_list_and_selected_actions(target,monkeypatch):
     assert target.read_bytes()==OLD and len(records())==2
     main.App._selected_file_action(app,"delete")
     assert target.read_bytes()==OLD and len(records())==1
+
+
+@pytest.mark.parametrize("blocked", [True, False])
+def test_migration_of_newer_output_is_reversible(target, tmp_path, monkeypatch, blocked):
+    origin = tmp_path / "legacy" / target.name
+    origin.parent.mkdir()
+    origin.write_bytes(NEW)
+    os.utime(target, (1, 1))
+    monkeypatch.setattr(main, "OUTPUT_ROOT", target.parent)
+    if blocked:
+        def refuse(*args, **kw):
+            raise OSError(errno.ENOSPC, "disk full")
+        monkeypatch.setattr(c, "_backup_qa_repair_target", refuse)
+    copied = main._merge_legacy_tree(origin.parent, target.parent)
+    assert copied == int(not blocked)
+    if not blocked:
+        assert target.read_bytes() == NEW
+        row, = records()
+        c.restore_file_backup(row)
+    assert target.read_bytes() == OLD and origin.read_bytes() == NEW
