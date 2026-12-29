@@ -1396,9 +1396,10 @@ def test_session_fallback_respects_saved_at_ns_and_declining_prevents_reoffer(tm
 
     yes_calls = []
     monkeypatch.setattr(main.messagebox, "askyesno", lambda title, message: yes_calls.append(message) or True)
+    current_model = fallback_state.model_var.get()
     main.App._offer_restore_session(fallback_state)
     assert len(yes_calls) == 1
-    assert fallback_state.model_var.get() == "from-fallback"
+    assert fallback_state.model_var.get() == current_model
     assert fallback_state.queue_items[0]["status"] == main.status_value("interrupted_resumable")
     main.App._offer_restore_session(fallback_state)
     assert len(yes_calls) == 1
@@ -1948,7 +1949,8 @@ def test_r1344_restore_reloads_glossary(tmp_path, monkeypatch):
     state.progress_text = FakeVar("")
     other = str(tmp_path / "other.json")
     main.App.restore_session(state, {"settings": {"glossary": other}})
-    assert loaded == [mine, other]
+    assert loaded == [mine]
+    assert state.glossary_path_var.get() == mine
 
 
 def test_r1520_mod_counts(tmp_path, monkeypatch):

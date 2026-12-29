@@ -2,6 +2,7 @@
 
 STRINGS = {
     'u1.diff_added_rows': 'New rows were added. They were not sent. Check the differences again.',
+    'u1.resume_send': 'Restored jobs will use the current settings. Model {model} will receive {total} rows in total, up to {batch} per batch. Charges may apply.',
     'u1.diff_registry': 'The history index is damaged. After reusing readable translations, {total} rows will be sent. Charges may apply. Starting will back up and rebuild the index.',
     'u1.diff_resend_fee': 'With the current glossary and settings, {repeated} of the {total} lines to be sent will be translated again. You may be charged again for those lines.',
     'u1.diff_settings_changed': 'Settings changed. Start the differential translation again.',

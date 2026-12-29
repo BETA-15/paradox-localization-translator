@@ -18,7 +18,7 @@ class Value:
         self.value = value
 
 
-def test_worker_checkpoint_preserves_disabled_normalize_spacing_on_resume():
+def test_worker_checkpoint_records_spacing_but_resume_keeps_current_setting():
     results = queue.Queue()
     source = SimpleNamespace(translation_start_settings={"normalize_spacing": False})
 
@@ -52,7 +52,7 @@ def test_worker_checkpoint_preserves_disabled_normalize_spacing_on_resume():
     main.App.restore_session(restored, {"settings": settings, "queue": []})
 
     assert settings.get("normalize_spacing") is False
-    assert restored.normalize_spacing_var.get() is False
+    assert restored.normalize_spacing_var.get() is True
 
 
 def test_restoring_a_session_without_extra_rules_keeps_the_current_field():

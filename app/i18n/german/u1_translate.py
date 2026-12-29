@@ -2,6 +2,7 @@
 
 STRINGS = {
     'u1.diff_added_rows': 'Neue Zeilen wurden hinzugefügt und nicht gesendet. Prüfen Sie die Unterschiede erneut.',
+    'u1.resume_send': 'Für wiederhergestellte Aufträge gelten die aktuellen Einstellungen. Das Modell {model} erhält insgesamt {total} Zeilen, höchstens {batch} pro Anfrage. Es können Kosten anfallen.',
     'u1.diff_registry': 'Der Verlaufsindex ist beschädigt. Lesbare Übersetzungen werden wiederverwendet und {total} Zeilen gesendet. Es können Kosten entstehen. Beim Start wird der Index gesichert und neu erstellt.',
     'u1.diff_resend_fee': 'Mit dem aktuellen Glossar und den aktuellen Einstellungen werden {repeated} von {total} zu sendenden Zeilen erneut übersetzt. Für diese Zeilen können erneut Kosten anfallen.',
     'u1.diff_settings_changed': 'Die Einstellungen haben sich geändert. Starten Sie die Übersetzung der Unterschiede erneut.',

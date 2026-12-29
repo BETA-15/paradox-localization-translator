@@ -2,6 +2,7 @@
 
 STRINGS = {
     'u1.diff_added_rows': 'Se añadieron líneas nuevas que no se enviaron. Vuelve a revisar las diferencias.',
+    'u1.resume_send': 'Las tareas restauradas usarán la configuración actual. El modelo {model} recibirá un total de {total} líneas, hasta {batch} por lote. Se pueden aplicar cargos.',
     'u1.diff_registry': 'El índice del historial está dañado. Tras reutilizar las traducciones legibles, se enviarán {total} líneas. Puede haber cargos. Al iniciar se guardará una copia del índice y se reconstruirá.',
     'u1.diff_resend_fee': 'Con el glosario y los ajustes actuales, se volverán a traducir {repeated} de las {total} líneas que se van a enviar. Es posible que se le vuelva a cobrar por esas líneas.',
     'u1.diff_settings_changed': 'Los ajustes han cambiado. Vuelva a iniciar la traducción de las diferencias.',

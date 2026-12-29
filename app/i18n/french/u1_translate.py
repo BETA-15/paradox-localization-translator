@@ -2,6 +2,7 @@
 
 STRINGS = {
     'u1.diff_added_rows': 'De nouvelles lignes ont été ajoutées. Elles n’ont pas été envoyées. Revérifiez les différences.',
+    'u1.resume_send': 'Les tâches restaurées utiliseront les paramètres actuels. Le modèle {model} recevra au total {total} lignes, par lots de {batch} lignes au maximum. Des frais peuvent s’appliquer.',
     'u1.diff_registry': 'L’index de l’historique est endommagé. Après réutilisation des traductions lisibles, {total} lignes seront envoyées. Des frais sont possibles. Au démarrage, l’index sera sauvegardé et reconstruit.',
     'u1.diff_resend_fee': 'Avec le glossaire et les paramètres actuels, {repeated} des {total} lignes à envoyer seront retraduites. Ces lignes pourront vous être facturées à nouveau.',
     'u1.diff_settings_changed': 'Les paramètres ont changé. Relancez la traduction des différences.',

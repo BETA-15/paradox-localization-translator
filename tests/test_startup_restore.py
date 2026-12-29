@@ -195,6 +195,7 @@ def test_legacy_checkpoint_inherits_matching_blank_workspace(startup, monkeypatc
     data["queue"][0]["queue_item_id"] = "Sea-1"
     data.update(checkpoint={}, settings={"glossary": str(main.DEFAULT_GLOSSARY)})
     main.core.save_json(main.RESUME_STATE_PATH, data)
+    app.glossary_path_var.set("")  # already loaded from this workspace
     app._workspace_restore_data = {"glossary": {"path": ""}, "normal_translation": {"queue": data["queue"]}}
     monkeypatch.setattr(main.messagebox, "askyesno", lambda *args: True)
     advance(550)
@@ -259,6 +260,8 @@ def test_restored_empty_field_does_not_show_default_terms(startup, monkeypatch):
 @pytest.mark.parametrize("lang", main.i18n.UI_LANGUAGES)
 def test_retranslation_notice_in_each_language(lang):
     catalog = main.i18n.strings(lang)
+    preview = catalog["u1.resume_send"].format(model="my-model", total=43, batch=17)
+    assert all(value in preview for value in ("my-model", "43", "17"))
     msg = catalog["u1.diff_resend_fee"].format(total=43, repeated=17)
     assert "43" in msg and "17" in msg
     assert catalog["u7.restore_retry"] and catalog["u1.diff_settings_changed"]
@@ -454,7 +457,7 @@ def test_restore_unions_folders_preferring_latest_state(startup, tmp_path, monke
     monkeypatch.setattr(main.messagebox, "askyesno", lambda *a: True)
     advance(550)
     def entry(name, status):
-        return dict(input=str(tmp_path / name), mod_name=name, status=status, output=str(tmp_path / "out"))
+        return dict(input=str(tmp_path / name), mod_name=name, status=status, target_lang="japanese", output=str(tmp_path / "out"))
     app.queue_items = [entry("first", "new"), entry("both", "current"), entry("last", "new")]
     app._save_workspace_state()
     old = entry("both", "fallback")
@@ -510,3 +513,90 @@ def test_registry_is_rebuilt_only_after_start(startup, tmp_path, monkeypatch, ra
     assert main.core.load_cache(cache) == {"ok": "手直し"}
     assert main.core.load_json(registry, {})[str(tmp_path.resolve())][0]["cache"] == str(cache)
     assert [p.read_bytes() for p in tmp_path.glob("cache_registry.json.*")] == [raw]
+
+
+@pytest.mark.parametrize("change,expected", [
+    ({"target_lang": "korean"}, 2), ({"output": "another"}, 2),
+    ({"mode": "chinese"}, 2), ({"input": "another"}, 2), ({}, 1),
+    ({"mode": "unknown"}, 2), ({"output": ""}, 2), ({"target_lang": None}, 2),
+])
+def test_resume_only_merges_matching_jobs(startup, tmp_path, change, expected):
+    app, _ = startup
+    first = dict(input=str(tmp_path / "folder"), target_lang="japanese", mode="normal",
+                 output=str(tmp_path / "out"), queue_item_id="id", extra_rules="A")
+    second = dict(first, extra_rules="B", **change)
+    for key in ("input", "output"):
+        if second[key] == "another":
+            second[key] = str(tmp_path / key)
+    app.queue_items = [first]
+    assert app.restore_session(dict(queue=[second], saved_at_ns=10**20))
+    saved = main.core.load_json(main.WORKSPACE_STATE_PATH, {})["normal_translation"]["queue"]
+    assert len(saved) == expected
+    assert [it["extra_rules"] for it in saved] == (["B"] if expected == 1 else ["A", "B"])
+    assert len({it["queue_item_id"] for it in saved}) == expected
+
+
+def test_resume_only_restores_jobs_not_shared_settings(startup, tmp_path):
+    app, _ = startup
+    app.model_var.set("current")
+    app.batch_var.set(9)
+    app.extra_rules_var.set("manual")
+    app.glossary_path_var.set("")
+    app.normalize_spacing_var.set(False)
+    old = dict(model="old", batch=2, extra_rules="older", glossary="other.json", normalize_spacing=True)
+    assert app.restore_session(dict(queue=[dict(input=str(tmp_path), output=str(tmp_path/"out"),
+                                               extra_rules="job")], settings=old))
+    assert app.model_var.get() == "current"
+    assert app.batch_var.get() == 9 and app.extra_rules_var.get() == "manual"
+    assert app.glossary_path_var.get() == "" and not app.normalize_spacing_var.get()
+    assert app.queue_items[0]["extra_rules"] == "job"
+
+
+@pytest.mark.parametrize("mode", ["diff", "full"])
+def test_confirm_restored_job_before_reset_or_connection(startup, tmp_path, monkeypatch, mode):
+    app, advance = startup
+    monkeypatch.setattr(main.messagebox, "askyesno", lambda *a: True)
+    advance(550)
+    app.model_var.set("selected-model")
+    app.batch_var.set(9)
+    app.glossary_path_var.set("")
+    item = app.queue_items[0]
+    (tmp_path / "sample_l_english.yml").write_text('l_english:\n a:0 "Bank A"\n b:0 "Bank B"\n')
+    app._selected_normal_queue_entries = lambda: [(0, item)]
+    app._ask_translation_mode = lambda *a: mode
+    app._prepare_differential_cache = MagicMock(return_value={"counts": {"added": 2}})
+    app._begin_llm_preflight = MagicMock()
+    ask = MagicMock(return_value=False)
+    monkeypatch.setattr(main, "_confirm_differential", ask)
+    before = dict(item)
+    app.start_queue()
+    events = dict(app.events.queue)
+    if "differential_prepare_done" in events:
+        app._apply_differential_prepare_done(*events["differential_prepare_done"])
+    ask.assert_called_once()
+    message = ask.call_args.args[1]
+    assert "selected-model" in message and "2行" in message and "9行" in message
+    app._begin_llm_preflight.assert_not_called()
+    assert before == item
+
+
+@pytest.mark.parametrize("second_rule,expected", [("A", ["A"]), ("B", ["A", "B"])])
+def test_same_checkpoint_has_no_newest_job_for_conflicting_instructions(tmp_path, second_rule, expected):
+    row = dict(input=str(tmp_path), output=str(tmp_path / "out"), target_lang="japanese",
+               queue_item_id="one", extra_rules="A")
+    saved = dict(queue=[row, dict(row, queue_item_id="two", extra_rules=second_rule)], saved_at_ns=1)
+    rows, idx = main._merge_resume_queue([], -1, saved, 0)
+    assert [r["extra_rules"] for r in rows] == expected
+    restored, _ = main._merge_resume_queue(rows, idx, saved, 2)
+    assert [r["extra_rules"] for r in restored] == expected
+
+
+def test_newer_instructions_do_not_leave_a_stale_copy_of_the_same_job(tmp_path):
+    row = dict(input=str(tmp_path), output=str(tmp_path / "out"), target_lang="japanese",
+               queue_item_id="one", extra_rules="A")
+    other = dict(row, queue_item_id="two", extra_rules="")
+    saved = dict(queue=[row, dict(other, extra_rules="B")], saved_at_ns=2)
+    rows, idx = main._merge_resume_queue([row, other], 0, saved, 1)
+    assert [r["extra_rules"] for r in rows] == ["A", "B"]
+    rows, idx = main._merge_resume_queue(rows, idx, dict(queue=[row, other], saved_at_ns=1), 2)
+    assert [r["extra_rules"] for r in rows] == ["A", "B"]

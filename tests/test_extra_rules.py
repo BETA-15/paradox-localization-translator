@@ -207,9 +207,10 @@ def test_session_restore_global_and_item_rules(main_module):
         _refresh_queue_tree=lambda:None,_save_workspace_state=lambda *a:None,progress_text=fake_var(''))
     for name in ['provider','url','model','preset','extra_rules','normalize_spacing','batch','workers','repair','dual','autoqa','glossary_path']:
         setattr(state,name+'_var',fake_var(''))
+    state.extra_rules_var.set('current')
     item={'extra_rules':'B'}
     m.App.restore_session(state,{'settings':{'extra_rules':'A'},'queue':[item,{}]})
-    assert state.extra_rules_var.get()=='A'
+    assert state.extra_rules_var.get()=='current'
     assert state.queue_items==[item,{}]
     # User edits after stopping: the next session snapshot uses the edit.
     state.extra_rules_var.set('Y')
@@ -302,6 +303,7 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     assert new.pop("review.ask") == '原文 · {source}\n旧訳 · {old}\nMod · {installed}\n新訳 · {new}\n\nこの案を採用しますか？ 全件を個別に採用するとファイルを更新します。'
     assert new.pop("u9.output_preserved") == "{path} は変更していません。成功した {saved} 行はキャッシュに保存し、{failed} 行は翻訳に失敗しました。"
     assert new.pop("u1.diff_added_rows") == '新しく増えた行があります。今回は送信していません。もう一度差分を確認してください。'
+    assert new.pop("u1.resume_send") == '復元した作業を現在の設定で翻訳します。モデルは{model}、送信予定は合計{total}行、1回に最大{batch}行です。利用料金がかかる場合があります。'
     assert new.pop("u1.diff_registry") == '履歴の一覧が壊れています。読める訳を使い、{total}行を送信します。利用料金がかかる場合があります。開始時に元の一覧を別名で残し、作り直します。'
     assert new.pop("u1.diff_resend_fee") == "用語集などの設定により、送信予定の{total}行のうち{repeated}行は訳し直しです。訳し直す行にも利用料金がかかる場合があります。"
     assert new.pop("u1.diff_settings_changed") == "設定が変わりました。差分翻訳をもう一度開始してください。"

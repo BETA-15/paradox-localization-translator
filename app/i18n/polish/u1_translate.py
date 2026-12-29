@@ -2,6 +2,7 @@
 
 STRINGS = {
     'u1.diff_added_rows': 'Dodano nowe wiersze. Nie zostały wysłane. Ponownie sprawdź różnice.',
+    'u1.resume_send': 'Przywrócone zadania użyją bieżących ustawień. Model {model} otrzyma łącznie {total} wierszy, maksymalnie {batch} w jednej partii. Mogą zostać naliczone opłaty.',
     'u1.diff_registry': 'Indeks historii jest uszkodzony. Po wykorzystaniu czytelnych tłumaczeń do wysłania pozostanie {total} wierszy. Mogą obowiązywać opłaty. Po rozpoczęciu indeks zostanie skopiowany i odbudowany.',
     'u1.diff_resend_fee': 'Przy obecnym glosariuszu i ustawieniach liczba wierszy do wysłania wynosi {total}, w tym do ponownego tłumaczenia {repeated}. Za ponowne tłumaczenie może zostać naliczona dodatkowa opłata.',
     'u1.diff_settings_changed': 'Ustawienia się zmieniły. Ponownie uruchom tłumaczenie różnic.',

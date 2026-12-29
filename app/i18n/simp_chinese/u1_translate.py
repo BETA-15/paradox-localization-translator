@@ -2,6 +2,7 @@
 
 STRINGS = {
     'u1.diff_added_rows': '有新增的行，本次未发送。请重新检查差异。',
+    'u1.resume_send': '将使用当前设置翻译已恢复的任务。预计向模型 {model} 共发送 {total} 行，每批最多 {batch} 行。可能会产生费用。',
     'u1.diff_registry': '历史索引已损坏。将复用可读取的译文，发送 {total} 行，可能产生费用。开始时会另存原索引并重建。',
     'u1.diff_resend_fee': '根据当前术语表和设置，预计发送的 {total} 行中有 {repeated} 行需要重新翻译。这些行可能会再次收费。',
     'u1.diff_settings_changed': '设置已更改。请重新开始差异翻译。',

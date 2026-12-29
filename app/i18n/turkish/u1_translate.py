@@ -2,6 +2,7 @@
 
 STRINGS = {
     'u1.diff_added_rows': 'Yeni satırlar eklendi. Bu satırlar gönderilmedi. Farkları tekrar kontrol edin.',
+    'u1.resume_send': 'Geri yüklenen işlerde geçerli ayarlar kullanılacak. {model} modeline toplam {total} satır, her seferinde en fazla {batch} satır gönderilecek. Ücret alınabilir.',
     'u1.diff_registry': 'Geçmiş dizini hasarlı. Okunabilen çeviriler yeniden kullanıldıktan sonra {total} satır gönderilecek. Ücret alınabilir. Başlatıldığında dizin yedeklenip yeniden oluşturulacak.',
     'u1.diff_resend_fee': 'Geçerli sözlük ve ayarlarla gönderilecek toplam satır sayısı {total}, yeniden çevrilecek satır sayısı {repeated}. Bu satırlar için tekrar ücret alınabilir.',
     'u1.diff_settings_changed': 'Ayarlar değişti. Farkları çevirmeyi yeniden başlatın.',
