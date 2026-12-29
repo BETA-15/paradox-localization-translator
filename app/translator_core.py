@@ -2904,7 +2904,10 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                  zh_refs: Optional[dict] = None, dual_source: bool = False,
                  cache_file: Optional[Path] = None, file_no: int = 0, file_total: int = 0,
                  provider: str = "Ollama", api_key: str = "", chinese_basis: bool = False,
-                 normalize_spacing: bool = True, *, extra_rules: str = "", term_meta: Optional[dict] = None):
+                 normalize_spacing: bool = True, *, extra_rules: str = "", term_meta: Optional[dict] = None,
+                 review_keys: Optional[set] = None):
+    if review_keys is None:
+        review_keys = set()
     if target_lang in {"english", "simp_chinese"}:
         dual_source = False  # 翻訳先そのものを原文・参考訳にしない
     raw = read_localization_text(in_path)
@@ -2952,7 +2955,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                                   target_lang=target_lang, extra_rules=extra_rules)
         if h in cache and cache_entry_is_valid(value, cache[h], translation_source_lang, target_lang):
             continue
-        if h in cache and _requires_review(value, cache[h]):
+        if h in review_keys or (h in cache and _requires_review(value, cache[h])):
             held[idx] = (m.group("key").strip(), value)
             continue
         if h in cache:
@@ -3020,7 +3023,20 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                     glossary=cfg["glossary"], dual_source=cfg["dual_source"], zh_ref=j.get("zh_ref") or "",
                     translation_mode="chinese_basis" if chinese_basis else "standard",
                                   target_lang=target_lang, extra_rules=extra_rules)
-            group.append(b)
+            # 同じファイルでも前のバッチで不良と分かった訳は再送しない。
+            pending = []
+            for j in b:
+                if j["hash"] in review_keys:
+                    j["manual_review"] = True
+                    failed.add(j["line_idx"])
+                    results[j["line_idx"]] = j["value"]
+                    completed_jobs += 1
+                else:
+                    pending.append(j)
+            if pending:
+                group.append(pending)
+        if not group:
+            continue
 
         def run_one(b):
             try:
@@ -3044,6 +3060,8 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                 raise StopRequested()
             _apply_batch_result(b, translated, results, cache, translation_source_lang, failed, target_lang)
             for job in b:
+                if job.get("manual_review"):
+                    review_keys.add(job["hash"])
                 line_idx = job["line_idx"]
                 if line_idx in failed:
                     failure_reasons[line_idx] = err or i18n.t('u9.unusable_llm_translation')
@@ -3096,6 +3114,9 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                 glossary=cfg["glossary"], dual_source=cfg["dual_source"], zh_ref=j.get("zh_ref") or "",
                 translation_mode="chinese_basis" if chinese_basis else "standard",
                                   target_lang=target_lang, extra_rules=extra_rules)
+            if j["hash"] in review_keys:
+                j["manual_review"] = True
+                continue
             try:
                 tr = translate_batch(cfg["url"], cfg["model"], [j], translation_source_lang,
                                      cfg["glossary"], cfg["preset"], cfg["dual_source"],
@@ -3104,6 +3125,7 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
                 restored = restore_text(tr[0], j["tokens"])
                 if _requires_review(j["value"], restored):
                     j["manual_review"] = True
+                    review_keys.add(j["hash"])
                 if not cache_entry_is_valid(j["value"], restored, translation_source_lang, target_lang):
                     cache.pop(j["hash"], None)
                     failure_reasons[j["line_idx"]] = i18n.t('u9.single_retry_unusable')
@@ -3180,7 +3202,8 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                     include_target_files=True, controller: Optional[TranslationController] = None,
                     glossary_path=None, preset="General", dual_source=False,
                     auto_qa=True, provider="Ollama", api_key="",
-                    qa_backup_root=None, qa_repair_max_passes=2, normalize_spacing: bool = True, *, extra_rules: str = ""):
+                    qa_backup_root=None, qa_repair_max_passes=2, normalize_spacing: bool = True, *, extra_rules: str = "",
+                    review_keys: Optional[set] = None):
     input_path = Path(input_path)
     output_path = Path(output_path)
     output_path.mkdir(parents=True, exist_ok=True)
@@ -3195,6 +3218,9 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
         cache_file = output_path / CACHE_FILE_NAME
     cache = load_cache(cache_file)
     completed_sources = set()
+    # 呼出元の同一キュー内だけで共有する。永続キャッシュには書き込まない。
+    if review_keys is None:
+        review_keys = set()
     current_manifest = build_source_manifest(input_path, None if include_target_files else target_lang)
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
@@ -3339,7 +3365,8 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
                 stats = process_file(f, out, url, model, target_lang, cache, workers, verbose,
                                      batch_size, controller, glossary, preset, zh_refs, dual_source,
                                      cache_file, i, len(file_info), provider, api_key, False,
-                                     normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=term_meta)
+                                     normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=term_meta,
+                                     review_keys=review_keys)
             except StopRequested:
                 raise
             except Exception as exc:
@@ -4799,7 +4826,8 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                                   cache_path=None, controller: Optional[TranslationController] = None,
                                   glossary_path=None, preset="General", auto_qa=True,
                                   provider="Ollama", api_key="", qa_backup_root=None,
-                                  qa_repair_max_passes=2, normalize_spacing: bool = True, *, extra_rules: str = ""):
+                                  qa_repair_max_passes=2, normalize_spacing: bool = True, *, extra_rules: str = "",
+                                  review_keys: Optional[set] = None):
     """Translate only Simplified Chinese localization using Chinese wording as the terminology basis."""
     target_lang = target_lang or DEFAULT_TARGET_LANG
     if target_lang not in CHINESE_BASIS_TARGETS:
@@ -4811,6 +4839,9 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     cache = load_cache(cache_file)
     completed_sources = set()
+    # 呼出元の同一キュー内だけで共有する。永続キャッシュには書き込まない。
+    if review_keys is None:
+        review_keys = set()
     current_manifest = build_source_manifest_for_language(input_path, "simp_chinese")
     if target_lang != DEFAULT_TARGET_LANG:
         current_manifest["target_lang"] = target_lang
@@ -4883,7 +4914,8 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
                 f, out, url, model, target_lang, cache, workers, True,
                 batch_size, controller, glossary, preset, None, False,
                 cache_file, i, len(chinese_files), provider, api_key, True,
-                normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=term_meta)
+                normalize_spacing=normalize_spacing, extra_rules=extra_rules, term_meta=term_meta,
+                review_keys=review_keys)
             if not stats["failed"]:
                 completed_sources.add(str(f.relative_to(base_dir)))
             processed += 1

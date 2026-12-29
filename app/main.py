@@ -2991,6 +2991,7 @@ class App(BaseTk):
                 total=len(snapshot); completed=0; qa_errors=0; qa_warnings=0; qa_notices=0; qa_repaired=0
                 qa_reports=[]; qa_backups=[]
                 total_failed = total_skipped = 0
+                review_keys = set()
                 live_item = None
                 for pos,(item_id,item) in enumerate(snapshot):
                     if self.chinese_controller.stop_event.is_set(): break
@@ -3005,7 +3006,8 @@ class App(BaseTk):
                     cache=Path(item.get("cache", "")) if item.get("cache") else self._new_cache_path(inp)
                     item["output"]=str(out); item["cache"]=str(cache)
                     live_item["output"]=str(out); live_item["cache"]=str(cache)
-                    result=core.run_chinese_basis_translation(inp,out,target_lang=_item_target_lang(item),model=settings["model"],url=settings["url"],workers=settings["workers"],batch_size=settings["batch"],cache_path=cache,controller=self.chinese_controller,glossary_path=settings["glossary"] if _item_target_lang(item) == core.DEFAULT_TARGET_LANG else _existing_language_glossary(settings["glossary"], _item_target_lang(item)),preset=settings["preset"],auto_qa=settings["autoqa"],provider=settings["provider"],api_key=settings["api_key"],qa_backup_root=BACKUP_ROOT/"QA自動修復",normalize_spacing=settings["normalize_spacing"],extra_rules=core.combine_extra_rules(settings["extra_rules"],item.get("extra_rules", "")))
+                    result=core.run_chinese_basis_translation(inp,out,target_lang=_item_target_lang(item),model=settings["model"],url=settings["url"],workers=settings["workers"],batch_size=settings["batch"],cache_path=cache,controller=self.chinese_controller,glossary_path=settings["glossary"] if _item_target_lang(item) == core.DEFAULT_TARGET_LANG else _existing_language_glossary(settings["glossary"], _item_target_lang(item)),preset=settings["preset"],auto_qa=settings["autoqa"],provider=settings["provider"],api_key=settings["api_key"],qa_backup_root=BACKUP_ROOT/"QA自動修復",normalize_spacing=settings["normalize_spacing"],extra_rules=core.combine_extra_rules(settings["extra_rules"],item.get("extra_rules", "")),
+                        review_keys=review_keys)
                     self.events.put(("chinese_log", i18n.t("u2.spaces_removed", count=result.get('spaces_removed',0))))
                     qa_errors += int(result.get("qa_errors",0) or 0)
                     qa_warnings += int(result.get("qa_warnings",0) or 0)
@@ -10136,6 +10138,7 @@ class App(BaseTk):
         recovered_ids = set()
         unresolved_ids = set()
         manual_review_ids = set()
+        review_keys = set()
         queue_error_records = []
         active = list(getattr(self, "_active_normal_item_ids", []))
         if not active:
@@ -10173,7 +10176,8 @@ class App(BaseTk):
                 provider=st.get("provider","Ollama"), api_key=st.get("api_key", ""),
                 qa_backup_root=BACKUP_ROOT/"QA自動修復", target_lang=target_lang,
                 normalize_spacing=bool(st.get("normalize_spacing", True)),
-                extra_rules=core.combine_extra_rules(st.get("extra_rules", ""),item.get("extra_rules", "")))
+                extra_rules=core.combine_extra_rules(st.get("extra_rules", ""),item.get("extra_rules", "")),
+                review_keys=review_keys)
             self._register_cache_job(item)
             skipped=int(result.get("skipped",0) or 0)
             failed=int(result.get("failed",0) or 0)
