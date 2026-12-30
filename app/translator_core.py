@@ -688,44 +688,21 @@ def _pending_file(folder):
     return _history_root().parent / "restore-pending" / ("file-" + folder.name + ".json")
 
 
-def _place_new(temp, path):
-    os.link(temp, path)
-    if (written := _written_paths.get()) is not None:
-        written[path] = True
-
-
 def _publish_file(path, temp, saved, expected):
-    """Retire the original inode, never overwrite a concurrent creator."""
-    if not isinstance(saved, Path):
-        _check_before_replace(path, expected)
-        _place_new(temp, path)
-        return
-    original = saved / "original"
-    marker = _pending_file(saved)
-    # Verify same-volume hard links before making the active name vacant.
-    probe = saved / ".link-test"
-    os.link(saved / "manifest.json", probe)
-    probe.unlink()
-    if path.stat().st_dev != saved.stat().st_dev or os.path.lexists(original):
-        raise OSError(f"{path} — {saved}")
-    save_json(marker, {"file": str(saved)})
-    try:
-        _check_before_replace(path, _backup_digest(saved, expected))
-        path.rename(original)
-        if original.is_symlink() or _fingerprint(original) != expected:
-            raise OSError(f"{path} — " + i18n.t("u7.guard.changed"))
-        if temp is not None:
-            _place_new(temp, path)
-    except Exception:
-        if original.exists() and not original.is_symlink() and not os.path.lexists(path):
-            # If the link itself fails, leave the recovery record for next launch.
-            os.link(original, path)
-        if original.exists() and not os.path.samefile(original, path):
-            marker.unlink(missing_ok=True)
-            raise OSError(f"{path} — {original} — " + i18n.t("u7.guard.changed"))
-        marker.unlink(missing_ok=True)
-        raise
-    marker.unlink()
+    """Keep the verified copy on every medium. A second name can catch late writes."""
+    if isinstance(saved, Path):
+        try:
+            os.link(path, saved / "original")
+        except OSError:
+            # Different volumes and some filesystems do not support hard links.
+            pass
+    _check_before_replace(path, _backup_digest(saved, expected))
+    if temp is None:
+        path.unlink()
+    else:
+        temp.replace(path)
+        if (written := _written_paths.get()) is not None:
+            written[path] = True
     _mark_written(saved)
 
 
@@ -744,8 +721,8 @@ def recover_interrupted_file(marker, confirm):
             return
         if original.is_symlink() or not original.is_file():
             raise OSError(str(original))
-        if confirm(path, original):
-            os.link(original, path)
+        if confirm(path, original) and not os.path.lexists(path):
+            _replace_translation(path, backup=original)
             marker.unlink()
 
 
@@ -2991,16 +2968,26 @@ def require_no_review(path):
         raise ValueError(i18n.t("review.blocked") + " " + str(path))
 
 
+def is_appledouble(path: Path) -> bool:
+    if not path.name.startswith("._"):
+        return False
+    try:
+        with path.open("rb") as stream:
+            return stream.read(4) == bytes.fromhex("00051607")
+    except OSError:
+        return False
+
+
 def gather_yml_files(input_path: Path, exclude_lang_dir: Optional[str] = None):
     view = _source_view.get()
     if view is not None and input_path == view.root:
         return [p for p in view.files if p == input_path or not exclude_lang_dir
                 or exclude_lang_dir.lower() not in [part.lower() for part in p.parts]]
     if input_path.is_file():
-        return [input_path]
+        return [] if is_appledouble(input_path) else [input_path]
     files = []
     for p in sorted(input_path.rglob("*.yml")):
-        if "__MACOSX" in p.parts or p.name.startswith("._"):
+        if "__MACOSX" in p.parts or is_appledouble(p):
             continue
         if exclude_lang_dir and exclude_lang_dir.lower() in [x.lower() for x in p.parts]:
             continue
@@ -3904,15 +3891,15 @@ def _translation_plan(sources, base, output, target):
 
 
 def _preferred_sources(sources, base, output, target, invalid):
-    """Keep the best source language per destination. Hold only tied winners."""
+    """Use release order for languages. Hold collisions within the selected language."""
     groups = {}
     plan = _translation_plan(sources, base, output, target)
     for (path, lang), (_, dest) in zip(sources, plan):
-        groups.setdefault(_destination_key(dest), []).append((source_language_priority(lang, target), path, dest))
+        groups.setdefault(_destination_key(dest), []).append((lang, path, dest))
     destinations = {}
     for group in groups.values():
-        rank = min(row[0] for row in group)
-        winners = [(path, dest) for priority, path, dest in group if priority == rank]
+        selected = min(group, key=lambda row: (source_language_priority(row[0], target), str(row[1])))[0]
+        winners = [(path, dest) for lang, path, dest in group if lang == selected]
         destinations.update(winners)
         if len(winners) > 1:
             message = f"{winners[0][1]} — " + i18n.t("u7.guard.held")

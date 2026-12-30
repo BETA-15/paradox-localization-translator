@@ -256,26 +256,24 @@ def test_r1546_legacy_rollback_and_recovery(tmp_path, monkeypatch):
     for name in ("a", "b"):
         _write(loc / "japanese" / name, "current")
         _write(snap / "japanese" / name, "past")
-    rename = Path.rename
-    import os
-    link = os.link
-    def refuse_placement(path, dst):
-        if path.name == "new-1":
-            raise PermissionError()
-        return link(path, dst)
-    monkeypatch.setattr(os, "link", refuse_placement)
+    replace = Path.replace
+    placements = 0
     def fail(path, dst):
-        if double and path.name == "old-1":
-            raise PermissionError()
-        return rename(path, dst)
+        nonlocal placements
+        if dst.parent == loc / "japanese":
+            placements += 1
+            if placements == 2 or (double and placements == 3):
+                raise PermissionError()
+        return replace(path, dst)
 
-    monkeypatch.setattr(Path, "rename", fail)
+    monkeypatch.setattr(Path, "replace", fail)
     double = False
     with pytest.raises(PermissionError):
         main._restore_snapshot(snap, target, loc, False, tmp_path)
     assert list(target.iterdir()) == [loc]
     for name in ("a", "b"):
         assert (loc / "japanese" / name).read_text(encoding="utf-8-sig") == "current"
+    placements = 0
     double = True
     with pytest.raises(OSError) as error:
         main._restore_snapshot(snap, target, loc, False, tmp_path)

@@ -96,12 +96,12 @@ def test_bad_backup_never_overwrites(target, monkeypatch):
 
 
 def test_failed_replace_is_not_shown_as_a_completed_change(target, monkeypatch):
-    original = os.link
+    original = Path.replace
     def fail(path, dest):
-        if dest == target and path.name != "original":
+        if dest == target:
             raise PermissionError()
         return original(path, dest)
-    monkeypatch.setattr(os, "link", fail)
+    monkeypatch.setattr(Path, "replace", fail)
     with pytest.raises(PermissionError):
         c._replace_translation(target, text=NEW.decode())
     assert target.read_bytes() == OLD

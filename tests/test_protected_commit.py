@@ -1,5 +1,6 @@
 """Independent reproduction fixtures adapted from broad, unsafe, layered, whole and exchange."""
 import threading
+from itertools import combinations
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -355,18 +356,18 @@ def test_only_conflicting_origin_is_held(app,zh,monkeypatch):
 
 @pytest.mark.parametrize('operation',['existing','new','delete'])
 @pytest.mark.parametrize('atomic',[True,False])
-def test_outside_save_after_check(app,monkeypatch,operation,atomic):
+def test_outside_save_before_final_check(app,monkeypatch,operation,atomic):
     p=app.live
     if operation=='new':
         p.unlink()
     check=c._check_before_replace
     latest=blob('外部編集')
     def edit(path,expected):
-        check(path,expected)
         if atomic:
             write(app.mod/'other.tmp',latest).replace(path)
         else:
             write(path,latest)
+        check(path,expected)
     monkeypatch.setattr(c,'_check_before_replace',edit)
     try:
         if operation=='delete':
@@ -394,19 +395,11 @@ def test_late_open_handle(app,whole):
 
 @pytest.mark.parametrize('operation',['overwrite','delete'])
 def test_file_cut_and_recovery(app,monkeypatch,operation):
-    rename=Path.rename
-    def cut(p,dst):
-        result=rename(p,dst)
-        if p==app.live:
-            raise SystemExit()
-        return result
-    with monkeypatch.context() as ctx:
-        ctx.setattr(Path,'rename',cut)
-        with pytest.raises(SystemExit):
-            if operation=='overwrite':
-                c._replace_translation(app.live,payload=blob('新'))
-            else:
-                c._delete_translation(app.live)
+    # Reopen an interrupted single-file recovery record from the earlier candidate.
+    saved=c._prepare_translation(app.live,blob("新") if operation=="overwrite" else None)
+    c.save_json(c._pending_file(saved),{"file":str(saved)})
+    app.live.rename(saved/"original")
+    monkeypatch.setattr(c.os,"link",Mock(side_effect=PermissionError()))
     assert not app.live.exists()
     ask=Mock(side_effect=[False,True])
     monkeypatch.setattr(m.messagebox,'askyesno',ask)
@@ -417,17 +410,20 @@ def test_file_cut_and_recovery(app,monkeypatch,operation):
     assert app.live.read_bytes()==blob() and ask.call_count==2
 
 
-def test_editor_creates_in_gap(app,monkeypatch):
-    rename=Path.rename
-    def create(p,dst):
-        result=rename(p,dst)
-        if p==app.live:
-            write(p,blob('別の編集'))
-        return result
-    monkeypatch.setattr(Path,'rename',create)
-    with pytest.raises(OSError):
-        c._replace_translation(app.live,payload=blob('新'))
-    assert app.live.read_bytes()==blob('別の編集')
+@pytest.mark.parametrize("after", [True,False])
+def test_no_gap_on_interruption(app,monkeypatch,after):
+    replace=Path.replace
+    def cut(src,dst):
+        if dst==app.live:
+            assert src.parent==dst.parent and dst.read_bytes()==blob()
+            if after:
+                replace(src,dst)
+            raise SystemExit()
+        return replace(src,dst)
+    monkeypatch.setattr(Path,"replace",cut)
+    with pytest.raises(SystemExit):
+        c._replace_translation(app.live,payload=blob("新"))
+    assert app.live.read_bytes()==(blob("新") if after else blob())
     assert blob() in tree(c._history_root()).values()
 
 
@@ -443,13 +439,13 @@ def test_retired_visible_and_user_deleted(app):
     assert not row['entry_root'].exists() and app.live.read_bytes()==blob('新')
 
 
-def test_unsupported_links_do_not_move_original(app,monkeypatch):
+def test_unsupported_links_keep_verified_copy(app,monkeypatch):
     import os
     monkeypatch.setattr(os, 'link', Mock(side_effect=OSError('no links')))
-    with pytest.raises(OSError):
-        c._replace_translation(app.live,payload=blob('新'))
-    assert app.live.read_bytes()==blob()
-    assert not list(m.BACKUP_ROOT.rglob('original'))
+    c._replace_translation(app.live,payload=blob('新'))
+    assert app.live.read_bytes()==blob('新')
+    assert blob() in tree(c._history_root()).values()
+    assert not list(c._history_root().rglob('original'))
 
 
 def test_late_save_invalidates_delete_selection(app):
@@ -495,3 +491,53 @@ def test_patch_failure_keeps_error_and_history(app,monkeypatch,external):
         ok,reason=app._merge_missing_only_output(app.item,app.loc,app.mod,False,False)
     assert not ok and 'patch-full' in reason and app.live.name in reason
     assert isinstance(reason,m._PartialOverwrite)
+
+
+@pytest.mark.parametrize("langs", list(combinations(
+    ("english","simp_chinese","french","german","russian","korean"), 2)) + [
+    ("french","russian","german"), ("english","german","french"), ("simp_chinese","german","korean")])
+def test_multilingual_release_counts(app, langs, monkeypatch):
+    app.live.unlink()
+    for lang in langs:
+        write(app.loc/lang/f"map_l_{lang}.yml",blob(lang,lang))
+    write(app.loc/"english/port_l_english.yml",blob("Port","english",2))
+    calls=Mock(side_effect=lambda u,m,j,*a,**kw:["訳"]*len(j))
+    monkeypatch.setattr(c,"translate_batch",calls)
+    r=c.run_translation(app.loc,app.out,auto_qa=False)
+    assert r["processed"]==2 and sum(len(x.args[2]) for x in calls.call_args_list)==6
+    assert sum(len(c.parse_localization_file(p)[1]) for p in app.out.rglob("*.yml"))==6
+    expected=min(langs,key=lambda lang:(c.source_language_priority(lang,"japanese"),lang))
+    assert [x.args[3] for x in calls.call_args_list if len(x.args[2])==4]==[expected]
+
+
+@pytest.mark.parametrize("all_links", [True,False])
+def test_link_refusal_preserves_active_name(app, monkeypatch, all_links):
+    import os
+    link=os.link
+    def deny(src,dst):
+        if all_links or app.mod in dst.parents:
+            raise PermissionError()
+        return link(src,dst)
+    monkeypatch.setattr(os,"link",deny)
+    c._replace_translation(app.live,payload=blob("新"))
+    assert app.live.read_bytes()==blob("新")
+    row,=c.file_backups()
+    assert Path(row["backup"]).read_bytes()==blob()
+    c.restore_file_backup(row)
+    assert app.live.read_bytes()==blob()
+    c._replace_translation(app.live.with_name("new.yml"),payload=blob())
+    snap=write(app.out/"legacy"/app.rel,blob("過去"))
+    m._restore_snapshot(snap.parents[1],app.mod,app.loc,False,app.safety())
+    assert app.live.read_bytes()==blob("過去")
+
+
+def test_only_appledouble_metadata_is_ignored(app):
+    magic=bytes.fromhex("00051607")
+    meta=write(app.out/"._file_l_japanese.yml",magic+b"data")
+    valid=write(app.out/"._other_l_japanese.yml",blob())
+    raw=write(app.out/"other_l_japanese.yml",magic)
+    unknown=write(app.out/"._odd_l_japanese.yml",b"bad")
+    expected={valid,raw,unknown,app.dest}
+    assert set(c.gather_yml_files(app.out))==expected
+    assert c.gather_yml_files(meta)==[]
+    assert set(m._generated_language_files(app.out,"japanese"))==expected

@@ -234,8 +234,6 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
     manifest = _checked_snapshot(snapshot, require_hashes=require_hashes) if exact else {}
     safety = safety_root / "localization"
     recorded = _checked_snapshot(safety, require_hashes=True) if safety.is_dir() else {}
-    if target.stat().st_dev != safety_root.stat().st_dev:
-        raise OSError(f"{target} — {safety_root}")
     initial = _inventory(target_loc)
     if recorded:
         baseline = recorded["file_hashes"] if recorded["localization_existed"] else None
@@ -256,7 +254,7 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
             changes.append((staged, target_loc, initial))
         else:
             for fp in snapshot.rglob("*"):
-                if not fp.is_file() or fp.name == "backup_manifest.json":
+                if not fp.is_file() or fp.name == "backup_manifest.json" or core.is_appledouble(fp):
                     continue
                 rel = fp.relative_to(snapshot)
                 base = target_loc if rel.parts[0].lower() in {"japanese", "english", "simp_chinese", "replace"} else target
@@ -268,11 +266,15 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
                 changes.append((staged, dst, core._fingerprint(dst)))
         file_records = []
         for staged, dst, expected in changes:
-            if exact and core._history_root().is_relative_to(dst.resolve()):
+            if not exact:
+                continue
+            if core._history_root().is_relative_to(dst.resolve()):
                 raise ValueError(str(dst))
-            for existing in dst.rglob("*") if exact else [dst]:
+            for existing in dst.rglob("*"):
+                if core.is_appledouble(existing):
+                    continue
                 if existing.is_file() and existing.suffix.lower() in (".yml", ".yaml"):
-                    incoming = staged / existing.relative_to(dst) if exact else staged
+                    incoming = staged / existing.relative_to(dst)
                     file_records.append(core._prepare_translation(existing.resolve(), incoming.read_bytes() if incoming.is_file() else None))
         if recorded:
             marker = BACKUP_ROOT / "restore-pending" / (stage.name + ".json")
@@ -285,20 +287,30 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
                 _require_match(dst, expected)
                 if os.path.lexists(dst):
                     old = stage / f"old-{index}"
-                    dst.rename(old)
+                    if exact:
+                        dst.rename(old)
+                    else:
+                        shutil.copy2(dst, old)
+                        _require_match(old, expected)
+                if not exact:
+                    core._replace_translation(dst, backup=staged)
                 undo.append((staged, dst, old, expected))
-                if os.path.lexists(dst):
-                    raise FileExistsError(str(dst))
                 if exact:
+                    if os.path.lexists(dst):
+                        raise FileExistsError(str(dst))
                     staged.rename(dst)
-                else:
-                    os.link(staged, dst)
-                    staged.unlink()
             for folder in file_records:
                 core._mark_written(folder)
         except Exception:
             for staged, dst, old, expected in reversed(undo):
                 try:
+                    if not exact:
+                        _require_match(dst, core._fingerprint(staged))
+                        if old is None:
+                            core._delete_translation(dst)
+                        else:
+                            core._replace_translation(dst, backup=old)
+                        continue
                     if not staged.exists():
                         dst.rename(staged)
                     if old is not None:
@@ -320,10 +332,11 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
         for _, dst, old, expected in undo:
             if old is not None:
                 _require_match(old, expected)
-        # Even a matching inode can still be open in another editor.
+        # Keep the old tree too when it can be moved locally. Across volumes
+        # the verified safety copy already contains the pre-restore tree.
         retained = safety_root / ("retained-" + stage.name)
         for _, _, old, _ in undo:
-            if old is not None:
+            if exact and old is not None and old.stat().st_dev == safety_root.stat().st_dev:
                 retained.mkdir(exist_ok=True)
                 old.rename(retained / old.name)
         keep = False
@@ -851,6 +864,8 @@ def _generated_language_files(output_root, target_lang):
     if not output_root.exists():
         return files
     for p in sorted(output_root.rglob("*.yml")):
+        if core.is_appledouble(p):
+            continue
         try:
             head=core.localization_lines(core.read_localization_text(p))[:5]
             lang=core.detect_source_lang(p,head)
@@ -7488,6 +7503,8 @@ class App(BaseTk):
                 h.update(f"target-lang:{target_lang}:".encode())
             count = 0
             for fp in sorted(Path(loc).rglob("*.yml")):
+                if core.is_appledouble(fp):
+                    continue
                 try:
                     st = fp.stat()
                     rel = fp.relative_to(loc)
@@ -8869,6 +8886,8 @@ class App(BaseTk):
             accepted = False
             stopped = False
             for marker in sorted(root.rglob("*.yml" + core.REVIEW_SUFFIX)):
+                if core.is_appledouble(marker):
+                    continue
                 target = marker.with_name(marker.name[:-len(core.REVIEW_SUFFIX)])
                 if not target.resolve().is_relative_to(root.resolve()):
                     pending += 1
