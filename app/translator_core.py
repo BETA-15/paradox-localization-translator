@@ -2978,7 +2978,20 @@ def is_appledouble(path: Path) -> bool:
         return False
 
 
+RESTORE_STAGE_PREFIX = ".plt-restore-"
+# tempfile.mkdtemp suffix, including the retained copy inside a full backup.
+_restore_stage_name = re.compile(
+    r"(?:retained-)?" + re.escape(RESTORE_STAGE_PREFIX) + r"[a-z0-9_]{8}", re.IGNORECASE
+).fullmatch
+
+
+def _in_restore_stage(path: Path) -> bool:
+    return any(_restore_stage_name(part) for part in path.parts)
+
+
 def gather_yml_files(input_path: Path, exclude_lang_dir: Optional[str] = None):
+    if _in_restore_stage(input_path):
+        return []
     view = _source_view.get()
     if view is not None and input_path == view.root:
         return [p for p in view.files if p == input_path or not exclude_lang_dir
@@ -2986,13 +2999,19 @@ def gather_yml_files(input_path: Path, exclude_lang_dir: Optional[str] = None):
     if input_path.is_file():
         return [] if is_appledouble(input_path) else [input_path]
     files = []
-    for p in sorted(input_path.rglob("*.yml")):
-        if "__MACOSX" in p.parts or is_appledouble(p):
-            continue
-        if exclude_lang_dir and exclude_lang_dir.lower() in [x.lower() for x in p.parts]:
-            continue
-        files.append(p)
-    return files
+    for folder, dirs, names in os.walk(input_path):
+        # Do not enter pending, interrupted or retained restore trees.
+        dirs[:] = [name for name in dirs if not _restore_stage_name(name)]
+        for name in names:
+            if not os.path.normcase(name).endswith(".yml"):
+                continue
+            p = Path(folder) / name
+            if "__MACOSX" in p.parts or is_appledouble(p):
+                continue
+            if exclude_lang_dir and exclude_lang_dir.lower() in [x.lower() for x in p.parts]:
+                continue
+            files.append(p)
+    return sorted(files)
 
 
 
@@ -4764,10 +4783,8 @@ def collect_translation_qa_pairs(input_path: Path, output_path: Path,
     input_path, output_path = Path(input_path), Path(output_path)
     # source_langs=None は「翻訳先以外のすべての言語」。
     allowed = (set(source_langs) if source_langs is not None else set(KNOWN_SOURCE_LANGS)) - {target_lang}
-    if input_path.is_file():
-        files, base_dir = [input_path], input_path.parent
-    else:
-        files, base_dir = gather_yml_files(input_path), input_path
+    files = gather_yml_files(input_path)
+    base_dir = input_path.parent if input_path.is_file() else input_path
     detected = []
     for source in files:
         try:
@@ -5592,12 +5609,8 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     glossary, term_meta = (confirmed[target_lang] if confirmed else
                            _translation_dictionary(glossary_path, target_lang, resolved=True))
 
-    if input_path.is_file():
-        files = [input_path]
-        base_dir = input_path.parent
-    else:
-        base_dir = input_path
-        files = gather_yml_files(input_path)
+    files = gather_yml_files(input_path)
+    base_dir = input_path.parent if input_path.is_file() else input_path
     chinese_files = []
     unreadable = []
     invalid_files = {}
@@ -5742,12 +5755,8 @@ def qa_translation_output(input_path: Path, output_path: Path, glossary_path=Non
     input_path = Path(input_path)
     output_path = Path(output_path)
     glossary, _ = _translation_dictionary(glossary_path, target_lang, resolved=True)
-    if input_path.is_file():
-        files = [input_path]
-        base_dir = input_path.parent
-    else:
-        files = gather_yml_files(input_path)
-        base_dir = input_path
+    files = gather_yml_files(input_path)
+    base_dir = input_path.parent if input_path.is_file() else input_path
     issues_all = []
     checked = 0
     missing_outputs = 0
@@ -5803,12 +5812,8 @@ def qa_chinese_basis_translation(input_path: Path, output_path: Path, glossary_p
     input_path = Path(input_path)
     output_path = Path(output_path)
     glossary, _ = _translation_dictionary(glossary_path, target_lang, resolved=True)
-    if input_path.is_file():
-        files = [input_path]
-        base_dir = input_path.parent
-    else:
-        files = gather_yml_files(input_path)
-        base_dir = input_path
+    files = gather_yml_files(input_path)
+    base_dir = input_path.parent if input_path.is_file() else input_path
     issues_all = []
     checked = 0
     missing_outputs = 0
@@ -5989,7 +5994,7 @@ def find_mod_roots(root: Path) -> List[Path]:
     - As a fallback, localization directories up to two levels below root are used.
     """
     root = Path(root)
-    if not root.exists():
+    if _in_restore_stage(root) or not root.exists():
         return []
     if root.is_file():
         return []
@@ -6001,7 +6006,7 @@ def find_mod_roots(root: Path) -> List[Path]:
     found: List[Path] = []
     try:
         for child in sorted(p for p in root.iterdir() if p.is_dir()):
-            if _existing_localization_dir(child) is not None:
+            if not _restore_stage_name(child.name) and _existing_localization_dir(child) is not None:
                 found.append(child)
     except OSError:
         pass
@@ -6013,7 +6018,7 @@ def find_mod_roots(root: Path) -> List[Path]:
     try:
         locs = [loc for name in LOCALIZATION_DIR_NAMES for loc in root.glob(f"*/*/{name}")]
         for loc in locs:
-            if loc.is_dir():
+            if not _in_restore_stage(loc) and loc.is_dir():
                 mod = loc.parent
                 key = str(mod.resolve())
                 if key not in seen:

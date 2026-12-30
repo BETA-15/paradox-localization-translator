@@ -676,3 +676,38 @@ def test_late_dot_underscore_change_kept_and_reported(app):
     assert (retained / "._mine").read_bytes() == b"late"
     locations = m._restore_locations(safety, snapshot, retained)
     assert all(str(path) in locations for path in (safety,snapshot,retained))
+
+
+@pytest.mark.parametrize("lang", ["english", "simp_chinese"])
+@pytest.mark.parametrize("branch", ["old-0", "new"])
+def test_restore_stage_is_never_a_translation_source(app, lang, branch):
+    active = write(app.loc / lang / "live.yml", blob("Active", lang, 1))
+    custom = write(app.mod / ".my_mod" / "extra.yml", blob("Custom", lang, 1))
+    similar = write(app.mod / ".plt-restore-notes" / "mine.yml", blob("Mine", lang, 1))
+    expected = {active, custom, similar}
+    view = c.ApprovedSource(app.mod, "japanese")
+    for n in range(3):
+        stale = write(app.mod / f".plt-restore-a_12345{n}" / branch / lang / "draft.yml",
+                      blob("Old", lang, 1))
+    saved = write(app.mod / "retained-.plt-restore-fgh_2345/old-0/draft.yml",
+                  blob("Retained", lang, 1))
+    assert c.gather_yml_files(saved) == []
+    assert not view.has_new_rows()
+    for _ in range(2):
+        view = c.ApprovedSource(app.mod, "japanese")
+        assert set(view.files) == expected
+        with c.approved_source(view):
+            assert set(c.gather_yml_files(app.mod, "japanese")) == expected
+    assert c.gather_yml_files(stale.parent) == c.gather_yml_files(stale) == []
+    assert c.collect_translation_qa_pairs(stale, app.out) == []
+    assert stale.read_bytes() == blob("Old", lang, 1)
+
+
+def test_recovery_skips_appledouble_marker(app, monkeypatch):
+    sidecar = write(m.BACKUP_ROOT / "restore-pending/._.plt-restore-a_123456.json",
+                    bytes.fromhex("00051607"))
+    error = Mock()
+    monkeypatch.setattr(m.messagebox, "showerror", error)
+    app._offer_interrupted_restore()
+    error.assert_not_called()
+    assert sidecar.exists()

@@ -283,7 +283,9 @@ def _checked_snapshot(snapshot, *, require_hashes=False):
 
 def _restore_locations(safety_root, snapshot, retained):
     if not retained:
-        return str(safety_root)
+        # A same-volume restore also keeps the old tree when no files differ.
+        old = safety_root.glob(f"retained-{core.RESTORE_STAGE_PREFIX}*/old-0")
+        return "\n".join(map(str, (safety_root, *old)))
     locations = dict.fromkeys(map(str, (safety_root, snapshot, retained)))
     return i18n.t("u7.guard.retained") + "\n" + "\n".join(locations)
 
@@ -301,7 +303,7 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
         initial = _inventory(target_loc)
         if recorded and initial is not None:
             raise OSError(f"{target_loc} — " + i18n.t("u7.guard.changed"))
-    stage = Path(tempfile.mkdtemp(prefix=".plt-restore-", dir=target))
+    stage = Path(tempfile.mkdtemp(prefix=core.RESTORE_STAGE_PREFIX, dir=target))
     changes = []
     keep = False
     marker = None
@@ -3705,8 +3707,8 @@ class App(BaseTk):
         if not source_root.exists() or not target_root.exists():
             return []
 
-        source_files = [source_root] if source_root.is_file() else core.gather_yml_files(source_root)
-        target_files = [target_root] if target_root.is_file() else core.gather_yml_files(target_root)
+        source_files = core.gather_yml_files(source_root)
+        target_files = core.gather_yml_files(target_root)
         targets = []
         for f in target_files:
             try:
@@ -7588,9 +7590,7 @@ class App(BaseTk):
             if target_lang != "japanese":
                 h.update(f"target-lang:{target_lang}:".encode())
             count = 0
-            for fp in sorted(Path(loc).rglob("*.yml")):
-                if core.is_appledouble(fp):
-                    continue
+            for fp in core.gather_yml_files(Path(loc)):
                 try:
                     st = fp.stat()
                     rel = fp.relative_to(loc)
@@ -11973,6 +11973,8 @@ class App(BaseTk):
 
     def _offer_interrupted_restore(self):
         for marker in sorted((BACKUP_ROOT / "restore-pending").glob("*.json")):
+            if marker.name.startswith("._"):
+                continue
             try:
                 if marker.name.startswith("file-"):
                     def confirm(path, original):
@@ -13451,7 +13453,7 @@ class App(BaseTk):
 
     def _collect_japanese_entries_from_target(self, target: Path, target_lang="japanese"):
         target=Path(target)
-        files=[target] if target.is_file() else core.gather_yml_files(target)
+        files=core.gather_yml_files(target)
         entries={}
         used_files=0
         for f in files:

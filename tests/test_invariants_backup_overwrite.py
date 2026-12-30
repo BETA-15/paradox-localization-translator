@@ -128,7 +128,10 @@ def test_exact_restore_saves_current_state_first_then_replaces_localization(tmp_
     assert kind == "backup_restore_done" and target == str(mod)
     assert _entries(mod / "localization" / "japanese" / "a_l_japanese.yml") == {"a": "当時の訳"}
     assert not (mod / "localization" / "japanese" / "later_l_japanese.yml").exists()
-    safety = Path(safety)
+    saved, retained = safety.splitlines()
+    safety = Path(saved)
+    old, = safety.glob("retained-.plt-restore-*/old-0")
+    assert retained == str(old)
     assert safety.parent.name == "復元前退避"
     assert _entries(safety / "localization" / "japanese" / "a_l_japanese.yml") == {"a": "今の訳"}
     assert (safety / "localization" / "japanese" / "later_l_japanese.yml").exists()
