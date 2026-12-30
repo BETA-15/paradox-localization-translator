@@ -1,0 +1,3 @@
+# Preserve the supplied license texts, including whitespace in upstream notices.
+LICENSE text eol=lf
+THIRD_PARTY_NOTICES.txt text eol=lf whitespace=-blank-at-eol

@@ -16,6 +16,8 @@ rm -rf pyinstaller-build dist
   --icon "$PWD/build/AppIcon.icns" \
   --additional-hooks-dir=. \
   --paths app \
+  --add-data "$PWD/LICENSE:." \
+  --add-data "$PWD/THIRD_PARTY_NOTICES.txt:." \
   --collect-all tkinterdnd2 \
   --hidden-import tkinter --hidden-import tkinter.ttk \
   --hidden-import tkinter.filedialog --hidden-import tkinter.messagebox \
