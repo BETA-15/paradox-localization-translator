@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.retained': 'Einige Dateien mit „._“ am Anfang unterscheiden sich. Prüfen Sie die Kopien an den folgenden Orten.',
     'u7.guard.partial': 'Bereits aktualisierte Dateien\n{files}\nVollsicherung vor dem Schreiben\n{path}\nZum Wiederherstellen {tab} öffnen. Auch spätere Änderungen werden rückgängig gemacht.',
     'u7.guard.recover_file': 'Speichern unterbrochen. Originaldatei wiederherstellen?',
     'u7.guard.held': 'Dateien mit gleichem Ziel zurückgestellt.',

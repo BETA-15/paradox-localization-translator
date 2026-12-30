@@ -1,6 +1,7 @@
 """Traduction française — diagnostic et restauration."""
 
 STRINGS = {
+    'u7.guard.retained': 'Des fichiers commençant par « ._ » diffèrent. Vérifiez les copies conservées aux emplacements suivants.',
     'u7.guard.partial': 'Fichiers déjà modifiés\n{files}\nSauvegarde complète avant écriture\n{path}\nOuvrez {tab} pour restaurer. La restauration annule aussi les modifications ultérieures.',
     'u7.guard.recover_file': 'Enregistrement interrompu. Restaurer le fichier d’origine ?',
     'u7.guard.held': 'Fichiers de même destination en attente.',

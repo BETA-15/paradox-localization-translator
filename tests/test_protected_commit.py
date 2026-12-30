@@ -557,7 +557,7 @@ def test_snapshot_compares_canonical_names_only(app, name):
 
 
 @pytest.mark.parametrize("legacy", [True, False])
-def test_snapshot_ignores_only_unlisted_appledouble(app, legacy):
+def test_snapshot_restores_unlisted_dot_underscore_files(app, legacy):
     write(app.loc / "._user", b"real hidden file")
     snap = app.save() / "localization"
     if legacy:
@@ -566,7 +566,7 @@ def test_snapshot_ignores_only_unlisted_appledouble(app, legacy):
     write(snap / "japanese/._map_l_japanese.yml", bytes.fromhex("00051607"))
     app.live.write_bytes(blob("新"))
     m._restore_snapshot(snap,app.mod,app.loc,True,app.safety())
-    assert tree(app.loc) == {app.rel:blob(), Path("._user"):b"real hidden file"}
+    assert tree(app.loc) == tree(snap)
 
 
 @pytest.mark.parametrize("kind", ["missing","changed","extra","disguised"])
@@ -631,3 +631,48 @@ def test_snapshot_rejects_normalized_aliases_before_copy(app,monkeypatch):
     assert m.i18n.t("u7.guard.collision") in str(exc.value)
     assert app.live.read_bytes()==blob("現状")
     copy.assert_not_called()
+
+
+@pytest.mark.parametrize("paired", [False, True])
+@pytest.mark.parametrize("payload", [b"", b"personal memo", b"\0\x02\0\0draft"])
+def test_full_restore_keeps_every_preexisting_byte(app, paired, payload):
+    snapshot = app.save() / "localization"
+    app.live.write_bytes(blob("更新"))
+    if paired:
+        write(app.loc / "memo.bin", b"ordinary")
+    write(app.loc / "._memo.bin", bytes.fromhex("00051607") + payload)
+    before = tree(app.loc)
+    safety = app.safety()
+    m._restore_snapshot(snapshot, app.mod, app.loc, True, safety)
+    assert tree(safety / "localization") == before
+    m._restore_snapshot(safety / "localization", app.mod, app.loc, True, app.safety())
+    assert tree(app.loc) == before
+
+
+def test_restore_reports_extra_bytes_in_retired_folder(app, monkeypatch):
+    snapshot = app.save() / "localization"
+    app.live.write_bytes(blob("現在"))
+    safety = app.safety()
+    rename = Path.rename
+    def race(path, dst):
+        result = rename(path, dst)
+        if path == app.loc:
+            write(dst / "._late", bytes.fromhex("00051607") + b"late")
+        return result
+    monkeypatch.setattr(Path, "rename", race)
+    saved = m._restore_snapshot(snapshot, app.mod, app.loc, True, safety)
+    assert saved and (saved / "._late").read_bytes().endswith(b"late")
+    assert app.live.read_bytes() == blob()
+    assert not list((m.BACKUP_ROOT/"restore-pending").glob("*.json"))
+
+
+def test_late_dot_underscore_change_kept_and_reported(app):
+    snapshot = app.save() / "localization"
+    write(app.loc / "._mine", b"before")
+    safety = app.safety()
+    write(app.loc / "._mine", b"late")
+    retained = m._restore_snapshot(snapshot, app.mod, app.loc, True, safety)
+    assert (safety / "localization/._mine").read_bytes() == b"before"
+    assert (retained / "._mine").read_bytes() == b"late"
+    locations = m._restore_locations(safety, snapshot, retained)
+    assert all(str(path) in locations for path in (safety,snapshot,retained))
