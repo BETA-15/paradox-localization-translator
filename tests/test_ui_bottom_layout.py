@@ -70,3 +70,14 @@ def test_expanding_widgets_have_small_requested_heights(method_name):
     for call in calls:
         height = next(keyword.value for keyword in call.keywords if keyword.arg == "height")
         assert 1 <= ast.literal_eval(height) <= 4
+
+
+def test_review_reserves_save_buttons_before_flexible_editors():
+    method = layout_method("_build_review_tab")
+    actions = pack_call(method, "eb")
+    assert options(actions)["side"] == "bottom"
+    for name in ("self.src_text", "self.dst_text"):
+        editor = pack_call(method, name)
+        assert actions.lineno < editor.lineno
+        assert options(editor)["expand"] is True
+        assert options(editor)["fill"] == "both"
