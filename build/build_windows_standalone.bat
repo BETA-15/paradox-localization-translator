@@ -20,7 +20,7 @@ py -3 -m PyInstaller ^
   --paths app ^
   --add-data "%CD%\LICENSE:." ^
   --add-data "%CD%\THIRD_PARTY_NOTICES.txt:." ^
-  --collect-all tkinterdnd2 ^
+  --copy-metadata tkinterdnd2 ^
   --hidden-import tkinter ^
   --hidden-import tkinter.ttk ^
   --hidden-import tkinter.filedialog ^
