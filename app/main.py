@@ -3941,9 +3941,9 @@ class App(BaseTk):
         # Reserve the actions before Tk allocates space to the two editors.
         eb=FlowRow(right); eb.pack(side="bottom",fill="x")
         ttk.Label(right,text=i18n.t('u3.english_chinese_source')).pack(anchor="w")
-        self.src_text=tk.Text(right,height=1,wrap="word"); self.src_text.pack(fill="both",expand=True,pady=(2,8))
+        self.src_text=tk.Text(right,height=1,wrap="word"); self.src_text.pack(fill="both",expand=True,pady=(1,1))
         ttk.Label(right,text=i18n.t('u3.editable_translation')).pack(anchor="w")
-        self.dst_text=tk.Text(right,height=1,wrap="word"); self.dst_text.pack(fill="both",expand=True,pady=(2,6))
+        self.dst_text=tk.Text(right,height=1,wrap="word"); self.dst_text.pack(fill="both",expand=True,pady=(1,1))
         self.issue_text=tk.StringVar(value="")
         WrappingLabel(right,textvariable=self.issue_text).pack(fill="x",pady=(0,6))
         eb.add(ttk.Button(eb,text=i18n.t('u3.save_translation_file', target_name=i18n.t("lang." + _current_target_lang(self))),command=self.save_review_value), side="left")
@@ -5594,8 +5594,8 @@ class App(BaseTk):
         self.backup_restore_search_entry.bind('<KeyRelease>',self._on_backup_restore_search_changed)
 
         ttk.Label(left,text=i18n.t('u7.mod_list')).pack(anchor='w')
-        modbox=ttk.Frame(left); modbox.pack(fill='both',expand=True,pady=(3,8))
-        self.backup_restore_mod_list=tk.Listbox(modbox,exportselection=False,activestyle='dotbox')
+        modbox=ttk.Frame(left)
+        self.backup_restore_mod_list=tk.Listbox(modbox,height=3,exportselection=False,activestyle='dotbox')
         mod_sy=ttk.Scrollbar(modbox,orient='vertical',command=self.backup_restore_mod_list.yview)
         mod_sx=ttk.Scrollbar(modbox,orient='horizontal',command=self.backup_restore_mod_list.xview)
         self.backup_restore_mod_list.configure(yscrollcommand=mod_sy.set,xscrollcommand=mod_sx.set)
@@ -5605,7 +5605,8 @@ class App(BaseTk):
         mod_sx.grid(row=1,column=0,sticky='ew')
         self.backup_restore_mod_list.bind('<<ListboxSelect>>',self._on_backup_restore_mod_list_selected)
         self.backup_restore_reload_btn=ttk.Button(left,text=i18n.t('u7.reload_backups'),command=self._refresh_backup_restore_entries)
-        self.backup_restore_reload_btn.pack(fill='x')
+        self.backup_restore_reload_btn.pack(side='bottom',fill='x')
+        modbox.pack(fill='both',expand=True,pady=(3,8))
 
         action=ttk.Frame(right); action.pack(fill='x')
         self.backup_restore_selected_mod_label=ttk.Label(action,text=i18n.t("p0.filter.selected_mod",mod=i18n.t("p0.filter.all_mods")),font=('',11,'bold'))

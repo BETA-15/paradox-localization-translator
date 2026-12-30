@@ -81,3 +81,12 @@ def test_review_reserves_save_buttons_before_flexible_editors():
         assert actions.lineno < editor.lineno
         assert options(editor)["expand"] is True
         assert options(editor)["fill"] == "both"
+
+
+def test_backup_reload_is_reserved_before_mod_list():
+    method = layout_method("_build_backup_restore_tab")
+    reload_button = pack_call(method, "self.backup_restore_reload_btn")
+    mod_list = pack_call(method, "modbox")
+    assert reload_button.lineno < mod_list.lineno
+    assert options(reload_button)["side"] == "bottom"
+    assert options(mod_list)["expand"] is True
