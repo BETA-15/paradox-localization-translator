@@ -63,3 +63,22 @@ def test_focus_moves_from_editor_to_save_button(search_app):
     assert next_widget.master is editor.master
     assert next_widget.winfo_class() == "TButton"
     assert next_widget.cget("text") == i18n.t("u3.save_japanese")
+
+
+def test_search_controls_fit_at_minimum_size(search_app):
+    app, i18n = search_app
+    previous = app.geometry()
+    try:
+        app.geometry("%dx%d" % app.minsize())
+        app.update()
+        assert (app.winfo_width(), app.winfo_height()) == app.minsize()
+        assert_button_fits(app.search_edit_text.master, i18n.t("u3.save_japanese"))
+        target = app.search_mod_list.master.master
+        actions = target.grid_slaves(row=0, column=1)[0]
+        for key in ("u3.refresh_mods", "u3.select_all", "u3.deselect_all"):
+            assert_button_fits(actions, i18n.t(key))
+        assert app.search_edit_text.winfo_ismapped()
+        assert app.search_tree.winfo_ismapped()
+    finally:
+        app.geometry(previous)
+        app.update_idletasks()
