@@ -1,0 +1,470 @@
+name: Inspect Linux v0.13.16 (R1992)
+'on':
+  push:
+    branches: ['check/linux-r1992']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify the exact completed build and download only its Linux artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: '0'
+          BUILD_ATTEMPT: '0'
+          ARTIFACT_ID: '0'
+          ZIP_SHA256: 'UNSET'
+          ELF_SHA256: 'UNSET'
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, io, json, os, re, stat, subprocess, zipfile
+          from pathlib import Path
+
+          REPO = 'BETA-15/paradox-localization-translator'
+          SHA = '5dcf04982286a2e80b332ce85cec102377c43f68'
+          NAME = 'ParadoxLocalizationTranslator'
+          def need(test, field):
+              if not test:
+                  raise SystemExit('STOP: ' + field)
+
+          def api(path):
+              need(os.getenv('GH_TOKEN'),'read token unavailable')
+              return subprocess.check_output(['gh','api','repos/'+REPO+'/actions/'+path], timeout=90)
+
+          def fetch(env, get, dest):
+              run, attempt, aid = (int(env[k]) for k in ('BUILD_ID','BUILD_ATTEMPT','ARTIFACT_ID'))
+              outer, inner = env['ZIP_SHA256'], env['ELF_SHA256']
+              need(min(run, attempt, aid)>0 and all(re.fullmatch('[a-f0-9]{64}', h) for h in (outer,inner)), 'missing pins')
+              for suffix in ('', f'/attempts/{attempt}'):
+                  r = json.loads(get(f'runs/{run}'+suffix))
+                  need((r['id'],r['run_attempt'],r['status'],r['conclusion'],r['head_sha'],r['head_branch'],
+                        r['event'],r['path'],r['repository']['full_name']) ==
+                       (run,attempt,'completed','success',SHA,'main','workflow_dispatch','.github/workflows/build.yml',REPO), 'build mismatch')
+              a = json.loads(get(f'artifacts/{aid}'))
+              need((a['id'],a['name'],a['digest'],a['expired'],a['workflow_run']['id'],a['workflow_run']['head_sha']) ==
+                   (aid,NAME+'-Linux','sha256:'+outer,False,run,SHA), 'artifact mismatch')
+              blob = get(f'artifacts/{aid}/zip')
+              need(hashlib.sha256(blob).hexdigest()==outer, 'zip mismatch')
+              with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                  need(z.namelist()==[NAME], 'members')
+                  m = z.infolist()[0]
+                  need(64 <= m.file_size <= 256*1024**2 and stat.S_IFMT(m.external_attr>>16) in (0,stat.S_IFREG), 'entry type/size')
+                  data = z.read(m)
+              need(hashlib.sha256(data).hexdigest()==inner and data[:6]==bytes.fromhex('7f454c460201')
+                   and data[18:20]==b'\x3e\0', 'ELF mismatch')
+              dest.mkdir(mode=0o700)
+              with (dest/NAME).open('xb') as f:
+                  f.write(data)
+              (dest/NAME).chmod(0o700)
+              print('Verified build, attempt, artifact, ZIP, ELF, bytes:', SHA, run, attempt, aid, outer, inner, len(data))
+
+          if __name__ == '__main__':
+              fetch(os.environ, api, Path(os.environ['RUNNER_TEMP'])/'r1992')
+          PY
+      - name: Exercise the unmodified binary with only loopback and a private X display
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          printf 'Runner image %s\n' "$ImageVersion"
+          cd "$RUNNER_TEMP/r1992"
+          for tool in gh python3 java javac Xvfb unshare ip; do command -v "$tool"; done
+          mkdir home tmp
+          cat > stub.py <<'SOURCE'
+          # Use an empty test directory. Keep all traffic on IPv4 loopback.
+          import json, re, time, sys
+          from pathlib import Path
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          root=Path(sys.argv[1]).resolve()
+          root.mkdir(exist_ok=False)
+          config=root/'data'/'設定'
+          config.mkdir(parents=True)
+          (root/'sample_l_english.yml').write_text('l_english:\n'+''.join(f' item{i}:0 "Bank {i}"\n' for i in range(1,5)), encoding='utf-8-sig')
+          model='test-model-01'
+          class Handler(BaseHTTPRequestHandler):
+           def log_message(self,*args): pass
+           def respond(self,d):
+            b=json.dumps(d).encode()
+            self.send_response(200)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+           def do_GET(self):
+            if self.path=='/api/tags': self.respond({'models':[{'name':model}]})
+            else:self.send_error(404)
+           def do_POST(self):
+            try:
+             size=int(self.headers.get('Content-Length',0))
+             if not 0<size<128000: raise ValueError
+             d=json.loads(self.rfile.read(size))
+             if d.get('model')!=model: raise ValueError
+             if self.path=='/api/show': return self.respond({'capabilities':['completion']})
+             if self.path!='/api/chat': raise ValueError
+             rows=d['messages'][-1]['content'].splitlines()
+             if rows==['0|||Hello']: result='0|||こんにちは'
+             elif rows and all(re.fullmatch(r'[0-9]+\|\|\|Bank [1-4]',line) for line in rows):
+              result='\n'.join(line.replace('Bank ','銀行') for line in rows)
+              with (root/'rows.log').open('a') as f:print(*rows,file=f,flush=True)
+              if not (root/'first').exists():
+               (root/'first').touch()
+               time.sleep(10)
+             else: raise ValueError
+             return self.respond({'message':{'role':'assistant','content':result},'done':True})
+            except Exception:
+             (root/'BLOCKED').touch()
+             self.send_error(400)
+          with HTTPServer(('127.0.0.1',0),Handler) as srv:
+           port=srv.server_port
+           opts={'provider':'Ollama','url':'http://127.0.0.1:'+str(port),'model':model,'batch':2,'workers':1}
+           (config/'app_preferences.json').write_text(json.dumps({'ui_language':'english','window_close':{'action':'quit'},'translation_llm':opts,'target_lang':'japanese'}),encoding='utf-8')
+           (root/'port').write_text(str(port))
+           srv.timeout=1
+           end=time.monotonic()+840
+           while time.monotonic()<end and not (root/'STOP').exists():srv.handle_request()
+          SOURCE
+          cat > inspect_ui.py <<'SOURCE'
+          import base64, ctypes as c, hashlib, json, os, re, struct, subprocess as sp, sys, time
+          from pathlib import Path
+
+          here = Path.cwd()
+          root = here/'trial'
+          cfg = root/'data'/'設定'
+          source = root/'sample_l_english.yml'
+          folder_input = root/'demo'/'localization'
+          session = cfg/'session.json'
+          state = cfg/'runtime_state.json'
+          binary = here/'ParadoxLocalizationTranslator'
+          def check(ok, msg):
+              if not ok: raise RuntimeError(msg)
+
+          def wait(label, test, seconds=25):
+              end = time.monotonic()+seconds
+              while time.monotonic()<end:
+                  check(not (root/'BLOCKED').exists(), 'unexpected stub request')
+                  result=test()
+                  if result: return result
+                  time.sleep(.18)
+              raise TimeoutError('UNVERIFIED: '+label)
+
+          def read(path):
+              return json.loads(path.read_text())
+
+          def xauth(number, cookie):
+              data = [b'',str(number).encode(),b'MIT-MAGIC-COOKIE-1',cookie]
+              return b'\xff\xff'+b''.join(struct.pack('>H',len(b))+b for b in data)
+
+          def robot(*args):
+              sp.run(['java','Pointer',*map(str,args)],check=True,timeout=15)
+
+          def rows(stage):
+              lines = (root/'rows.log').read_text().splitlines()
+              expected = ['0|||Bank 1 1|||Bank 2','0|||Bank 3 1|||Bank 4'][:stage]
+              check(lines==expected,'wrong rows or repeats')
+              print('Observed synthetic batches:', lines)
+
+          def queue(expected):
+              data = read(session)['queue']
+              check(len(data)==1 and Path(data[0]['input'])==expected and data[0]['target_lang']=='japanese','queue mismatch')
+              out = Path(data[0]['output']).resolve()
+              check(out.is_relative_to(root/'data'/'翻訳結果'), 'unsafe output')
+              return out/'japanese'/'sample_l_japanese.yml'
+
+          # Ask only the application on our own authenticated X server for visible widget geometry.
+          # Invoke no translation, DnD, restore or save callbacks. Use the WM close handler to exit.
+          VIEW = r"""
+          set todo [list .]
+          set lines {}
+          while {[llength $todo]} {
+              set w [lindex $todo 0]
+              set todo [concat [lrange $todo 1 end] [winfo children $w]]
+              if {![winfo ismapped $w]} continue
+              set top [winfo toplevel $w]
+              set kind [winfo class $w]
+              set x [winfo rootx $w]
+              set y [winfo rooty $w]
+              set width [winfo width $w]
+              set height [winfo height $w]
+              if {$w eq "."} {
+                  lappend lines [join [list Window . $x $y $width $height [wm title .]] "\t"]
+              }
+              if {$kind eq "TNotebook"} {
+                  foreach t [$w tabs] {
+                      if {[$w tab $t -text] ne "Backups"} continue
+                      for {set i 2} {$i<$width} {incr i 3} {
+                          if {[$w identify tab $i 10] eq [$w index $t]} {
+                              lappend lines [join [list Tab $top [expr {$x+$i}] $y 10 20 Backups] "\t"]
+                              break
+                          }
+                      }
+                  }
+              } elseif {$kind eq "Treeview"} {
+                  set cols [join [$w cget -columns]]
+                  set items [$w children {}]
+                  lappend lines [join [list Tree $top $x $y $width $height "$cols:[llength $items]"] "\t"]
+                  foreach item $items {
+                      if {![llength [$w bbox $item]]} continue
+                      lassign [$w bbox $item] a b u v
+                      set label [string map [list "\t" " " "\r" " " "\n" " "] [join [$w item $item -values]]]
+                      lappend lines [join [list Row $top [expr {$x+$a}] [expr {$y+$b}] 50 $v "$cols:$label"] "\t"]
+                  }
+              } elseif {![catch {$w cget -text} label]} {
+                  if {$kind in {TButton Button}} {
+                      if {[$w cget -state] eq "disabled"} continue
+                      set kind Button
+                  } else {set kind Text}
+                  set label [string map [list "\t" " " "\r" " " "\n" " "] $label]
+                  lappend lines [join [list $kind $top $x $y $width $height $label] "\t"]
+              }
+          }
+          return [join $lines "\n"]
+          """
+
+          class Screen:
+              def __init__(self, lib):
+                  os.environ.update(TCL_LIBRARY=str(lib/'_tcl_data'),TK_LIBRARY=str(lib/'_tk_data'))
+                  self.t = t = c.CDLL(str(lib/'libtcl8.6.so'), mode=c.RTLD_GLOBAL)
+                  tk = c.CDLL(str(lib/'libtk8.6.so'),mode=c.RTLD_GLOBAL)
+                  t.Tcl_FindExecutable.argtypes=[c.c_char_p]
+                  t.Tcl_FindExecutable.restype=None
+                  t.Tcl_FindExecutable(os.fsencode(sys.executable))
+                  t.Tcl_CreateInterp.restype=c.c_void_p
+                  self.i=c.c_void_p(t.Tcl_CreateInterp())
+                  t.Tcl_GetStringResult.restype=c.c_char_p
+                  check(t.Tcl_Init(self.i)==0 and tk.Tk_Init(self.i)==0,'Tcl/Tk unavailable')
+                  self.eval('wm withdraw .; tk appname driver')
+                  wait('one application',lambda:self.eval('llength [lsearch -all -inline -not -exact [winfo interps] driver]')=='1')
+                  self.eval('set peer [lindex [lsearch -all -inline -not -exact [winfo interps] driver] 0]')
+              def eval(self,s):
+                  rc=self.t.Tcl_Eval(self.i,s.encode())
+                  check(rc==0,'Tk introspection unavailable')
+                  return self.t.Tcl_GetStringResult(self.i).decode()
+              def view(self):
+                  raw=self.eval('send $peer {apply {{} {'+VIEW+'}}}')
+                  return [l.split('\t',6) for l in raw.splitlines()]
+              def find(self,kind,text,dialog=False):
+                  def match():
+                      hits=[r for r in self.view() if r[0]==kind and (r[1]!='.')==dialog and re.search(text,r[6],re.I)]
+                      check(len(hits)<=1,'ambiguous widget: '+text)
+                      return hits[0] if hits else None
+                  return wait(kind+' '+text,match)
+              def hit(self,kind,text,dialog=False,drag=None):
+                  row=self.find(kind,text,dialog)
+                  x,y,w,h=map(int,row[2:6])
+                  check(w>=10 and h>=10 and 0<=x+w//2<1920 and 0<=y+h//2<1200,'control not visible')
+                  robot('drag' if drag else 'click',x+w//2,y+h//2,*([drag] if drag else []))
+                  time.sleep(.25)
+              def button(self,label,dialog=False):
+                  self.hit('Button','^'+re.escape(label)+'$',dialog)
+              def shot(self,key):
+                  r=self.find('Window',r'0\.13\.16$')
+                  x,y,w,h=map(int,r[2:6])
+                  check(0<=x<x+w<=1920 and 0<=y<y+h<=1200,'window clipped')
+                  p=here/(key+'.png')
+                  robot('shot',x,y,w,h,p)
+                  data=p.read_bytes()
+                  print('PNG',key,hashlib.sha256(data).hexdigest())
+                  encoded=base64.b64encode(data).decode()
+                  for i in range(0,len(encoded),3000):
+                      print('IMAGE',key,i//3000,encoded[i:i+3000])
+              def close(self):
+                  self.eval('send $peer {after idle [wm protocol . WM_DELETE_WINDOW]}')
+
+          def verify_output(payload):
+              lines=payload.decode('utf-8-sig').splitlines()
+              body=[s.strip() for s in lines[1:] if s.strip()]
+              check(lines[0].strip()=='l_japanese:' and len(body)==4 and all(
+                    re.fullmatch(rf'item{i}:\s*0\s*"銀行{i}"',line) for i,line in enumerate(body,1)), 'wrong output')
+
+          def backups(output):
+              for m in (root/'data'/'バックアップ').rglob('manifest.json'):
+                  d=read(m)
+                  if d.get('kind')=='translation_file' and Path(d['files'][0]['original'])==output:
+                      data=(m.parent/'files'/output.name).read_bytes()
+                      check(hashlib.sha256(data).hexdigest()==d['digest'],'backup mismatch')
+                      yield data
+
+          def phase(number):
+              folder=here/f'tmp{number}'
+              folder.mkdir()
+              os.environ['TMPDIR']=str(folder)
+              proc=sp.Popen([binary],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+              try:
+                  lib=wait('bundled Tcl/Tk',lambda:next(folder.glob('_MEI*/libtk8.6.so'),None)).parent
+                  wait('Tk resources',lambda:(lib/'_tk_data'/'tk.tcl').is_file())
+                  time.sleep(1)
+                  print('Inspect synthetic phase',number)
+                  s=Screen(lib)
+                  s.find('Window',r'0\.13\.16$')
+                  if number==1:
+                      s.shot('start')
+                      s.hit('Tree','^mod input output status:0$',drag=source)
+                      wait('saved session',session.is_file)
+                      queue(source)
+                      s.hit('Row',r'^mod input output status:.*sample_l_english')
+                      s.shot('drop')
+                      print('One XDND file and one persisted row')
+                      s.button('Remove selected')
+                      demo=folder_input/'english'/source.name
+                      demo.parent.mkdir(parents=True)
+                      demo.write_bytes(source.read_bytes())
+                      s.hit('Tree','^mod input output status:0$',drag=folder_input)
+                      s.hit('Row',r'^mod input output status:.*localization')
+                      queue(folder_input)
+                      s.shot('folder')
+                      check(not (root/'rows.log').exists(), 'premature sending')
+                      s.button('Start translation')
+                      s.button('Translate everything from scratch',True)
+                      wait('first two rows',(root/'first').is_file)
+                      s.button('Save and stop')
+                      s.find('Text',r'Stopped \(cache saved\)')
+                      rows(1)
+                      s.shot('stopped')
+                  else:
+                      s.find('Text','Unfinished work remains',True)
+                      s.shot('resume')
+                      s.button('Yes',True)
+                      s.hit('Row',r'^mod input output status:.*localization')
+                      out=queue(folder_input)
+                      # Seed one synthetic pre-existing translation only in this test's empty output directory.
+                      edited=('l_japanese:\n'+''.join(f' item{i}:0 "手直し{i}"\n' for i in range(1,5))).encode('utf-8-sig')
+                      out.parent.mkdir(parents=True,exist_ok=True)
+                      with out.open('xb') as f: f.write(edited)
+                      s.button('Start translation')
+                      s.button('Translate differences only',True)
+                      s.find('Text',r'test-model-01 will receive 2 rows in total, up to 2 per batch',True)
+                      rows(1)
+                      s.shot('estimate')
+                      s.button('Start translation',True)
+                      s.find('Text',r'Completed: 1/1 items.*Unresolved: 0',True)
+                      s.button('OK',True)
+                      rows(2)
+                      translated=out.read_bytes()
+                      verify_output(translated)
+                      check(edited in list(backups(out)), 'manual edit backup')
+                      s.hit('Tab','^Backups$')
+                      s.button('Reload backups')
+                      s.hit('Row',r'^generation time kind state target format:.*File backup.*sample_l_japanese',False)
+                      s.button('Restore selected backup')
+                      s.find('Text',r'Restore this file after backing up.*sample_l_japanese',True)
+                      s.shot('restore')
+                      s.button('Yes',True)
+                      s.find('Text',r'Restored .*sample_l_japanese',True)
+                      s.button('OK',True)
+                      check(out.read_bytes()==edited and translated in list(backups(out)),'restore byte mismatch')
+                      print('Restored and backed up:',hashlib.sha256(edited).hexdigest(),hashlib.sha256(translated).hexdigest())
+                      rows(2)
+                      s.shot('restored')
+                  s.close()
+                  check(proc.wait(timeout=20)==0 and read(state).get('clean_exit_at'),'unclean exit')
+                  print('Clean exit',number)
+              finally:
+                  if proc.poll() is None:
+                      proc.terminate()
+                      proc.wait(timeout=8)
+
+          def main():
+              check('GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'unexpected credentials')
+              check(Path('/proc/self/uid_map').read_text().split()[1]!='0','host root')
+              check(not Path('/tmp/.X11-unix/X97').exists(),'occupied display')
+              check([a['ifname'] for a in json.loads(sp.check_output(['ip','-j','link']))]==['lo'],'external interface')
+              sp.run(['ip','link','set','lo','up'],check=True)
+              print('Private display and isolated network, loopback only')
+              auth=here/'cookie'
+              auth.write_bytes(xauth(97,os.urandom(16)))
+              os.environ.update(DISPLAY=':97',XAUTHORITY=str(auth),PARADOX_TRANSLATOR_DATA_ROOT=str(root/'data'))
+              x=sp.Popen(['Xvfb',':97','-screen','0','1920x1200x24','-nolisten','tcp','-noreset','-auth',str(auth)])
+              try:
+                  wait('X display',lambda:Path('/tmp/.X11-unix/X97').is_socket(),8)
+                  check(x.poll() is None,'X server')
+                  mock=sp.Popen([sys.executable,'-I','stub.py',str(root)])
+                  try:
+                      wait('stub',(root/'port').is_file,8)
+                      for n in (1,2):
+                          sp.run([sys.executable,'-I','-u','inspect_ui.py',str(n)],check=True,timeout=150)
+                          check(x.poll() is None and mock.poll() is None and not (root/'BLOCKED').exists(),'service stopped')
+                  finally:
+                      if root.exists(): (root/'STOP').touch()
+                      check(mock.wait(timeout=15)==0,'mock exit')
+              finally:
+                  x.terminate()
+                  x.wait(timeout=6)
+              print('All automated checks passed. Inspect the synthetic screenshots separately.')
+
+          if __name__=='__main__':
+              if len(sys.argv)==1: main()
+              else: phase(int(sys.argv[1]))
+          SOURCE
+          cat > Pointer.java <<'SOURCE'
+          import java.awt.*;
+          import java.awt.datatransfer.*;
+          import java.awt.event.*;
+          import java.io.*;
+          import javax.swing.*;
+          import javax.imageio.ImageIO;
+          import java.util.List;
+
+          class Pointer {
+              static final int LEFT = InputEvent.BUTTON1_DOWN_MASK;
+              public static void main(String[] args) throws Exception {
+                  Robot r = new Robot();
+                  int x = Integer.parseInt(args[1]), y = Integer.parseInt(args[2]);
+                  if (args[0].equals("shot")) {
+                      BufferedImageCheck.save(r, x, y, args);
+                      return;
+                  }
+                  if (args[0].equals("click")) {
+                      r.mouseMove(x,y); r.delay(100); r.mousePress(LEFT); r.delay(65); r.mouseRelease(LEFT);
+                      return;
+                  }
+                  if (!args[0].equals("drag")) throw new IOException();
+                  JWindow w = new JWindow();
+                  JLabel src = new JLabel("Synthetic file");
+                  src.setTransferHandler(new TransferHandler() {
+                      public int getSourceActions(JComponent c) { return COPY; }
+                      protected Transferable createTransferable(JComponent c) {
+                          return new Transferable() {
+                              public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{DataFlavor.javaFileListFlavor}; }
+                              public boolean isDataFlavorSupported(DataFlavor t) { return t.equals(DataFlavor.javaFileListFlavor); }
+                              public Object getTransferData(DataFlavor t) throws UnsupportedFlavorException {
+                                  if (!isDataFlavorSupported(t)) throw new UnsupportedFlavorException(t);
+                                  return List.of(new File(args[3]));
+                              }
+                          };
+                      }
+                  });
+                  src.addMouseMotionListener(new MouseMotionAdapter() {
+                      boolean once;
+                      public void mouseDragged(MouseEvent e) {
+                          if (!once) { once=true; src.getTransferHandler().exportAsDrag(src,e,TransferHandler.COPY); }
+                      }
+                  });
+                  SwingUtilities.invokeAndWait(() -> {
+                      w.add(src); w.setBounds(1720,1020,160,70); w.setVisible(true); w.toFront();
+                  });
+                  try {
+                      r.delay(350); r.mouseMove(1800,1055); r.delay(120); r.mousePress(LEFT);
+                      for(int k=1;k<=90;k++) { r.mouseMove(1800+(x-1800)*k/90,1055+(y-1055)*k/90); r.delay(19); }
+                      r.delay(350); r.mouseRelease(LEFT); r.delay(500);
+                  } finally { SwingUtilities.invokeAndWait(w::dispose); }
+              }
+              static class BufferedImageCheck {
+                  static void save(Robot r, int x, int y, String[] a) throws IOException {
+                      var im = r.createScreenCapture(new Rectangle(x,y,Integer.parseInt(a[3]),Integer.parseInt(a[4])));
+                      var colors = new java.util.HashSet<Integer>();
+                      for(int i=0;i<im.getWidth();i+=3) for(int j=0;j<im.getHeight();j+=3) colors.add(im.getRGB(i,j));
+                      if(colors.size()<8 || !ImageIO.write(im,"png",new File(a[5]))) throw new IOException("blank window");
+                  }
+              }
+          }
+          SOURCE
+          # No host credentials, privileges or network fallback. Compile only the input helper.
+          env -i HOME="$PWD/home" LANG=C.UTF-8 PATH="$JAVA_HOME_17_X64/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$PWD/tmp" \
+            javac --release 17 -encoding UTF-8 Pointer.java
+          env -i HOME="$PWD/home" LANG=C.UTF-8 PATH="$JAVA_HOME_17_X64/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$PWD/tmp" \
+            unshare --user --map-root-user --net --pid --fork --kill-child -- python3 -I -u inspect_ui.py
