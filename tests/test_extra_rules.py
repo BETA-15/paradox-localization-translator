@@ -294,6 +294,7 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     assert new.pop('u7.guard.corrupt') == '控えの内容が記録と違うため、復元を止めました。'
     assert new.pop('u7.guard.partial') == '反映済みのファイル\n{files}\n直前の全体の控え\n{path}\n「{tab}」で戻せます。復元すると、その後の別の編集も元に戻ります。'
     assert new.pop('u7.guard.recover_file') == '保存が中断しました。元のファイルを戻しますか？'
+    assert new.pop('u7.guard.retained') == '「._」で始まるファイルに違いがあります。残した場所を確認してください。'
     assert new.pop('u7.guard.held') == '同じ出力先の原稿を保留しました。'
     assert new.pop('u7.guard.legacy') == '壊れているか確かめられない控えです。'
     assert new.pop('u7.guard.interrupted') == '復元が途中で止まりました。今の内容を控えて、復元前に戻しますか？ 退避したフォルダも残します。'
