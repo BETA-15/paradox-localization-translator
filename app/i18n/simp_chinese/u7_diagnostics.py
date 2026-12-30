@@ -1,6 +1,9 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u7.guard.partial': '已更新的文件\n{files}\n写入前的完整备份\n{path}\n请打开“{tab}”恢复。之后的其他修改也会被撤销。',
+    'u7.guard.recover_file': '保存中断。要恢复原文件吗？',
+    'u7.guard.held': '已暂缓写入目标相同的文件。',
     'u7.guard.changed': '保存期间内容发生变化，操作已停止。',
     'u7.guard.collision': '多个文件的输出路径相同，未写入任何文件。',
     'u7.guard.unsafe': '译文为空、已损坏或行数将减少一半以上，已暂停写入。',

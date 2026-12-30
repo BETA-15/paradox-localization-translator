@@ -1,6 +1,9 @@
 """U7 総合診断・バックアップ復元（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.partial': 'Arquivos já atualizados\n{files}\nCópia completa antes da gravação\n{path}\nAbra {tab} para restaurar. Isso também desfaz edições posteriores.',
+    'u7.guard.recover_file': 'Gravação interrompida. Restaurar o arquivo original?',
+    'u7.guard.held': 'Arquivos com o mesmo destino em espera.',
     'u7.guard.changed': 'O conteúdo mudou durante o salvamento. Operação interrompida.',
     'u7.guard.collision': 'Vários arquivos têm o mesmo destino. Nada foi gravado.',
     'u7.guard.unsafe': 'Em espera. A tradução está vazia, corrompida ou perderia pelo menos metade das linhas.',

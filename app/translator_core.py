@@ -420,16 +420,24 @@ def load_json(path: Path, default):
 
 
 _TRANSLATION_LOCK = threading.RLock()
+_written_paths = ContextVar("written_paths", default=None)
+
+
+def written_paths():
+    return tuple(_written_paths.get() or ())
 
 
 @contextmanager
-def translation_write(*, wait=True):
+def translation_write(*, wait=True, track=False):
     """One reentrant gate covers individual files and whole directory swaps."""
     if not _TRANSLATION_LOCK.acquire(blocking=wait):
         raise OSError(i18n.t("u7.history.busy"))
+    token = _written_paths.set({}) if track else None
     try:
         yield
     finally:
+        if token is not None:
+            _written_paths.reset(token)
         _TRANSLATION_LOCK.release()
 
 
@@ -558,6 +566,10 @@ def _backup_entry(folder):
                      pending=False, incomplete=True, created_at=folder.name[:15], count=None)
     stat = folder.stat()
     entry["identity"] = (stat.st_dev, stat.st_ino)
+    original = folder / "original"
+    if original in paths:
+        retained = original.lstat()
+        entry["retained"] = (retained.st_ino, retained.st_size, retained.st_mtime_ns)
     entry["size"] = sum(p.lstat().st_size for p in paths if p.is_symlink() or not p.is_dir())
     return entry
 
@@ -582,7 +594,14 @@ def _verified_backup(row, *, deleting=False):
 
 
 def file_changes(row):
-    return _verified_backup(row)["diff"].read_text(encoding="utf-8")
+    current = _verified_backup(row)
+    text = current["diff"].read_text(encoding="utf-8")
+    original = current["entry_root"] / "original"
+    if not original.is_symlink() and original.is_file():
+        text += f"\n{current['backup']}\n{original}"
+        if _fingerprint(original) != current["digest"]:
+            text += "\n" + _line_changes(current["backup"].read_bytes(), original.read_bytes())[1]
+    return text
 
 
 def restore_file_backup(row):
@@ -609,6 +628,8 @@ def delete_file_backup(row):
     with _TRANSLATION_LOCK:
         current = _verified_backup(row, deleting=True)
         folder = current["entry_root"]
+        if _pending_file(folder).exists():
+            raise ValueError(str(_pending_file(folder)))
         files = folder / "files"
         try:
             paths = _backup_inventory(folder)
@@ -626,7 +647,7 @@ def delete_file_backup(row):
                 if path.parent == files and path.suffix.lower() in (".yml", ".yaml"):
                     copies.append(path)
                 elif path.parent != folder or not (
-                        path.name in {"changes.pending", "changes.txt", "manifest.json"}
+                        path.name in {"changes.pending", "changes.txt", "manifest.json", "original"}
                         or re.fullmatch(r"manifest\.json\.[a-zA-Z0-9_-]+\.tmp", path.name)):
                     raise ValueError(str(path))
             if len(copies) > 1 or (copies and not current["incomplete"] and copies != [current["backup"]]):
@@ -663,15 +684,78 @@ def _mark_written(folder):
             pass
 
 
+def _pending_file(folder):
+    return _history_root().parent / "restore-pending" / ("file-" + folder.name + ".json")
+
+
+def _place_new(temp, path):
+    os.link(temp, path)
+    if (written := _written_paths.get()) is not None:
+        written[path] = True
+
+
+def _publish_file(path, temp, saved, expected):
+    """Retire the original inode, never overwrite a concurrent creator."""
+    if not isinstance(saved, Path):
+        _check_before_replace(path, expected)
+        _place_new(temp, path)
+        return
+    original = saved / "original"
+    marker = _pending_file(saved)
+    # Verify same-volume hard links before making the active name vacant.
+    probe = saved / ".link-test"
+    os.link(saved / "manifest.json", probe)
+    probe.unlink()
+    if path.stat().st_dev != saved.stat().st_dev or os.path.lexists(original):
+        raise OSError(f"{path} — {saved}")
+    save_json(marker, {"file": str(saved)})
+    try:
+        _check_before_replace(path, _backup_digest(saved, expected))
+        path.rename(original)
+        if original.is_symlink() or _fingerprint(original) != expected:
+            raise OSError(f"{path} — " + i18n.t("u7.guard.changed"))
+        if temp is not None:
+            _place_new(temp, path)
+    except Exception:
+        if original.exists() and not original.is_symlink() and not os.path.lexists(path):
+            # If the link itself fails, leave the recovery record for next launch.
+            os.link(original, path)
+        if original.exists() and not os.path.samefile(original, path):
+            marker.unlink(missing_ok=True)
+            raise OSError(f"{path} — {original} — " + i18n.t("u7.guard.changed"))
+        marker.unlink(missing_ok=True)
+        raise
+    marker.unlink()
+    _mark_written(saved)
+
+
+def recover_interrupted_file(marker, confirm):
+    with translation_write():
+        folder = _history_root() / marker.stem.removeprefix("file-")
+        if marker != _pending_file(folder) or load_json(marker, {}) != {"file": str(folder)}:
+            raise ValueError(str(marker))
+        _backup_inventory(folder)
+        row = _read_backup(folder)
+        path = row["target_root"]
+        original = folder / "original"
+        if os.path.lexists(path):
+            # A completed placement or a concurrent editor owns this name.
+            marker.unlink()
+            return
+        if original.is_symlink() or not original.is_file():
+            raise OSError(str(original))
+        if confirm(path, original):
+            os.link(original, path)
+            marker.unlink()
+
+
 def _delete_translation(path):
     with _TRANSLATION_LOCK:
         if path.is_symlink():
             raise ValueError(str(path))
         expected = _fingerprint(path)
         if saved := _prepare_translation(path.resolve(), None):
-            _check_before_replace(path, _backup_digest(saved, expected))
-            path.unlink()
-            _mark_written(saved)
+            _publish_file(path, None, saved, expected)
 
 
 def _replace_translation(path: Path, *, text=None, backup=None, payload=None, mod=None):
@@ -692,9 +776,7 @@ def _replace_translation(path: Path, *, text=None, backup=None, payload=None, mo
             elif path.exists():
                 shutil.copymode(path, temp)
             if saved := _prepare_translation(path, payload, mod):
-                _check_before_replace(path, _backup_digest(saved, expected))
-                temp.replace(path)
-                _mark_written(saved)
+                _publish_file(path, temp, saved, expected)
         finally:
             temp.unlink(missing_ok=True)
 
@@ -3800,12 +3882,16 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             "preserved_existing": preserved}
 
 
+def _destination_key(dest):
+    return unicodedata.normalize("NFC", str(dest.resolve())).casefold()
+
+
 def output_collision(pairs):
     """Resolve all destinations before writing any member, including unreadable inputs."""
     seen = {}
     for source, dest in pairs:
         path = dest.resolve()
-        key = unicodedata.normalize("NFC", str(path)).casefold()
+        key = _destination_key(path)
         if key in seen:
             return f"{seen[key]} / {source} → {dest} — " + i18n.t("u7.guard.collision")
         seen[key] = source
@@ -3815,6 +3901,23 @@ def output_collision(pairs):
 def _translation_plan(sources, base, output, target):
     return [(f, output / remap_rel_dir(f.parent.relative_to(base), target)
              / rename_for_target(f, target, lang)) for f, lang in sources]
+
+
+def _preferred_sources(sources, base, output, target, invalid):
+    """Keep the best source language per destination. Hold only tied winners."""
+    groups = {}
+    plan = _translation_plan(sources, base, output, target)
+    for (path, lang), (_, dest) in zip(sources, plan):
+        groups.setdefault(_destination_key(dest), []).append((source_language_priority(lang, target), path, dest))
+    destinations = {}
+    for group in groups.values():
+        rank = min(row[0] for row in group)
+        winners = [(path, dest) for priority, path, dest in group if priority == rank]
+        destinations.update(winners)
+        if len(winners) > 1:
+            message = f"{winners[0][1]} — " + i18n.t("u7.guard.held")
+            invalid.update((path, message) for path, dest in winners)
+    return destinations
 
 
 def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OLLAMA_URL,
@@ -3968,11 +4071,8 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
     # a second original. Keep target-only repair where there is no such source.
     installed = {_mod_target(f, target_lang, lang) for f, lang in file_info + unreadable if lang != target_lang}
     file_info = [(f, lang) for f, lang in file_info if lang != target_lang or f not in installed]
-    plan = _translation_plan(file_info + unreadable, base_dir, output_path, target_lang)
-    collision = output_collision(plan)
-    if collision:
-        invalid_files.update((f, collision) for f, _ in file_info)
-    destinations = dict(plan)
+    destinations = _preferred_sources(file_info + unreadable, base_dir, output_path, target_lang, invalid_files)
+    file_info = [(p, lang) for p, lang in file_info if p in destinations]
     processed = 0
     total_jobs = total_failed = spaces_removed = 0
     manual_review = False
@@ -5556,12 +5656,8 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     qa_repair_events = []
     qa_backup_dir = (create_qa_repair_backup_dir(Path(qa_backup_root), "chinese_basis_translation")
                      if auto_qa and qa_backup_root else None)
-    plan = _translation_plan(((f, "simp_chinese") for f in chinese_files + unreadable),
-                             base_dir, output_path, target_lang)
-    collision = output_collision(plan)
-    if collision:
-        invalid_files.update((f, collision) for f in chinese_files)
-    destinations = dict(plan)
+    destinations = _preferred_sources([(f, "simp_chinese") for f in chinese_files + unreadable],
+                                      base_dir, output_path, target_lang, invalid_files)
     try:
         for i, f in enumerate(chinese_files, 1):
             if controller:

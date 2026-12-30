@@ -234,6 +234,8 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
     manifest = _checked_snapshot(snapshot, require_hashes=require_hashes) if exact else {}
     safety = safety_root / "localization"
     recorded = _checked_snapshot(safety, require_hashes=True) if safety.is_dir() else {}
+    if target.stat().st_dev != safety_root.stat().st_dev:
+        raise OSError(f"{target} — {safety_root}")
     initial = _inventory(target_loc)
     if recorded:
         baseline = recorded["file_hashes"] if recorded["localization_existed"] else None
@@ -287,7 +289,11 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
                 undo.append((staged, dst, old, expected))
                 if os.path.lexists(dst):
                     raise FileExistsError(str(dst))
-                staged.rename(dst)
+                if exact:
+                    staged.rename(dst)
+                else:
+                    os.link(staged, dst)
+                    staged.unlink()
             for folder in file_records:
                 core._mark_written(folder)
         except Exception:
@@ -314,6 +320,12 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
         for _, dst, old, expected in undo:
             if old is not None:
                 _require_match(old, expected)
+        # Even a matching inode can still be open in another editor.
+        retained = safety_root / ("retained-" + stage.name)
+        for _, _, old, _ in undo:
+            if old is not None:
+                retained.mkdir(exist_ok=True)
+                old.rename(retained / old.name)
         keep = False
     finally:
         if not keep:
@@ -758,6 +770,30 @@ def _target_language_problems(items, diff_requested=False, preset=""):
         if warning and warning not in warnings:
             warnings.append(warning)
     return "", warnings
+
+
+class _PartialOverwrite(str):
+    """Keep recovery notices visible even in a long batch."""
+
+
+def _overwrite_failure(app, exc, backup_root, notify):
+    # Only report this operation's successful placements, not unrelated editor saves.
+    changed = [str(path) for path in core.written_paths() if not path.is_relative_to(backup_root.resolve())]
+    reason = str(exc)
+    if changed:
+        reason = _PartialOverwrite(i18n.t("u7.guard.partial", files="\n".join(changed),
+                                   path=backup_root, tab=i18n.t("p0.tab_label.backup")) + "\n" + reason)
+    if notify:
+        _show_restore_tab(app, changed)
+        messagebox.showerror(APP_NAME, reason)
+    return False, reason
+
+
+def _show_restore_tab(app, partial):
+    app._refresh_backup_restore_entries()
+    tab = vars(app).get("tab_backup_restore")
+    if partial and tab is not None:
+        tab.master.select(tab)
 
 
 def _mapping_problem(item, mappings, lang):
@@ -5839,7 +5875,7 @@ class App(BaseTk):
         try:
             snapshot = Path(e.get('snapshot') or '')
             checked = bool(e.get('exact') and 'file_hashes' in _snapshot_manifest(snapshot))
-            if e.get('manifest', {}).get('file_hashes') is not None and not checked:
+            if (e.get('manifest') or {}).get('file_hashes') is not None and not checked:
                 raise OSError(i18n.t("u7.guard.corrupt"))
         except (OSError, ValueError, TypeError) as exc:
             messagebox.showerror(APP_NAME, str(exc))
@@ -8523,7 +8559,7 @@ class App(BaseTk):
             text += "\n\n" + "\n".join(details[:8])
         messagebox.showinfo(APP_NAME, text)
 
-    @core.translation_write()
+    @core.translation_write(track=True)
     def _merge_missing_only_output(self, item, target_loc: Path, target_root: Path, confirm=True, notify=True):
         """Merge sparse output for the item's language, preserving the legacy Japanese path."""
         target_lang = _overwrite_target_lang(self, item)
@@ -8631,9 +8667,7 @@ class App(BaseTk):
             return True, i18n.t('u1.missing_overwrite_summary', updated=updated, added=len(added_values), validation=validation_text)
         except Exception as exc:
             record_error(i18n.t('u1.overwrite_error'), exc, str(target_root))
-            if notify:
-                messagebox.showerror(APP_NAME, i18n.t('u1.missing_overwrite_failed', error=exc))
-            return False, str(exc)
+            return _overwrite_failure(self, exc, backup_root, notify)
 
     def _source_gap_notice_for_items(self, items):
         """Return a completion notice when English/Chinese source files disagree."""
@@ -8719,7 +8753,7 @@ class App(BaseTk):
                         if row.get("effective") and row.get("stale_translation_candidate")),None)
         return preferred,conflicts
 
-    @core.translation_write()
+    @core.translation_write(track=True)
     def _perform_full_translation_mod_overwrite(self, item, conflict, confirm=True, notify=True):
         """Write target-language output to a linked later translation Mod."""
         target_lang = _overwrite_target_lang(self, item)
@@ -8788,9 +8822,7 @@ class App(BaseTk):
             return True,reason
         except Exception as exc:
             record_error(i18n.t('u6.same_name_file_conflict_translation_mod', target_name=i18n.t("lang." + target_lang)),exc,str(ext_root))
-            if notify:
-                messagebox.showerror(APP_NAME,i18n.t('u6.could_not_overwrite_later_translation_mod', exc=exc, backup_root=backup_root, target_name=i18n.t("lang." + target_lang)))
-            return False,str(exc)
+            return _overwrite_failure(self, exc, backup_root, notify)
 
     def _queue_item_is_completed(self, item):
         status=str(item.get("status", ""))
@@ -8897,7 +8929,7 @@ class App(BaseTk):
             self.mod_status_cache["updated_at_ns"]=time.time_ns()
             core.save_json(MOD_STATUS_CACHE_PATH,self.mod_status_cache)
 
-    @core.translation_write()
+    @core.translation_write(track=True)
     def _perform_external_gap_overwrite(self, item, confirm=True, notify=True):
         """Write translated gap keys to the item's linked target-language Mod."""
         target_lang = _overwrite_target_lang(self, item)
@@ -9008,9 +9040,7 @@ class App(BaseTk):
             return True,reason
         except Exception as e:
             record_error(i18n.t('u6.translation_mod_difference_overwrite', target_name=i18n.t("lang." + target_lang)), e, str(ext_root))
-            if notify:
-                messagebox.showerror(APP_NAME, i18n.t('u6.error_overwriting_differences_to_translation_mod', value=e, backup_root=backup_root, target_name=i18n.t("lang." + target_lang)))
-            return False,str(e)
+            return _overwrite_failure(self, e, backup_root, notify)
 
     def _merge_translation_gaps_into_external_mod(self, item):
         ok,_=self._perform_external_gap_overwrite(item,confirm=True,notify=True)
@@ -9022,7 +9052,7 @@ class App(BaseTk):
             self._save_workspace_state("overwrite_completed")
         return ok
 
-    @core.translation_write()
+    @core.translation_write(track=True)
     def _perform_source_mod_overwrite(self, item, confirm=True, notify=True):
         target_lang = _overwrite_target_lang(self, item)
         problem = _overwrite_language_problem(self, item, external=False)
@@ -9087,9 +9117,7 @@ class App(BaseTk):
             return True, reason
         except Exception as e:
             record_error(i18n.t('u6.direct_mod_overwrite'), e, str(mod_root))
-            if notify:
-                messagebox.showerror(APP_NAME, i18n.t('u6.error_overwriting_files_backup_location', value=e, backup_root=backup_root))
-            return False,str(e)
+            return _overwrite_failure(self, e, backup_root, notify)
 
     def _overwrite_single_item_interactive(self, item, prefer_external=True):
         problem = _overwrite_language_problem(self, item)
@@ -9166,6 +9194,8 @@ class App(BaseTk):
             if not self._closing: messagebox.showinfo(APP_NAME,i18n.t('u6.overwrite_complete_target', target_label=target_label, reason=reason))
         else:
             self.progress_text.set(i18n.t('u6.could_not_overwrite'))
+            if not self._closing:
+                _show_restore_tab(self, isinstance(reason, _PartialOverwrite))
             if reason != i18n.t("p0.reason.cancelled") and not self._closing: messagebox.showinfo(APP_NAME,i18n.t('u6.could_not_overwrite_2', reason=reason))
 
     def _bulk_overwrite_queue_entries(self, entries, queue_kind="normal"):
@@ -9234,7 +9264,9 @@ class App(BaseTk):
                         self._set_overwritten_status(item); self._invalidate_status_cache_for_item(item); success+=1
                         if '⚠' in str(reason): details.append(f'{name}: {reason}')
                     else:
-                        failed+=1; details.append(i18n.t('u6.failed', name=name, reason=reason))
+                        failed+=1
+                        text = i18n.t('u6.failed', name=name, reason=reason)
+                        details.append(_PartialOverwrite(text) if isinstance(reason, _PartialOverwrite) else text)
                 except Exception as exc:
                     failed+=1; details.append(i18n.t('u6.failed_2', name=name, exc=exc)); record_error(i18n.t('u6.bulk_overwrite'),exc,name)
             self.events.put(('bulk_overwrite_done',(success,skipped,failed,details,queue_kind)))
@@ -9249,11 +9281,14 @@ class App(BaseTk):
         if self.queue_items and all(self._queue_item_is_completed(x) for x in self.queue_items): self._delete_session()
         self.progress_text.set(i18n.t('u6.bulk_overwrite_complete_succeeded_skipped_failed', success=success, skipped=skipped, failed=failed))
         summary=i18n.t('u6.bulk_overwrite_complete_succeeded_skipped_failed_2', success=success, skipped=skipped, failed=failed)
+        partial = [d for d in details if isinstance(d, _PartialOverwrite)]
+        others = [d for d in details if not isinstance(d, _PartialOverwrite)]
         if details:
-            summary+=i18n.t('u6.details', value='\n'.join(details[:12]))
-            if len(details)>12: summary+=i18n.t('u6.and_more', value=len(details) - 12)
-        if not self._closing: messagebox.showinfo(APP_NAME,summary)
-        self._refresh_backup_restore_entries()
+            summary+=i18n.t('u6.details', value='\n'.join(partial + others[:12]))
+            if len(others)>12: summary+=i18n.t('u6.and_more', value=len(others) - 12)
+        if not self._closing:
+            _show_restore_tab(self, partial)
+            messagebox.showinfo(APP_NAME,summary)
 
     def overwrite_selected_translation_to_mod(self, item_override=None, prefer_external=True):
         if item_override is not None:
@@ -11830,6 +11865,12 @@ class App(BaseTk):
     def _offer_interrupted_restore(self):
         for marker in sorted((BACKUP_ROOT / "restore-pending").glob("*.json")):
             try:
+                if marker.name.startswith("file-"):
+                    def confirm(path, original):
+                        return messagebox.askyesno(APP_NAME, i18n.t("u7.guard.recover_file") +
+                                                   f"\n{path}\n{original}", default="no", icon="warning")
+                    core.recover_interrupted_file(marker, confirm)
+                    continue
                 record = core.load_json(marker, {})
                 safety = Path(record["safety"]).resolve()
                 if not safety.is_relative_to(BACKUP_ROOT.resolve()) or safety.name != "localization":

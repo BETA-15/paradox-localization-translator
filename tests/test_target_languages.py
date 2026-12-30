@@ -239,8 +239,7 @@ def test_qa_on_french_output_reports_no_japanese_specific_errors():
     assert not same
 
 
-def test_multiple_original_languages_targeting_one_file_are_held(tmp_path, monkeypatch):
-    """同じ出力に重なる2原文は送信前に保留する。"""
+def test_simplified_chinese_precedes_french_for_same_output(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(core, "translate_batch", _fake_translate(calls))
     src = _mod(tmp_path / "mod" / "localization",
@@ -249,8 +248,8 @@ def test_multiple_original_languages_targeting_one_file_are_held(tmp_path, monke
     for target in ("korean", "japanese"):
         calls.clear()
         result = core.run_translation(src, tmp_path / target, target_lang=target, verbose=False, auto_qa=False)
-        assert not calls and result["skipped"] == 2, target
-        assert not list((tmp_path / target).rglob("*.yml"))
+        assert {call[0] for call in calls} == {"simp_chinese"}, target
+        assert result["processed"] == 1
 
 
 def test_dual_source_cache_hits_on_second_run_when_chinese_is_the_source(tmp_path, monkeypatch):

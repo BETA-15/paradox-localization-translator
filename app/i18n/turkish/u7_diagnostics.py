@@ -1,6 +1,9 @@
 """U7 総合診断・バックアップ復元（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.partial': 'Güncellenen dosyalar\n{files}\nYazmadan önceki tam yedek\n{path}\nGeri yüklemek için {tab} sekmesini açın. Sonraki düzenlemeler de geri alınır.',
+    'u7.guard.recover_file': 'Kayıt kesildi. Özgün dosya geri yüklensin mi?',
+    'u7.guard.held': 'Hedefi aynı olan dosyalar bekletildi.',
     'u7.guard.changed': 'Kaydederken içerik değişti. İşlem durduruldu.',
     'u7.guard.collision': 'Birden çok dosyanın hedefi aynı. Hiçbir dosya yazılmadı.',
     'u7.guard.unsafe': 'Bekletildi. Çeviri boş, bozuk veya satırların en az yarısı kaybolacak.',

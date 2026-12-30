@@ -257,8 +257,15 @@ def test_r1546_legacy_rollback_and_recovery(tmp_path, monkeypatch):
         _write(loc / "japanese" / name, "current")
         _write(snap / "japanese" / name, "past")
     rename = Path.rename
+    import os
+    link = os.link
+    def refuse_placement(path, dst):
+        if path.name == "new-1":
+            raise PermissionError()
+        return link(path, dst)
+    monkeypatch.setattr(os, "link", refuse_placement)
     def fail(path, dst):
-        if path.name == "new-1" or (double and path.name == "old-1"):
+        if double and path.name == "old-1":
             raise PermissionError()
         return rename(path, dst)
 

@@ -1,6 +1,9 @@
 """U7 総合診断・バックアップ復元（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.partial': 'Bereits aktualisierte Dateien\n{files}\nVollsicherung vor dem Schreiben\n{path}\nZum Wiederherstellen {tab} öffnen. Auch spätere Änderungen werden rückgängig gemacht.',
+    'u7.guard.recover_file': 'Speichern unterbrochen. Originaldatei wiederherstellen?',
+    'u7.guard.held': 'Dateien mit gleichem Ziel zurückgestellt.',
     'u7.guard.changed': 'Inhalt beim Speichern geändert. Vorgang gestoppt.',
     'u7.guard.collision': 'Mehrere Dateien haben dasselbe Ziel. Nichts geschrieben.',
     'u7.guard.unsafe': 'Zurückgestellt. Die Übersetzung ist leer, beschädigt oder würde mindestens die Hälfte der Zeilen verlieren.',

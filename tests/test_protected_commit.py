@@ -264,3 +264,214 @@ def test_retry_after_fixing_broken_destination(app, monkeypatch):
     c.run_translation(app.loc, app.out, auto_qa=False)
     assert not c.read_review(app.dest)
     assert '新訳' in c.read_localization_text(app.dest)
+
+
+@pytest.mark.parametrize('exact', [True, False])
+def test_legacy_without_manifest_warns_and_restores(app, monkeypatch, exact):
+    from queue import Queue
+    d = m.BACKUP_ROOT / ('総合診断/20261230_113001/mod/localization' if exact else '20261230_110000_mod')
+    write(d/app.rel, blob('旧'))
+    app._translation_status_rows_for_restore = Mock(return_value=[])
+    app._known_mod_roots_for_restore = Mock(return_value=[app.mod])
+    app._refresh_operation_states = Mock()
+    app.events = Queue()
+    app.backup_restore_btn = Mock()
+    app.backup_restore_summary_var = Mock()
+    app.backup_restore_operation_thread = None
+    app.backup_restore_tree = Mock()
+    app.backup_restore_tree.selection.return_value = ['row']
+    entry, = [e for e in app._collect_backup_restore_entries_background() if e.get('snapshot') == d]
+    app.backup_restore_entry_map = {'row':entry}
+    ask = Mock(return_value=True)
+    monkeypatch.setattr(m.messagebox, 'askyesno', ask)
+    app._restore_selected_backup()
+    app.backup_restore_operation_thread.join(4)
+    assert m.i18n.t('u7.guard.legacy') in ask.call_args.args[1]
+    assert app.events.get_nowait()[0]=='backup_restore_done'
+    assert app.live.read_bytes()==blob('旧')
+
+
+@pytest.mark.parametrize('linked', [True,False])
+@pytest.mark.parametrize('at', [0,1,2])
+def test_partial_progress(app, monkeypatch, linked, at):
+    import shutil
+    files = [app.live]
+    for name in ('y','z'):
+        files.append(write(app.live.with_name(name+'_l_japanese.yml'),blob()))
+        write(app.dest.with_name(files[-1].name),blob('新訳'))
+    cp=shutil.copy2
+    def fail(p,q,*a,**kw):
+        if p==files[at] and Path(q).is_relative_to(c._history_root()):
+            raise OSError(28,'full')
+        return cp(p,q,*a,**kw)
+    monkeypatch.setattr(shutil,'copy2',fail)
+    if linked:
+        result=app._perform_full_translation_mod_overwrite(app.item,dict(path=str(app.mod),
+                    localization=str(app.loc)),confirm=False,notify=False)
+    else:
+        result=app._perform_source_mod_overwrite(app.item,confirm=False,notify=False)
+    assert not result[0]
+    app._closing=False
+    app.progress_text=Mock()
+    app._refresh_backup_restore_entries=Mock()
+    app.tab_backup_restore=Mock()
+    info=Mock()
+    monkeypatch.setattr(m.messagebox,'showinfo',info)
+    app._apply_single_overwrite_done(app.item,*result,'test')
+    app._refresh_backup_restore_entries.assert_called_once()
+    msg=info.call_args.args[1]
+    manifest,=m.BACKUP_ROOT.rglob('backup_manifest.json')
+    if at:
+        assert str(manifest.parent) in msg and all(f.name in msg for f in files[:at])
+        app.tab_backup_restore.master.select.assert_called_once_with(app.tab_backup_restore)
+    assert all(p.read_bytes()==blob() for p in files[at:])
+
+
+@pytest.mark.parametrize('extra', [('german',),('french',),('simp_chinese',),('simp_chinese','korean')])
+def test_language_precedence(app, extra, monkeypatch):
+    app.live.unlink()
+    for lang in ('english',*extra):
+        write(app.loc/lang/f'map_l_{lang}.yml',blob('Map',lang))
+    write(app.loc/'english/west_l_english.yml',blob('West','english',2))
+    calls=Mock(side_effect=lambda u,m,j,*a,**kw:['訳']*len(j))
+    monkeypatch.setattr(c,'translate_batch',calls)
+    r=c.run_translation(app.loc,app.out,auto_qa=False,dual_source=False)
+    assert r['processed']==2 and sum(len(call.args[2]) for call in calls.call_args_list)==6
+    assert app.dest.with_name('west_l_japanese.yml').exists()
+
+
+@pytest.mark.parametrize('zh',[True,False])
+def test_only_conflicting_origin_is_held(app,zh,monkeypatch):
+    lang='simp_chinese' if zh else 'english'
+    for folder in (app.loc,app.loc/lang):
+        write(folder/f'map_l_{lang}.yml',blob('Map',lang))
+    write(app.loc/lang/f'west_l_{lang}.yml',blob('West',lang,2))
+    monkeypatch.setattr(c,'translate_batch',lambda u,m,j,*a,**kw:['訳']*len(j))
+    run=c.run_chinese_basis_translation if zh else c.run_translation
+    r=run(app.loc,app.out,auto_qa=False)
+    assert r['skipped']==2 and app.dest.read_bytes()==blob('新訳')
+    assert app.dest.with_name('west_l_japanese.yml').exists()
+
+
+@pytest.mark.parametrize('operation',['existing','new','delete'])
+@pytest.mark.parametrize('atomic',[True,False])
+def test_outside_save_after_check(app,monkeypatch,operation,atomic):
+    p=app.live
+    if operation=='new':
+        p.unlink()
+    check=c._check_before_replace
+    latest=blob('外部編集')
+    def edit(path,expected):
+        check(path,expected)
+        if atomic:
+            write(app.mod/'other.tmp',latest).replace(path)
+        else:
+            write(path,latest)
+    monkeypatch.setattr(c,'_check_before_replace',edit)
+    try:
+        if operation=='delete':
+            c._delete_translation(p)
+        else:
+            c._replace_translation(p,payload=blob('新'))
+    except OSError:
+        pass
+    assert p.read_bytes()==latest
+
+
+@pytest.mark.parametrize('whole',[True,False])
+def test_late_open_handle(app,whole):
+    snap=app.save()/'localization'
+    write(app.live,blob('途中'))
+    with app.live.open('r+b') as held:
+        if whole:
+            m._restore_snapshot(snap,app.mod,app.loc,True,app.safety())
+        else:
+            c._replace_translation(app.live,payload=blob('新'))
+        held.write(blob('遅延'))
+        held.truncate()
+    assert blob('遅延') in tree(m.BACKUP_ROOT if whole else c._history_root()).values()
+
+
+@pytest.mark.parametrize('operation',['overwrite','delete'])
+def test_file_cut_and_recovery(app,monkeypatch,operation):
+    rename=Path.rename
+    def cut(p,dst):
+        result=rename(p,dst)
+        if p==app.live:
+            raise SystemExit()
+        return result
+    with monkeypatch.context() as ctx:
+        ctx.setattr(Path,'rename',cut)
+        with pytest.raises(SystemExit):
+            if operation=='overwrite':
+                c._replace_translation(app.live,payload=blob('新'))
+            else:
+                c._delete_translation(app.live)
+    assert not app.live.exists()
+    ask=Mock(side_effect=[False,True])
+    monkeypatch.setattr(m.messagebox,'askyesno',ask)
+    app._offer_interrupted_restore()
+    assert not app.live.exists()
+    app._offer_interrupted_restore()
+    app._offer_interrupted_restore()
+    assert app.live.read_bytes()==blob() and ask.call_count==2
+
+
+def test_editor_creates_in_gap(app,monkeypatch):
+    rename=Path.rename
+    def create(p,dst):
+        result=rename(p,dst)
+        if p==app.live:
+            write(p,blob('別の編集'))
+        return result
+    monkeypatch.setattr(Path,'rename',create)
+    with pytest.raises(OSError):
+        c._replace_translation(app.live,payload=blob('新'))
+    assert app.live.read_bytes()==blob('別の編集')
+    assert blob() in tree(c._history_root()).values()
+
+
+def test_retired_visible_and_user_deleted(app):
+    with app.live.open('r+b') as held:
+        c._replace_translation(app.live,payload=blob('新'))
+        held.write(blob('遅延'))
+        held.truncate()
+    row,=c.file_backups()
+    assert '遅延' in c.file_changes(row)
+    assert row['size'] >= len(blob())+len(blob('遅延'))
+    c.delete_file_backup(row)
+    assert not row['entry_root'].exists() and app.live.read_bytes()==blob('新')
+
+
+def test_unsupported_links_do_not_move_original(app,monkeypatch):
+    import os
+    monkeypatch.setattr(os, 'link', Mock(side_effect=OSError('no links')))
+    with pytest.raises(OSError):
+        c._replace_translation(app.live,payload=blob('新'))
+    assert app.live.read_bytes()==blob()
+    assert not list(m.BACKUP_ROOT.rglob('original'))
+
+
+def test_late_save_invalidates_delete_selection(app):
+    with app.live.open('r+b') as held:
+        c._replace_translation(app.live,payload=blob('新'))
+        row,=c.file_backups()
+        held.write(blob('遅れて保存'))
+        held.truncate()
+    with pytest.raises(ValueError):
+        c.delete_file_backup(row)
+    assert (row['entry_root']/'original').read_bytes()==blob('遅れて保存')
+
+
+def test_batch_does_not_truncate_recovery_notice(app,monkeypatch):
+    app._closing=False
+    app.queue_items=[]
+    app.tab_backup_restore=Mock()
+    app.progress_text=Mock()
+    app._refresh_backup_restore_entries=Mock()
+    app._refresh_queue_tree=app._refresh_chinese_queue_tree=app._save_workspace_state=Mock()
+    info=Mock()
+    monkeypatch.setattr(m.messagebox,'showinfo',info)
+    app._apply_bulk_overwrite_done(0,0,14,['other']*13+[m._PartialOverwrite('recovery-path')],'normal')
+    assert 'recovery-path' in info.call_args.args[1]
+    app.tab_backup_restore.master.select.assert_called_once_with(app.tab_backup_restore)

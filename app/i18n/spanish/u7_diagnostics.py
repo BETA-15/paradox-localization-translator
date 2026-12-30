@@ -1,6 +1,9 @@
 """U7 総合診断・バックアップ復元（spanish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.partial': 'Archivos ya actualizados\n{files}\nCopia completa previa\n{path}\nAbre {tab} para restaurar. También se desharán los cambios posteriores.',
+    'u7.guard.recover_file': 'Se interrumpió el guardado. ¿Restaurar el archivo original?',
+    'u7.guard.held': 'Se aplazaron los archivos con el mismo destino.',
     'u7.guard.changed': 'El contenido cambió al guardar. Se detuvo la operación.',
     'u7.guard.collision': 'Varios archivos tienen el mismo destino. No se escribió ninguno.',
     'u7.guard.unsafe': 'En espera. La traducción está vacía, dañada o perdería al menos la mitad de las líneas.',
