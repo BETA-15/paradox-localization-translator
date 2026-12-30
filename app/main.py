@@ -4039,7 +4039,7 @@ class App(BaseTk):
         ttk.Label(target,textvariable=self.search_mod_status_var,foreground="#555").grid(row=1,column=1,sticky="sw",padx=(8,0))
         WrappingLabel(target,text=i18n.t('u3.search_scope'),foreground="#666").grid(row=2,column=0,columnspan=2,sticky="w",pady=(4,0))
 
-        ttk.Label(t, textvariable=self.search_summary_var).pack(anchor="w", pady=(7,4))
+        ttk.Label(t, textvariable=self.search_summary_var).pack(anchor="w", pady=(3,2))
         paned = ttk.Panedwindow(t, orient="horizontal"); paned.pack(fill="both", expand=True)
         left = ttk.Frame(paned); right = ttk.Frame(paned); paned.add(left, weight=3); paned.add(right, weight=2)
         search_table = ttk.Frame(left)
@@ -4062,8 +4062,8 @@ class App(BaseTk):
         self.search_selected_var = tk.StringVar(value=i18n.t('u3.select_result'))
         save_button = ttk.Button(right, text=i18n.t('u3.save_japanese'), command=self.save_search_value)
         save_button.pack(side="bottom", anchor="w")
+        self.search_edit_text = tk.Text(right, height=1, wrap="word"); self.search_edit_text.pack(side="bottom", fill="both", expand=True, pady=(1,1))
         WrappingLabel(right, textvariable=self.search_selected_var).pack(fill="x", anchor="w")
-        self.search_edit_text = tk.Text(right, height=1, wrap="word"); self.search_edit_text.pack(fill="both", expand=True, pady=(6,6))
         save_button.lift(self.search_edit_text)
         self.after_idle(self.refresh_translation_search_mods)
 

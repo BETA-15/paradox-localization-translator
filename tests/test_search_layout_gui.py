@@ -68,6 +68,7 @@ def test_focus_moves_from_editor_to_save_button(search_app):
 def test_search_controls_fit_at_minimum_size(search_app):
     app, i18n = search_app
     previous = app.geometry()
+    selection = app.search_selected_var.get()
     try:
         app.geometry("%dx%d" % app.minsize())
         app.update()
@@ -77,8 +78,13 @@ def test_search_controls_fit_at_minimum_size(search_app):
         actions = target.grid_slaves(row=0, column=1)[0]
         for key in ("u3.refresh_mods", "u3.select_all", "u3.deselect_all"):
             assert_button_fits(actions, i18n.t(key))
+        app.search_selected_var.set("Sea / localization / japanese\nsea_l_japanese.yml / k0")
+        app.update_idletasks()
+        assert_button_fits(app.search_edit_text.master, i18n.t("u3.save_japanese"))
         assert app.search_edit_text.winfo_ismapped()
+        assert app.search_edit_text.winfo_height() >= app.search_edit_text.winfo_reqheight()
         assert app.search_tree.winfo_ismapped()
     finally:
+        app.search_selected_var.set(selection)
         app.geometry(previous)
         app.update_idletasks()
