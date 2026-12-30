@@ -1,6 +1,12 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u7.guard.changed': '保存期间内容发生变化，操作已停止。',
+    'u7.guard.collision': '多个文件的输出路径相同，未写入任何文件。',
+    'u7.guard.unsafe': '译文为空、已损坏或行数将减少一半以上，已暂停写入。',
+    'u7.guard.corrupt': '备份与记录不符，已停止恢复。',
+    'u7.guard.legacy': '旧备份没有校验值，无法检查是否损坏。',
+    'u7.guard.interrupted': '恢复已中断。要备份当前文件并回到恢复前的状态吗？临时文件夹也会保留。',
     'u7.restore_retry': '保存失败。下次启动时会再次询问是否恢复。',
     'u7.history.incomplete': '未完成（无法恢复）',
     'u7.history.remaining': '删除未完成。剩余文件夹及内容\n{path}\n{items}',

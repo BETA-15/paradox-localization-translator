@@ -239,8 +239,8 @@ def test_qa_on_french_output_reports_no_japanese_specific_errors():
     assert not same
 
 
-def test_without_english_simplified_chinese_is_preferred_over_other_languages(tmp_path, monkeypatch):
-    """英語が無く仏語と中国語があるとき、簡体字中国語を原文にする（日本語でも同じ。v0.11.80 までは仏語）。"""
+def test_multiple_original_languages_targeting_one_file_are_held(tmp_path, monkeypatch):
+    """同じ出力に重なる2原文は送信前に保留する。"""
     calls = []
     monkeypatch.setattr(core, "translate_batch", _fake_translate(calls))
     src = _mod(tmp_path / "mod" / "localization",
@@ -248,8 +248,9 @@ def test_without_english_simplified_chinese_is_preferred_over_other_languages(tm
                 "simp_chinese/ev_l_simp_chinese.yml": ZH})
     for target in ("korean", "japanese"):
         calls.clear()
-        core.run_translation(src, tmp_path / target, target_lang=target, verbose=False, auto_qa=False)
-        assert {c[0] for c in calls} == {"simp_chinese"}, target
+        result = core.run_translation(src, tmp_path / target, target_lang=target, verbose=False, auto_qa=False)
+        assert not calls and result["skipped"] == 2, target
+        assert not list((tmp_path / target).rglob("*.yml"))
 
 
 def test_dual_source_cache_hits_on_second_run_when_chinese_is_the_source(tmp_path, monkeypatch):
@@ -257,11 +258,12 @@ def test_dual_source_cache_hits_on_second_run_when_chinese_is_the_source(tmp_pat
     calls = []
     monkeypatch.setattr(core, "translate_batch", _fake_translate(calls))
     src = _mod(tmp_path / "mod" / "localization",
-               {"french/ev_l_french.yml": 'l_french:\n greet:0 "Bonjour $NAME$"\n title:0 "Le conseil a approuvé la loi"\n',
-                "simp_chinese/ev_l_simp_chinese.yml": ZH})
+               {"simp_chinese/ev_l_simp_chinese.yml": ZH})
     for target in ("korean", "japanese"):
+        calls.clear()
         out = tmp_path / target
         core.run_translation(src, out, target_lang=target, verbose=False, auto_qa=False, dual_source=True)
+        assert {c[0] for c in calls} == {"simp_chinese"}
         calls.clear()
         core.run_translation(src, out, target_lang=target, verbose=False, auto_qa=False, dual_source=True)
         assert calls == [], target

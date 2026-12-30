@@ -377,6 +377,15 @@ def test_japanese_matches_dc13312(tmp_path, monkeypatch, operation):
         backup = {str(path.relative_to(manifest_path.parent)): path.read_bytes()
                   for path in manifest_path.parent.rglob('*.yml')}
         manifest = json.loads(manifest_path.read_text())
+        if label == "new":
+            import hashlib
+            assert manifest["schema_version"] == 3
+            loc = manifest_path.parent / "localization"
+            assert manifest.pop("file_hashes") == {
+                path.relative_to(loc).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in loc.rglob("*") if path.is_file()}
+            # Compare every field of the old format after checking the new ones.
+            manifest["schema_version"] = 2
         for key in ('created_at', 'stamp', 'timestamp'):
             manifest.pop(key, None)
         manifest = str(manifest).replace(str(root), '<root>')

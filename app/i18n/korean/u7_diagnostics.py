@@ -1,6 +1,12 @@
 """U7 종합 진단·백업 복원（korean）。키 앞에는 단위 이름을 붙입니다."""
 
 STRINGS = {
+    'u7.guard.changed': '저장 중에 내용이 변경되어 중단했습니다.',
+    'u7.guard.collision': '여러 파일의 저장 위치가 같아 쓰기를 중단했습니다.',
+    'u7.guard.unsafe': '번역이 비어 있거나 손상되었거나 줄 수가 절반 이하로 줄어들어 보류했습니다.',
+    'u7.guard.corrupt': '백업이 기록과 달라 복원을 중단했습니다.',
+    'u7.guard.legacy': '이전 백업에 체크섬이 없어 손상 여부를 확인할 수 없습니다.',
+    'u7.guard.interrupted': '복원이 중단되었습니다. 현재 파일을 백업하고 복원 전 상태로 되돌릴까요? 임시 폴더도 보관합니다.',
     'u7.restore_retry': '저장하지 못했습니다. 다음 실행 시 복원 여부를 다시 묻습니다.',
     'u7.history.incomplete': '미완료(복원 불가)',
     'u7.history.remaining': '삭제가 완료되지 않았습니다. 남은 폴더와 항목\n{path}\n{items}',

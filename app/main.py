@@ -178,15 +178,80 @@ def _record_written_target(backup_root, metadata, target_lang):
         core.save_json(backup_root / "backup_manifest.json", metadata)
 
 
-def _restore_snapshot(snapshot, target, target_loc, exact, safety_root):
-    # Keep staging outside localization so the whole directory can be renamed.
+def _inventory(root):
+    """Names and raw file digests, including hidden files. Never ignore unreadable subtrees."""
+    if root.is_symlink():
+        raise OSError(str(root))
+    if not root.is_dir():
+        if root.exists():
+            raise NotADirectoryError(str(root))
+        return None
+    result = {}
+    pending = [root]
+    while pending:
+        for path in pending.pop().iterdir():
+            if path.is_symlink():
+                raise OSError(str(path))
+            if path.is_dir():
+                pending.append(path)
+            elif path.is_file():
+                result[path.relative_to(root).as_posix()] = core._fingerprint(path)
+            else:
+                raise OSError(str(path))
+    return result
+
+
+def _require_match(path, expected, *, backup=False):
+    actual = _inventory(path) if isinstance(expected, dict) else core._fingerprint(path)
+    if actual != expected:
+        reason = i18n.t("u7.guard.corrupt") if backup else i18n.t("u7.guard.changed")
+        raise OSError(f"{path} — {reason}")
+
+
+def _snapshot_manifest(snapshot):
+    path = snapshot.parent / 'backup_manifest.json'
+    if not path.exists():
+        return {}
+    data = core.load_json(path, None)
+    if not isinstance(data, dict) or (data.get('schema_version', 0) >= 3 and
+                                     not isinstance(data.get('file_hashes'), dict)):
+        raise OSError(f"{path} — " + i18n.t("u7.guard.corrupt"))
+    return data
+
+
+def _checked_snapshot(snapshot, *, require_hashes=False):
+    manifest = _snapshot_manifest(snapshot)
+    hashes = manifest.get('file_hashes')
+    if not snapshot.is_dir() or (require_hashes and hashes is None):
+        raise OSError(f"{snapshot} — " + i18n.t("u7.guard.corrupt"))
+    if hashes is not None:
+        _require_match(snapshot, hashes, backup=True)
+    return manifest
+
+
+@core.translation_write()
+def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, require_hashes=False):
+    manifest = _checked_snapshot(snapshot, require_hashes=require_hashes) if exact else {}
+    safety = safety_root / "localization"
+    recorded = _checked_snapshot(safety, require_hashes=True) if safety.is_dir() else {}
+    initial = _inventory(target_loc)
+    if recorded:
+        baseline = recorded["file_hashes"] if recorded["localization_existed"] else None
+        if initial != baseline:
+            raise OSError(f"{target_loc} — " + i18n.t("u7.guard.changed"))
     stage = Path(tempfile.mkdtemp(prefix=".plt-restore-", dir=target))
     changes = []
     keep = False
+    marker = None
     try:
         if exact:
-            shutil.copytree(snapshot, stage / "new")
-            changes.append((stage / "new", target_loc))
+            staged = stage / "new"
+            shutil.copytree(snapshot, staged)
+            incoming = manifest.get("file_hashes")
+            if incoming is None:
+                incoming = _inventory(snapshot)
+            _require_match(staged, incoming, backup=True)
+            changes.append((staged, target_loc, initial))
         else:
             for fp in snapshot.rglob("*"):
                 if not fp.is_file() or fp.name == "backup_manifest.json":
@@ -198,43 +263,62 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root):
                     raise IsADirectoryError(str(dst))
                 staged = stage / f"new-{len(changes)}"
                 shutil.copy2(fp, staged)
-                changes.append((staged, dst))
-        # A legacy partial restore replaces files. A full restore can also remove
-        # files absent from the snapshot. Back up *all* changes before the first move.
+                changes.append((staged, dst, core._fingerprint(dst)))
         file_records = []
-        for staged, dst in changes:
+        for staged, dst, expected in changes:
             if exact and core._history_root().is_relative_to(dst.resolve()):
                 raise ValueError(str(dst))
             for existing in dst.rglob("*") if exact else [dst]:
                 if existing.is_file() and existing.suffix.lower() in (".yml", ".yaml"):
                     incoming = staged / existing.relative_to(dst) if exact else staged
                     file_records.append(core._prepare_translation(existing.resolve(), incoming.read_bytes() if incoming.is_file() else None))
+        if recorded:
+            marker = BACKUP_ROOT / "restore-pending" / (stage.name + ".json")
+            core.save_json(marker, {"safety": str(safety), "stage": str(stage)})
         undo = []
         try:
-            for index, (staged, dst) in enumerate(changes):
+            for index, (staged, dst, expected) in enumerate(changes):
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 old = None
+                _require_match(dst, expected)
                 if os.path.lexists(dst):
                     old = stage / f"old-{index}"
                     dst.rename(old)
-                undo.append((staged, dst, old))
+                undo.append((staged, dst, old, expected))
+                if os.path.lexists(dst):
+                    raise FileExistsError(str(dst))
                 staged.rename(dst)
             for folder in file_records:
                 core._mark_written(folder)
         except Exception:
-            for staged, dst, old in reversed(undo):
+            for staged, dst, old, expected in reversed(undo):
                 try:
                     if not staged.exists():
                         dst.rename(staged)
                     if old is not None:
+                        if os.path.lexists(dst):
+                            raise FileExistsError(str(dst))
                         old.rename(dst)
                 except OSError:
                     keep = True
             if keep:
                 raise OSError(f"{i18n.t('u9.restore_recovery')} {stage} / {safety_root}")
             raise
+        except BaseException:
+            keep = True
+            raise
+        # No old tree may be discarded if it differs from the verified safety copy.
+        keep = True
+        if recorded:
+            _checked_snapshot(safety, require_hashes=True)
+        for _, dst, old, expected in undo:
+            if old is not None:
+                _require_match(old, expected)
+        keep = False
     finally:
         if not keep:
+            if marker:
+                marker.unlink(missing_ok=True)
             shutil.rmtree(stage, ignore_errors=True)
 
 
@@ -676,6 +760,34 @@ def _target_language_problems(items, diff_requested=False, preset=""):
     return "", warnings
 
 
+def _mapping_problem(item, mappings, lang):
+    problem = core.output_collision((src, dst) for src, dst, _ in mappings)
+    if not problem:
+        for src, dst, _ in mappings:
+            new, invalid = core._existing_values(src, lang)
+            old, unsafe = core._existing_values(dst, lang)
+            if invalid or unsafe or core.unsafe_replacement(new, old):
+                problem = f"{src} → {dst} — " + i18n.t("u7.guard.unsafe")
+                break
+    if problem:
+        item["status"] = status_value("unresolved_error")
+    return problem
+
+
+def _patch_problem(item, generated, output, loc, lang):
+    plan = core._translation_plan(((src, lang) for src in generated), output, loc, lang)
+    problem = core.output_collision(plan)
+    if not problem:
+        for path in [*generated, *_generated_language_files(loc, lang)]:
+            notes = path.name.startswith("paradox_localization_translator_missing_l_")
+            if core._existing_values(path, lang, allow_notes=notes)[1]:
+                problem = f"{path} — " + i18n.t("u7.guard.unsafe")
+                break
+    if problem:
+        item["status"] = status_value("unresolved_error")
+    return problem
+
+
 def _invalid_output_problem(item, files):
     # 旧版が完了とした出力も、Modを書き換える前に全ファイルを確かめる。
     for path in files:
@@ -683,8 +795,14 @@ def _invalid_output_problem(item, files):
         if review:
             item["status"] = status_value("quote_review", count=max(1, len(review["rows"])))
             return f"{path} — " + i18n.t("review.blocked" if review.get("blocked") else "review.button")
-        lines = core.localization_lines(core.read_localization_text(path))
-        _, rows = core._source_issue(lines)
+        try:
+            lines = core.localization_lines(core.read_localization_text(path))
+            issue, rows = core._source_issue(lines)
+        except (OSError, UnicodeError, ValueError):
+            issue, rows = True, []
+        if issue and not rows:
+            item["status"] = status_value("unresolved_error")
+            return f"{path} — " + i18n.t("u7.guard.unsafe")
         if rows:
             item["status"] = status_value("unresolved_error")
             return core.invalid_source_message(path, rows)
@@ -2070,6 +2188,19 @@ def _scrub_persisted_session_secrets(paths=None) -> int:
 def _automatic_output_root() -> Path:
     OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
     return OUTPUT_ROOT
+
+
+def _save_editor(action):
+    from functools import wraps
+
+    @wraps(action)
+    def save(self):
+        try:
+            with core.translation_write(wait=False):
+                return action(self)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+    return save
 
 
 class App(BaseTk):
@@ -5219,6 +5350,7 @@ class App(BaseTk):
             pass
         return max(highest, legacy) + 1
 
+    @core.translation_write()
     def _create_full_localization_snapshot(self, target_root, backup_kind, *, category='上書き', source_mod_name='', state_label='', stamp=None, target_lang=None, backup_kind_id=None):
         target_root=Path(target_root)
         if core.is_localization_dir_name(target_root.name):
@@ -5248,13 +5380,17 @@ class App(BaseTk):
             root = root.with_name(root.name + "_" + os.urandom(6).hex())
             root.mkdir(parents=True, exist_ok=False)
         dst=root / 'localization'
-        existed=loc.exists() and loc.is_dir()
+        source_files = _inventory(loc)
+        existed = source_files is not None
         if existed:
             shutil.copytree(loc, dst)
         else:
             dst.mkdir(parents=True, exist_ok=True)
+        _require_match(dst, source_files or {}, backup=True)
+        _require_match(loc, source_files)
         manifest={
-            'schema_version': 2,
+            'schema_version': 3,
+            'file_hashes': source_files or {},
             'app_version': APP_VERSION,
             'created_at': datetime.now().isoformat(timespec='seconds'),
             'timestamp': stamp,
@@ -5275,6 +5411,8 @@ class App(BaseTk):
         if backup_kind_id and target_lang and target_lang != core.DEFAULT_TARGET_LANG:
             manifest["backup_kind_id"] = backup_kind_id
         core.save_json(root / 'backup_manifest.json', manifest)
+        if core.load_json(root / 'backup_manifest.json', None) != manifest:
+            raise OSError(str(root))
         return root, manifest
 
     def _build_backup_restore_tab(self):
@@ -5698,6 +5836,16 @@ class App(BaseTk):
             messagebox.showerror(APP_NAME,i18n.t('u7.cannot_identify_the_target_mod_no')); return
         gen=i18n.t('u7.generation_2', value=int(e['generation'])) if e.get('generation') else i18n.t('u7.generation_not_recorded')
         warning=(i18n.t('u7.restore_this_backup_game_target_mod', game=ui_status.game_label(e.get('game')), mod=e['mod'], gen=gen, kind=ui_status.backup_kind_label(str(e['kind'])), state=e['state'], target=target))
+        try:
+            snapshot = Path(e.get('snapshot') or '')
+            checked = bool(e.get('exact') and 'file_hashes' in _snapshot_manifest(snapshot))
+            if e.get('manifest', {}).get('file_hashes') is not None and not checked:
+                raise OSError(i18n.t("u7.guard.corrupt"))
+        except (OSError, ValueError, TypeError) as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+            return
+        if not checked:
+            warning += "\n" + i18n.t("u7.guard.legacy")
         if not e.get('exact'):
             warning=i18n.t('u7.this_legacy_partial_backup_restores_only', warning=warning)
         if not messagebox.askyesno(i18n.t('u7.confirm_backup_restoration'),i18n.t('u7.continue', warning=warning),icon='warning'): return
@@ -5707,9 +5855,12 @@ class App(BaseTk):
             try:
                 if not e.get("snapshot") or not Path(e["snapshot"]).is_dir():
                     raise FileNotFoundError(str(e.get("snapshot")))
-                safety_root,_=self._create_full_localization_snapshot(target,'復元前退避',category='復元前退避',state_label=i18n.t('u7.entire_localization_folder_immediately_before_backup'))
-                target_loc=core.localization_dir_path(target)
-                _restore_snapshot(Path(e["snapshot"]),target,target_loc,e.get("exact"),safety_root)
+                with core.translation_write():
+                    if checked:
+                        _checked_snapshot(snapshot, require_hashes=True)
+                    safety_root,_=self._create_full_localization_snapshot(target,'復元前退避',category='復元前退避',state_label=i18n.t('u7.entire_localization_folder_immediately_before_backup'))
+                    target_loc=core.localization_dir_path(target)
+                    _restore_snapshot(Path(e["snapshot"]),target,target_loc,e.get("exact"),safety_root, require_hashes=checked)
                 self._invalidate_mod_status_cache_paths([str(target)])
                 self.events.put(('backup_restore_done',(str(target),str(safety_root))))
             except Exception as exc:
@@ -6166,6 +6317,7 @@ class App(BaseTk):
         if not dst.exists(): raise OSError(i18n.t('u7.could_not_verify_backup_creation'))
         return dst
 
+    @core.translation_write()
     def _apply_localization_removal_plan(self, removals_by_file):
         """Remove selected Japanese key definitions while preserving encoding."""
         removed=0; files_changed=0; files_deleted=0
@@ -8371,6 +8523,7 @@ class App(BaseTk):
             text += "\n\n" + "\n".join(details[:8])
         messagebox.showinfo(APP_NAME, text)
 
+    @core.translation_write()
     def _merge_missing_only_output(self, item, target_loc: Path, target_root: Path, confirm=True, notify=True):
         """Merge sparse output for the item's language, preserving the legacy Japanese path."""
         target_lang = _overwrite_target_lang(self, item)
@@ -8390,6 +8543,8 @@ class App(BaseTk):
             return False, problem
         if not generated:
             return False, i18n.t('u1.no_japanese_yaml') if target_lang == core.DEFAULT_TARGET_LANG else i18n.t('u1.no_target_yaml', target_name=i18n.t('lang.' + target_lang))
+        if problem := _patch_problem(item, generated, out_root, Path(target_loc), target_lang):
+            return False, problem
         translations = {}
         for fp in generated:
             try:
@@ -8564,6 +8719,7 @@ class App(BaseTk):
                         if row.get("effective") and row.get("stale_translation_candidate")),None)
         return preferred,conflicts
 
+    @core.translation_write()
     def _perform_full_translation_mod_overwrite(self, item, conflict, confirm=True, notify=True):
         """Write target-language output to a linked later translation Mod."""
         target_lang = _overwrite_target_lang(self, item)
@@ -8595,6 +8751,8 @@ class App(BaseTk):
         shared=int(conflict.get("shared_keys",0) or 0)
         source_only=int(conflict.get("source_only_keys",0) or 0)
         paths="\n".join(i18n.t('u6.detail_5', path=path) for path in conflict.get("relative_paths",[])[:8])
+        if problem := _mapping_problem(item, mappings, target_lang):
+            return False, problem
         if confirm:
             warning=(
                 i18n.t('u6.a_later_translation_mod_overrides_same', src_name=src_name, value=int(conflict.get('source_position', 0)) + 1, ext_name=ext_name, value_2=int(conflict.get('position', 0)) + 1, value_3=int(conflict.get('path_match_count', 0)), paths=paths, shared=shared, source_only=source_only, target_name=i18n.t("lang." + target_lang)))
@@ -8739,6 +8897,7 @@ class App(BaseTk):
             self.mod_status_cache["updated_at_ns"]=time.time_ns()
             core.save_json(MOD_STATUS_CACHE_PATH,self.mod_status_cache)
 
+    @core.translation_write()
     def _perform_external_gap_overwrite(self, item, confirm=True, notify=True):
         """Write translated gap keys to the item's linked target-language Mod."""
         target_lang = _overwrite_target_lang(self, item)
@@ -8758,6 +8917,8 @@ class App(BaseTk):
             return False,i18n.t("p0.reason.no_gap_info", target_name=i18n.t('lang.' + target_lang))
         generated = _generated_language_files(out_root, target_lang)
         if problem := _invalid_output_problem(item, generated):
+            return False, problem
+        if problem := _patch_problem(item, generated, out_root, ext_loc, target_lang):
             return False, problem
         translations = {}
         for fp in generated:
@@ -8861,6 +9022,7 @@ class App(BaseTk):
             self._save_workspace_state("overwrite_completed")
         return ok
 
+    @core.translation_write()
     def _perform_source_mod_overwrite(self, item, confirm=True, notify=True):
         target_lang = _overwrite_target_lang(self, item)
         problem = _overwrite_language_problem(self, item, external=False)
@@ -8879,6 +9041,8 @@ class App(BaseTk):
             return False, problem
         existing=sum(1 for _,dst,_ in mappings if dst.exists())
         mod_name=item.get("mod_name") or Path(mod_root).name
+        if problem := _mapping_problem(item, mappings, target_lang):
+            return False, problem
         if confirm:
             warning=(
                 i18n.t('u6.write_translated_files_directly_to_the', mod_name=mod_name, mod_root=mod_root, mappings_count=len(mappings), existing=existing, target_name=i18n.t("lang." + _overwrite_target_lang(self, item))))
@@ -11663,7 +11827,33 @@ class App(BaseTk):
         self.progress_text.set(i18n.t('u7.work_restored_saved_by_v_start', previous_version=previous_version))
         return True
 
+    def _offer_interrupted_restore(self):
+        for marker in sorted((BACKUP_ROOT / "restore-pending").glob("*.json")):
+            try:
+                record = core.load_json(marker, {})
+                safety = Path(record["safety"]).resolve()
+                if not safety.is_relative_to(BACKUP_ROOT.resolve()) or safety.name != "localization":
+                    raise ValueError(str(marker))
+                data = _checked_snapshot(safety, require_hashes=True)
+                target = Path(data["target_root"])
+                loc = Path(data["target_localization"])
+                stage = Path(record["stage"])
+                if (loc.parent != target or not core.is_localization_dir_name(loc.name)
+                        or stage.parent != target or marker.stem != stage.name or not target.is_dir()):
+                    raise ValueError(str(marker))
+                question = i18n.t("u7.guard.interrupted") + f"\n{loc}\n{safety}\n{stage}"
+                if not messagebox.askyesno(APP_NAME, question, default="no", icon="warning"):
+                    continue
+                with core.translation_write():
+                    current, _ = self._create_full_localization_snapshot(
+                        target, data["backup_kind"], category=data["category"])
+                    _restore_snapshot(safety, target, loc, True, current, require_hashes=True)
+                    marker.unlink()
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                messagebox.showerror(APP_NAME, f"{marker}\n{exc}")
+
     def _offer_restore_session(self):
+        App._offer_interrupted_restore(self)
         # A failed prompt must not let autosave or shutdown bury the checkpoint.
         self._resume_retry_pending = True
         try:
@@ -11993,6 +12183,7 @@ class App(BaseTk):
         self.diff_dst_text.delete("1.0", "end"); self.diff_dst_text.insert("1.0", row.get("target", ""))
         self.diff_message_var.set(row.get("message", ""))
 
+    @_save_editor
     def save_diff_value(self):
         keys=self._selected_diff_keys()
         if not keys: return
@@ -12375,6 +12566,7 @@ class App(BaseTk):
         self.search_edit_text.delete("1.0", "end")
         self.search_edit_text.insert("1.0", row.get("value", ""))
 
+    @_save_editor
     def save_search_value(self):
         sel = self.search_tree.selection()
         if not sel:
@@ -12672,6 +12864,7 @@ class App(BaseTk):
         self.dst_text.delete("1.0","end"); self.dst_text.insert("1.0",self.review_target_entries.get(key,""))
         self.issue_text.set(" / ".join(i["message"] for i in self.review_issue_by_key.get(key,[])))
 
+    @_save_editor
     def save_review_value(self):
         key=self._selected_review_key()
         if not key: return

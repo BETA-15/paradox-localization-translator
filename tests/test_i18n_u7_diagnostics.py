@@ -1008,7 +1008,9 @@ def test_all_u7_keys_have_english_without_fallback():
 
 def test_u7_call_fields_match_templates():
     from string import Formatter
-    tree = ast.parse((Path(__file__).parents[1] / "app/main.py").read_text())
+    app = Path(__file__).parents[1] / "app"
+    tree = ast.Module(body=[node for name in ("main.py", "translator_core.py")
+                            for node in ast.parse((app / name).read_text()).body], type_ignores=[])
     calls = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):

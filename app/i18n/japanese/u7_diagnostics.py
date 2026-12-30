@@ -1,6 +1,12 @@
 """U7 総合診断・バックアップ復元（japanese）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.changed': '保存中に内容が変わったため、処理を止めました。',
+    'u7.guard.collision': '出力先が重なるため、書き込みを止めました。',
+    'u7.guard.unsafe': '訳が空か、壊れているか、行数が半分以下になるため、保留しました。',
+    'u7.guard.corrupt': '控えの内容が記録と違うため、復元を止めました。',
+    'u7.guard.legacy': '古い控えに照合値がなく、破損を確認できません。',
+    'u7.guard.interrupted': '復元が途中で止まりました。今の内容を控えて、復元前に戻しますか？ 退避したフォルダも残します。',
     'u7.restore_retry': '保存できませんでした。次回起動時にもう一度復元を確認します。',
     'u7.history.incomplete': '未完了（復元不可）',
     'u7.history.remaining': '削除が完了しませんでした。残った場所と項目\n{path}\n{items}',

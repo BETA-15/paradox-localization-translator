@@ -1,6 +1,12 @@
 """U7 総合診断・バックアップ復元（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.changed': 'Kaydederken içerik değişti. İşlem durduruldu.',
+    'u7.guard.collision': 'Birden çok dosyanın hedefi aynı. Hiçbir dosya yazılmadı.',
+    'u7.guard.unsafe': 'Bekletildi. Çeviri boş, bozuk veya satırların en az yarısı kaybolacak.',
+    'u7.guard.corrupt': 'Geri yükleme durduruldu. Yedek kayıtla eşleşmiyor.',
+    'u7.guard.legacy': 'Bu eski yedekte sağlama toplamları yok. Bütünlüğü doğrulanamıyor.',
+    'u7.guard.interrupted': 'Geri yükleme kesildi. Geçerli dosyalar yedeklenip önceki duruma dönülsün mü? Geçici klasör korunacak.',
     'u7.restore_retry': 'Kaydedilemedi. Bir sonraki açılışta geri yüklemek isteyip istemediğiniz tekrar sorulacak.',
     'u7.history.incomplete': 'Eksik (geri yüklenemez)',
     'u7.history.remaining': 'Silme tamamlanmadı. Kalan klasör ve öğeler\n{path}\n{items}',

@@ -1,6 +1,12 @@
 """Traduction française — diagnostic et restauration."""
 
 STRINGS = {
+    'u7.guard.changed': 'Le contenu a changé pendant la sauvegarde. Opération arrêtée.',
+    'u7.guard.collision': 'Plusieurs fichiers ont la même destination. Aucun fichier écrit.',
+    'u7.guard.unsafe': 'En attente. Traduction vide, endommagée ou perte d’au moins la moitié des lignes.',
+    'u7.guard.corrupt': 'Restauration arrêtée. La sauvegarde ne correspond pas au relevé.',
+    'u7.guard.legacy': 'Cette ancienne sauvegarde ne contient pas de sommes de contrôle. Son intégrité est invérifiable.',
+    'u7.guard.interrupted': 'Restauration interrompue. Sauvegarder les fichiers actuels et revenir à l’état précédent ? Le dossier temporaire sera conservé.',
     'u7.restore_retry': 'Échec de l’enregistrement. La restauration vous sera proposée au prochain lancement.',
     'u7.history.incomplete': 'Incomplet (restauration impossible)',
     'u7.history.remaining': 'Suppression incomplète. Dossier et éléments restants\n{path}\n{items}',

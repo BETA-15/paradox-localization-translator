@@ -1,6 +1,12 @@
 """U7 総合診断・バックアップ復元（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.changed': 'O conteúdo mudou durante o salvamento. Operação interrompida.',
+    'u7.guard.collision': 'Vários arquivos têm o mesmo destino. Nada foi gravado.',
+    'u7.guard.unsafe': 'Em espera. A tradução está vazia, corrompida ou perderia pelo menos metade das linhas.',
+    'u7.guard.corrupt': 'Restauração interrompida. A cópia não corresponde ao registro.',
+    'u7.guard.legacy': 'Esta cópia antiga não tem somas de verificação. Não é possível verificar sua integridade.',
+    'u7.guard.interrupted': 'A restauração foi interrompida. Fazer uma cópia dos arquivos atuais e voltar ao estado anterior? A pasta temporária será mantida.',
     'u7.restore_retry': 'Não foi possível salvar. A restauração será oferecida novamente na próxima vez que abrir o aplicativo.',
     'u7.history.incomplete': 'Incompleto (não pode ser restaurado)',
     'u7.history.remaining': 'Exclusão incompleta. Pasta e itens restantes\n{path}\n{items}',

@@ -288,6 +288,12 @@ def test_japanese_dictionary_only_adds_six_specified_values():
     assert new.pop('u7.history.remaining') == '削除が完了しませんでした。残った場所と項目\n{path}\n{items}'
     assert new.pop("u7.history.pending") == "保存未確認の案"
     assert new.pop("u7.history.file") == 'ファイル別の控え'
+    assert new.pop('u7.guard.changed') == '保存中に内容が変わったため、処理を止めました。'
+    assert new.pop('u7.guard.collision') == '出力先が重なるため、書き込みを止めました。'
+    assert new.pop('u7.guard.unsafe') == '訳が空か、壊れているか、行数が半分以下になるため、保留しました。'
+    assert new.pop('u7.guard.corrupt') == '控えの内容が記録と違うため、復元を止めました。'
+    assert new.pop('u7.guard.legacy') == '古い控えに照合値がなく、破損を確認できません。'
+    assert new.pop('u7.guard.interrupted') == '復元が途中で止まりました。今の内容を控えて、復元前に戻しますか？ 退避したフォルダも残します。'
     assert new.pop("u7.history.rows") == '変更 {count} 行'
     assert new.pop("u7.history.view") == '変更行を見る'
     assert new.pop("u7.history.delete") == '控えを削除'

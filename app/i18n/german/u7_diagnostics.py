@@ -1,6 +1,12 @@
 """U7 総合診断・バックアップ復元（german）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.changed': 'Inhalt beim Speichern geändert. Vorgang gestoppt.',
+    'u7.guard.collision': 'Mehrere Dateien haben dasselbe Ziel. Nichts geschrieben.',
+    'u7.guard.unsafe': 'Zurückgestellt. Die Übersetzung ist leer, beschädigt oder würde mindestens die Hälfte der Zeilen verlieren.',
+    'u7.guard.corrupt': 'Wiederherstellung gestoppt. Die Sicherung stimmt nicht mit dem Verzeichnis überein.',
+    'u7.guard.legacy': 'Diese ältere Sicherung hat keine Prüfsummen. Ihre Integrität ist nicht überprüfbar.',
+    'u7.guard.interrupted': 'Wiederherstellung unterbrochen. Aktuelle Dateien sichern und zum vorherigen Stand zurückkehren? Der Zwischenordner bleibt erhalten.',
     'u7.restore_retry': 'Speichern fehlgeschlagen. Beim nächsten Start werden Sie erneut nach der Wiederherstellung gefragt.',
     'u7.history.incomplete': 'Unvollständig (nicht wiederherstellbar)',
     'u7.history.remaining': 'Löschen unvollständig. Verbleibender Ordner und Inhalt\n{path}\n{items}',

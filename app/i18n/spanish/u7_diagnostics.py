@@ -1,6 +1,12 @@
 """U7 総合診断・バックアップ復元（spanish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.changed': 'El contenido cambió al guardar. Se detuvo la operación.',
+    'u7.guard.collision': 'Varios archivos tienen el mismo destino. No se escribió ninguno.',
+    'u7.guard.unsafe': 'En espera. La traducción está vacía, dañada o perdería al menos la mitad de las líneas.',
+    'u7.guard.corrupt': 'Restauración detenida. La copia no coincide con el registro.',
+    'u7.guard.legacy': 'Esta copia antigua no tiene sumas de verificación. No se puede comprobar su integridad.',
+    'u7.guard.interrupted': 'Restauración interrumpida. ¿Guardar una copia de los archivos actuales y volver al estado anterior? Se conservará la carpeta temporal.',
     'u7.restore_retry': 'No se pudo guardar. La próxima vez que inicie la aplicación se le volverá a ofrecer la restauración.',
     'u7.history.incomplete': 'Incompleta (no se puede restaurar)',
     'u7.history.remaining': 'Eliminación incompleta. Carpeta y elementos restantes\n{path}\n{items}',

@@ -1,6 +1,12 @@
 """U7 総合診断・バックアップ復元（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.changed': 'Treść zmieniła się podczas zapisu. Operacja zatrzymana.',
+    'u7.guard.collision': 'Kilka plików ma ten sam cel. Nic nie zapisano.',
+    'u7.guard.unsafe': 'Wstrzymano. Tłumaczenie jest puste, uszkodzone lub straciłoby co najmniej połowę wierszy.',
+    'u7.guard.corrupt': 'Przywracanie zatrzymane. Kopia nie zgadza się z wykazem.',
+    'u7.guard.legacy': 'Ta starsza kopia nie ma sum kontrolnych. Nie można sprawdzić jej integralności.',
+    'u7.guard.interrupted': 'Przerwano przywracanie. Zapisać kopię bieżących plików i wrócić do stanu sprzed przywracania? Folder tymczasowy pozostanie.',
     'u7.restore_retry': 'Nie udało się zapisać danych. Przy następnym uruchomieniu ponownie pojawi się pytanie o przywrócenie pracy.',
     'u7.history.incomplete': 'Niepełna (nie można przywrócić)',
     'u7.history.remaining': 'Nie udało się usunąć wszystkiego. Pozostały folder i elementy\n{path}\n{items}',

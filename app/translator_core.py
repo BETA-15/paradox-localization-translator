@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 import tempfile
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -421,6 +422,28 @@ def load_json(path: Path, default):
 _TRANSLATION_LOCK = threading.RLock()
 
 
+@contextmanager
+def translation_write(*, wait=True):
+    """One reentrant gate covers individual files and whole directory swaps."""
+    if not _TRANSLATION_LOCK.acquire(blocking=wait):
+        raise OSError(i18n.t("u7.history.busy"))
+    try:
+        yield
+    finally:
+        _TRANSLATION_LOCK.release()
+
+
+def _backup_digest(saved, expected):
+    if isinstance(saved, Path) and load_json(saved / "manifest.json", {}).get("digest") != expected:
+        raise OSError(f"{saved} — " + i18n.t("u7.guard.changed"))
+    return expected
+
+
+def _check_before_replace(path, expected):
+    if _fingerprint(path) != expected:
+        raise OSError(f"{path} — " + i18n.t("u7.guard.changed"))
+
+
 def translation_backup_root():
     """The GUI supplies its active data root. Standalone runs use the same default."""
     base = os.environ.get("PARADOX_TRANSLATOR_DATA_ROOT")
@@ -644,7 +667,9 @@ def _delete_translation(path):
     with _TRANSLATION_LOCK:
         if path.is_symlink():
             raise ValueError(str(path))
+        expected = _fingerprint(path)
         if saved := _prepare_translation(path.resolve(), None):
+            _check_before_replace(path, _backup_digest(saved, expected))
             path.unlink()
             _mark_written(saved)
 
@@ -655,6 +680,7 @@ def _replace_translation(path: Path, *, text=None, backup=None, payload=None, mo
     if payload is None:
         payload = Path(backup).read_bytes() if backup is not None else text.encode("utf-8")
     with _TRANSLATION_LOCK:
+        expected = _fingerprint(path)
         temp = path.with_name(f".plt-{uuid.uuid4().hex}.tmp")
         try:
             with temp.open("xb") as stream:
@@ -666,6 +692,7 @@ def _replace_translation(path: Path, *, text=None, backup=None, payload=None, mo
             elif path.exists():
                 shutil.copymode(path, temp)
             if saved := _prepare_translation(path, payload, mod):
+                _check_before_replace(path, _backup_digest(saved, expected))
                 temp.replace(path)
                 _mark_written(saved)
         finally:
@@ -2779,26 +2806,31 @@ def _fingerprint(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path and path.exists() else None
 
 
-def _mod_target(source, target_lang):
+def _mod_target(source, target_lang, lang=None):
     for folder in source.parents:
         if folder.name.lower() in {"localization", "localisation"}:
-            lang = detect_source_lang(source, localization_lines(read_localization_text(source))[:5])
+            lang = lang or detect_source_lang(source, localization_lines(read_localization_text(source))[:5])
             return folder / remap_rel_dir(source.parent.relative_to(folder), target_lang) / rename_for_target(source, target_lang, lang)
     return None
 
 
-def _existing_values(path, target_lang):
+def _existing_values(path, target_lang, *, allow_notes=False):
     if not path or not path.exists():
         return {}, False
     try:
         lines = localization_lines(read_localization_text(path))
-        scan = scan_localization_lines(lines)
+        scan = scan_localization_lines(lines, allow_notes=allow_notes)
         entries = scan.entries()
         unsafe = (bool(scan.invalid_rows) or not entries or len(entries) != sum(bool(m) for m in scan.rows)
                   or detect_source_lang(path, lines) != target_lang)
         return entries, unsafe
     except (ValueError, UnicodeError, OSError):
         return {}, True
+
+
+def unsafe_replacement(proposed, *existing):
+    """Never publish an empty translation or silently lose at least half the rows."""
+    return not proposed or any(len(proposed) * 2 <= len(prior) for prior in existing)
 
 
 def needs_quote_review(row, previous=None):
@@ -2827,11 +2859,18 @@ def _stage_review(source, target, lang, rows, proposal, previous, failed, snapsh
         if key in held or needs_quote_review(row, previous.get(key)):
             decisions.append(dict(key=key, line=number, source=row.value, old=old.get(key),
                                   installed=installed.get(key), new=new.get(key)))
-    if not decisions and not prior and not (mod_unsafe or (unsafe and installed)):
+    damaged = (unsafe or mod_unsafe or bool(proposed.invalid_rows)
+               or len(new) != sum(bool(row) for row in proposed.rows)
+               or unsafe_replacement(new, old, installed))
+    # A file-level rejection has no user decision to carry forward. Recheck it
+    # from scratch, leaving its marker in place until a successful commit.
+    recheck = prior.get("file_guard") and prior.get("rows") == [{"key": "", "line": 0}]
+    if not decisions and (not prior or recheck) and not damaged:
         return 0
-    blocked = (unsafe or mod_unsafe or failed or bool(proposed.invalid_rows) or
+    blocked = (damaged or failed or
                len(new) != sum(bool(row) for row in rows) or not (old.keys() | installed.keys() | held) <= new.keys()
                or not decisions or snapshot != _fingerprint(source))
+    file_guard = not decisions and (not prior or bool(recheck))
     if not decisions:
         decisions = [{"key": "", "line": 0}]
     if blocked:
@@ -2840,7 +2879,7 @@ def _stage_review(source, target, lang, rows, proposal, previous, failed, snapsh
     if expected is None and not blocked:
         expected = hashlib.sha256(proposal.encode("utf-8")).hexdigest()
     save_json(_review_path(target), dict(version=1, state="pending", rows=decisions,
-              blocked=blocked, proposal=proposal, target_hash=expected, source_hash=snapshot,
+              blocked=blocked, file_guard=file_guard, proposal=proposal, target_hash=expected, source_hash=snapshot,
               source_name=source.name, lang=lang, mod_hash=_fingerprint(mod)))
     # Persist the gate before exposing even a brand new translation to bulk copy.
     if expected and not blocked and not target.exists():
@@ -2848,6 +2887,7 @@ def _stage_review(source, target, lang, rows, proposal, previous, failed, snapsh
     return len(decisions)
 
 
+@translation_write()
 def accept_review(target, doc, key, *, source):
     """Approve one displayed row only. Apply a file after its last explicit decision."""
     if (not doc or doc.get("blocked") or doc != read_review(target)
@@ -3734,13 +3774,16 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
         escaped_translated = escape_localization_value(translated)
         out_lines.append(f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped_translated}"{m.group("trailing") or ""}')
     # 一部でも失敗した再実行では既存の訳文を残し、成功分はキャッシュから再開する。
-    preserved = bool(failed) and out_path.exists()
-    proposal = "\ufeff" + "\n".join(out_lines) + "\n"
-    review_count = _stage_review(in_path, out_path, target_lang, rows, proposal,
-                                 previous_keys or {}, bool(failed), snapshot)
-    if not preserved and not review_count:
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        _replace_translation(out_path, text=proposal, mod=_mod_label(in_path))
+    with translation_write():
+        preserved = bool(failed) and out_path.exists()
+        proposal = "\ufeff" + "\n".join(out_lines) + "\n"
+        review_count = _stage_review(in_path, out_path, target_lang, rows, proposal,
+                                     previous_keys or {}, bool(failed), snapshot)
+        if not preserved and not review_count:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            _replace_translation(out_path, text=proposal, mod=_mod_label(in_path))
+            if read_review(out_path).get("file_guard"):
+                save_json(_review_path(out_path), {"version": 1, "state": "accepted"})
     failed_jobs = [
         {
             "key": j["key"],
@@ -3757,15 +3800,21 @@ def process_file(in_path: Path, out_path: Path, url: str, model: str,
             "preserved_existing": preserved}
 
 
-def _reserve_output(planned, output, language):
-    """同じファイルを先に予約した原文言語を返す。大文字小文字の区別は保存先に従う。"""
-    path = output.resolve()
-    bucket = planned.setdefault(str(path).casefold(), [])
-    for previous, source_lang in bucket:
-        if previous == path or (path.exists() and previous.exists() and path.samefile(previous)):
-            return source_lang
-    bucket.append((path, language))
-    return None
+def output_collision(pairs):
+    """Resolve all destinations before writing any member, including unreadable inputs."""
+    seen = {}
+    for source, dest in pairs:
+        path = dest.resolve()
+        key = unicodedata.normalize("NFC", str(path)).casefold()
+        if key in seen:
+            return f"{seen[key]} / {source} → {dest} — " + i18n.t("u7.guard.collision")
+        seen[key] = source
+    return ""
+
+
+def _translation_plan(sources, base, output, target):
+    return [(f, output / remap_rel_dir(f.parent.relative_to(base), target)
+             / rename_for_target(f, target, lang)) for f, lang in sources]
 
 
 def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OLLAMA_URL,
@@ -3908,12 +3957,22 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             collect_file_error(p, "読み込み・文字コード判定", exc)
     if dual_source and any(lang == "english" for _p, lang in file_info):
         file_info = [(p, lang) for p, lang in file_info if lang != "simp_chinese"]
-    # 同じ出力先になる原文が複数あれば、先に処理したものが使われる（後のものは「出力先重複」でスキップ）。
+
     file_info.sort(key=lambda row: (source_language_priority(row[1], target_lang), str(row[0])))
 
     print(i18n.t('u9.translation_settings', provider=provider, model=model, file_count=len(file_info), skipped_file_count=sum(1 for row in file_errors if row.get('skipped')), preset=preset, dual_source='ON' if dual_source else 'OFF'))
     base_dir = input_path if input_path.is_dir() else input_path.parent
-    planned = {}
+    unreadable = [(Path(row["file"]), detect_source_lang(Path(row["file"]), []))
+                  for row in file_errors if row["skipped"]]
+    # An installed target file is the existing translation of its source, not
+    # a second original. Keep target-only repair where there is no such source.
+    installed = {_mod_target(f, target_lang, lang) for f, lang in file_info + unreadable if lang != target_lang}
+    file_info = [(f, lang) for f, lang in file_info if lang != target_lang or f not in installed]
+    plan = _translation_plan(file_info + unreadable, base_dir, output_path, target_lang)
+    collision = output_collision(plan)
+    if collision:
+        invalid_files.update((f, collision) for f, _ in file_info)
+    destinations = dict(plan)
     processed = 0
     total_jobs = total_failed = spaces_removed = 0
     manual_review = False
@@ -3922,20 +3981,10 @@ def run_translation(input_path, output_path, model=DEFAULT_MODEL, url=DEFAULT_OL
             if controller:
                 controller.wait_if_paused()
             try:
-                rel = f.parent.relative_to(base_dir) if input_path.is_dir() else Path(".")
-                out = output_path / remap_rel_dir(rel, target_lang) / rename_for_target(f, target_lang, source_lang)
-                previous = _reserve_output(planned, out, source_lang)
+                out = destinations[f]
                 if f in invalid_files:
                     manual_review = True
                     collect_file_error(f, "読み込み・文字コード判定", ValueError(invalid_files[f]))
-                    continue
-                if previous is not None:
-                    message = i18n.t("u9.duplicate_output_skip", index=i, total=len(file_info), file_name=f.name)
-                    if previous == source_lang:
-                        manual_review = True
-                        collect_file_error(f, message, ValueError(str(out)))
-                    else:
-                        print(message)
                     continue
                 print(f"[{i}/{len(file_info)}] {f.relative_to(base_dir) if input_path.is_dir() else f.name} -> {out}")
                 stats = process_file(f, out, url, model, target_lang, cache, workers, verbose,
@@ -5386,6 +5435,7 @@ def _update_last_rows(path, lines, pending, *, allow_notes=False):
             lines[index] = f'{m.group("indent")}{m.group("key")}: {m.group("version") or ""}"{escaped}"{m.group("trailing") or ""}'
 
 
+@translation_write()
 def update_localization_value(path: Path, key: str, new_value: str) -> bool:
     lines = localization_lines(read_localization_text(Path(path)))
     pending = {key: new_value}
@@ -5462,6 +5512,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
         base_dir = input_path
         files = gather_yml_files(input_path)
     chinese_files = []
+    unreadable = []
     invalid_files = {}
     skipped = 0
     for f in files:
@@ -5490,6 +5541,7 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
             if problem == "u9.empty_source":
                 print(f"{f}: {message}")
                 continue
+        unreadable.append(f)
         skipped += 1
         print(f"{f}: {message}")
         if controller:
@@ -5504,17 +5556,20 @@ def run_chinese_basis_translation(input_path, output_path, model=DEFAULT_MODEL, 
     qa_repair_events = []
     qa_backup_dir = (create_qa_repair_backup_dir(Path(qa_backup_root), "chinese_basis_translation")
                      if auto_qa and qa_backup_root else None)
-    planned = {}
+    plan = _translation_plan(((f, "simp_chinese") for f in chinese_files + unreadable),
+                             base_dir, output_path, target_lang)
+    collision = output_collision(plan)
+    if collision:
+        invalid_files.update((f, collision) for f in chinese_files)
+    destinations = dict(plan)
     try:
         for i, f in enumerate(chinese_files, 1):
             if controller:
                 controller.wait_if_paused()
-            rel = f.parent.relative_to(base_dir) if input_path.is_dir() else Path(".")
-            out = output_path / remap_rel_dir(rel, target_lang) / rename_for_target(f, target_lang, "simp_chinese")
-            previous = _reserve_output(planned, out, "simp_chinese")
-            if f in invalid_files or previous is not None:
+            out = destinations[f]
+            if f in invalid_files:
                 skipped += 1
-                message = invalid_files.get(f) or i18n.t("u9.duplicate_output_skip", index=i, total=len(chinese_files), file_name=f.name)
+                message = invalid_files[f]
                 print(message)
                 if controller:
                     controller.notify(kind="file_error", file=str(f), message=message, skipped=True,
@@ -5725,6 +5780,7 @@ def translate_single_text(url: str, model: str, text: str, source_lang: str = "e
     return restore_text(out, tokens)
 
 
+@translation_write()
 def upsert_localization_values(path: Path, values: Dict[str, str], target_lang: str = "japanese", *, allow_notes=False) -> int:
     """Update existing keys and append missing keys to a Paradox localization YAML file."""
     path = Path(path)

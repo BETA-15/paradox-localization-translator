@@ -1,6 +1,12 @@
 """U7 総合診断・バックアップ復元（english）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.changed': 'The contents changed during the save. Stopped.',
+    'u7.guard.collision': 'Multiple files have the same destination. No files written.',
+    'u7.guard.unsafe': 'On hold. The translation is empty, damaged or would lose at least half its lines.',
+    'u7.guard.corrupt': 'Restore stopped. The backup does not match its record.',
+    'u7.guard.legacy': 'This older backup has no checksums. Its integrity cannot be verified.',
+    'u7.guard.interrupted': 'Restore was interrupted. Back up the current files and return to the previous state? The staged folder will be kept.',
     'u7.restore_retry': 'Could not save. You will be asked about restoring again at the next launch.',
     'u7.history.incomplete': 'Incomplete (cannot restore)',
     'u7.history.remaining': 'Deletion incomplete. Remaining folder and items\n{path}\n{items}',

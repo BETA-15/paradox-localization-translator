@@ -1,0 +1,266 @@
+"""Independent reproduction fixtures adapted from broad, unsafe, layered, whole and exchange."""
+import threading
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+import main as m
+import translator_core as c
+
+
+def write(p, data):
+    p.parent.mkdir(exist_ok=True, parents=True)
+    p.write_bytes(data)
+    return p
+
+
+def blob(text="手直し", lang="japanese", n=4):
+    return (f'l_{lang}:\r\n' + '\r\n'.join(f' row{i}:0 "{text} {i}"' for i in range(n))).encode('utf-8-sig')
+
+
+def tree(root):
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+
+
+@pytest.fixture
+def app(tmp_path, monkeypatch):
+    monkeypatch.setattr(m, 'BACKUP_ROOT', tmp_path / 'backups')
+    a = object.__new__(m.App)
+    a.tk = a.preset_var = None
+    a._invalidate_mod_status_cache_paths = Mock()
+    a.mod = tmp_path / 'mod'
+    a.loc = a.mod / 'localization'
+    a.out = tmp_path / 'output'
+    a.rel = Path('japanese/map_l_japanese.yml')
+    a.live = write(a.loc / a.rel, blob())
+    a.dest = write(a.out / a.rel, blob('新訳'))
+    a.item = dict(input=str(a.loc), output=str(a.out), mod_root=str(a.mod),
+                  mod_name='Harbor', mod_localization=str(a.loc), target_lang='japanese', status='完了')
+    a.save = lambda: a._create_full_localization_snapshot(a.mod, 'test')[0]
+    a.safety = lambda: a._create_full_localization_snapshot(a.mod, 'test', category='復元前退避')[0]
+    return a
+
+
+def bad(kind):
+    return {'empty': b'', 'header': b'l_japanese:\n', 'short': blob(n=2),
+            'bytes': blob()+b'\n a:0 "\xff"', 'dup': blob()+b'\n row1:0 "x"',
+            'quote': blob()+b'\n b:0 "open', 'invalid': blob()+b'\n bad row'}[kind]
+
+
+@pytest.mark.parametrize('linked', [True, False])
+@pytest.mark.parametrize('kind', ['empty','header','short','quote','dup','bytes','collision','bad_live'])
+def test_all_files_checked_before_first_write(app, linked, kind):
+    z = write(app.dest.with_name('z_l_japanese.yml'), blob('新訳'))
+    old = write(app.live.with_name(z.name), blob())
+    if kind == 'collision':
+        write(app.out / app.dest.name, blob('別訳'))
+    elif kind == 'bad_live':
+        old.write_bytes(bad('quote'))
+    else:
+        z.write_bytes(bad(kind))
+    before = tree(app.loc)
+    if linked:
+        ok, _ = app._perform_full_translation_mod_overwrite(app.item, dict(path=str(app.mod),
+                    localization=str(app.loc)), confirm=False, notify=False)
+    else:
+        ok, _ = app._perform_source_mod_overwrite(app.item, confirm=False, notify=False)
+    assert not ok and tree(app.loc) == before
+
+
+@pytest.mark.parametrize('zh',[True,False])
+@pytest.mark.parametrize('kind',['empty','header','short','quote','invalid','dup','bytes','collision','unreadable'])
+def test_existing_output_without_installed_translation(app, monkeypatch, zh, kind):
+    app.live.unlink()
+    lang = 'simp_chinese' if zh else 'english'
+    src = write(app.loc/lang/f'map_l_{lang}.yml', blob('Harbor',lang,2 if kind=='short' else 4))
+    collision = kind in ('collision','unreadable')
+    if collision:
+        write(app.loc/src.name, blob('Another',lang))
+        if kind=='unreadable':
+            src.write_bytes(b'\xef\xbb\xbf\xff')
+    elif kind!='short':
+        app.dest.write_bytes(bad(kind))
+    before = app.dest.read_bytes()
+    calls = Mock(side_effect=lambda url,model,jobs,*a,**kw: ['新訳']*len(jobs))
+    monkeypatch.setattr(c,'translate_batch',calls)
+    run = c.run_chinese_basis_translation if zh else c.run_translation
+    result = run(app.loc,app.out,auto_qa=False)
+    assert app.dest.read_bytes()==before
+    assert result.get('skipped') or result.get('quote_reviews') or result.get('failed')
+    if collision:
+        calls.assert_not_called()
+
+
+@pytest.mark.parametrize('phase',[1,2,3])
+def test_broad(app,monkeypatch,phase):
+    snap=app.save()/'localization'
+    for j in range(7):
+        write(app.loc/f'japanese/extra{j}.yml',blob(str(j)))
+    before=tree(app.loc)
+    safety=app.safety()
+    prepare=c._prepare_translation
+    saved=[]
+    def observe(path,*args):
+        if len(saved)==phase:
+            write(saved[0],blob('加筆'))
+            write(app.loc/'added.yml',blob('追加'))
+        result=prepare(path,*args)
+        if result:
+            saved.append(path)
+        return result
+    monkeypatch.setattr(c,'_prepare_translation',observe)
+    with pytest.raises(OSError):
+        m._restore_snapshot(snap,app.mod,app.loc,True,safety)
+    assert tree(safety/'localization')==before
+    assert saved[0].read_bytes()==blob('加筆') and (app.loc/'added.yml').exists()
+
+
+@pytest.mark.parametrize('kind',['changed','missing','added'])
+def test_snapshot_integrity(app,kind):
+    snap=app.save()/'localization'
+    p=snap/app.rel
+    if kind=='missing':
+        p.unlink()
+    else:
+        write(p if kind=='changed' else snap/'extra', b'\xff')
+    app.live.write_bytes(blob('今'))
+    with pytest.raises(OSError):
+        m._restore_snapshot(snap,app.mod,app.loc,True,app.safety())
+    assert app.live.read_bytes()==blob('今')
+
+
+@pytest.mark.parametrize('undo',[True,False])
+def test_at_last_check(app,monkeypatch,undo):
+    c._replace_translation(app.live,payload=blob('途中'))
+    row,=c.file_backups()
+    prepare=c._prepare_translation
+    def edit(path,*args):
+        result=prepare(path,*args)
+        write(path,blob('加筆'))
+        return result
+    monkeypatch.setattr(c,'_prepare_translation',edit)
+    with pytest.raises(OSError):
+        if undo:
+            c.restore_file_backup(row)
+        else:
+            c._replace_translation(app.live,payload=blob('新'))
+    assert app.live.read_bytes()==blob('加筆')
+
+
+def test_editor_keeps_unsaved_text(app,monkeypatch):
+    entered,release=threading.Event(),threading.Event()
+    def hold():
+        with c._TRANSLATION_LOCK:
+            entered.set()
+            release.wait(2)
+    worker=threading.Thread(target=hold)
+    worker.start()
+    assert entered.wait(2)
+    app._selected_review_key=lambda:'row0'
+    app.dst_text=Mock()
+    app.dst_text.get.return_value='未保存'
+    app.review_dst_var=Mock()
+    app.review_dst_var.get.return_value=str(app.live)
+    app.review_target_entries={}
+    app.run_review_qa=Mock()
+    error=Mock()
+    monkeypatch.setattr(m.messagebox,'showerror',error)
+    try:
+        app.save_review_value()
+    finally:
+        release.set()
+        worker.join()
+    error.assert_called_once()
+    app.dst_text.delete.assert_not_called()
+    app.run_review_qa.assert_not_called()
+    assert app.live.read_bytes()==blob()
+
+
+def test_interrupted_restore_offered(app,monkeypatch):
+    snap=app.save()/'localization'
+    app.live.write_bytes(blob('今'))
+    safety=app.safety()
+    rename=Path.rename
+    def cut(p,dst):
+        if p.name=='new':
+            raise SystemExit()
+        return rename(p,dst)
+    with monkeypatch.context() as ctx:
+        ctx.setattr(Path,'rename',cut)
+        with pytest.raises(SystemExit):
+            m._restore_snapshot(snap,app.mod,app.loc,True,safety)
+    old,=app.mod.glob('.plt-restore-*/old-0')
+    assert (old/app.rel).read_bytes()==blob('今')
+    ask=Mock(return_value=True)
+    monkeypatch.setattr(m.messagebox,'askyesno',ask)
+    app._offer_interrupted_restore()
+    ask.assert_called_once()
+    assert app.live.read_bytes()==blob('今')
+
+
+@pytest.mark.parametrize('phase', ['moved','installed'])
+def test_external_change_in_retired_tree_is_preserved(app, monkeypatch, phase):
+    snap=app.save()/'localization'
+    app.live.write_bytes(blob('現在'))
+    safety=app.safety()
+    rename=Path.rename
+    def edit(p,to):
+        result=rename(p,to)
+        if p==app.loc and phase=='moved' or p.name=='new' and phase=='installed':
+            old,=app.mod.glob('.plt-restore-*/old-0')
+            write(old/'late.yml', blob('新規'))
+        return result
+    monkeypatch.setattr(Path,'rename',edit)
+    with pytest.raises(OSError):
+        m._restore_snapshot(snap,app.mod,app.loc,True,safety)
+    extra,=app.mod.glob('.plt-restore-*/old-0/late.yml')
+    assert extra.read_bytes()==blob('新規')
+
+
+def test_legacy_requires_explicit_consent(app,monkeypatch):
+    snap=app.save()/'localization'
+    c.save_json(snap.parent/'backup_manifest.json',{'schema_version':2})
+    app.backup_restore_operation_thread=None
+    app.backup_restore_tree=Mock()
+    app.backup_restore_tree.selection.return_value=['item']
+    app.backup_restore_entry_map={'item':dict(target_root=app.mod,snapshot=snap,exact=True,
+                                             mod='test',kind='test',state='test')}
+    ask=Mock(return_value=False)
+    monkeypatch.setattr(m.messagebox,'askyesno',ask)
+    app._restore_selected_backup()
+    assert m.i18n.t('u7.guard.legacy') in ask.call_args.args[1]
+    assert app.backup_restore_operation_thread is None
+
+
+@pytest.mark.parametrize("kind", ["empty", "header", "quote", "dup", "bytes", "collision"])
+def test_gap_guard_before_other_updates(app, kind):
+    patch = app.live.with_name('paradox_localization_translator_missing_l_japanese.yml')
+    if kind == 'collision':
+        write(app.out / app.dest.name, blob('別訳'))
+    else:
+        write(patch, bad(kind))
+    before = tree(app.loc)
+    ok, _ = app._merge_missing_only_output(app.item, app.loc, app.mod, False, False)
+    assert not ok and tree(app.loc) == before
+
+
+def test_duplicate_in_proposal_never_replaces_good_file(app):
+    app.live.unlink()
+    src = write(app.loc/'english/map_l_english.yml', blob('Harbor','english'))
+    rows = c.scan_localization_lines(c.localization_lines(c.read_localization_text(src))).rows
+    assert c._stage_review(src, app.dest, 'japanese', rows, bad('dup').decode('utf-8-sig'),
+                           {}, False, c._fingerprint(src))
+    assert c.read_review(app.dest)['blocked']
+
+
+def test_retry_after_fixing_broken_destination(app, monkeypatch):
+    app.live.unlink()
+    write(app.loc/'english/map_l_english.yml', blob('Harbor','english'))
+    monkeypatch.setattr(c, 'translate_batch', lambda url,model,jobs,*a,**kw: ['新訳']*len(jobs))
+    app.dest.write_bytes(bad('quote'))
+    c.run_translation(app.loc, app.out, auto_qa=False)
+    assert c.read_review(app.dest)['blocked']
+    app.dest.write_bytes(blob())
+    c.run_translation(app.loc, app.out, auto_qa=False)
+    assert not c.read_review(app.dest)
+    assert '新訳' in c.read_localization_text(app.dest)

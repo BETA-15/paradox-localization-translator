@@ -15,7 +15,8 @@ def test_stop_at_first_batch_then_resume_only_second(tmp_path, monkeypatch, basi
     out = tmp_path / "out"
     target = out / "japanese/file_l_japanese.yml"
     target.parent.mkdir(parents=True)
-    target.write_bytes(b"old")
+    old = b'l_japanese:\n a:0 "old"\n'
+    target.write_bytes(old)
     calls = []
     controller = core.TranslationController()
     def stop(event):
@@ -27,7 +28,7 @@ def test_stop_at_first_batch_then_resume_only_second(tmp_path, monkeypatch, basi
         return ["門を開く" if calls[-1] == "a" else "門を閉じる"]
     monkeypatch.setattr(core, "translate_batch", translate)
     first = run(source, out, batch_size=1, controller=controller, auto_qa=False)
-    assert first["interrupted"] and calls == ["a"] and target.read_bytes() == b"old"
+    assert first["interrupted"] and calls == ["a"] and target.read_bytes() == old
     second = run(source, out, batch_size=1, auto_qa=False)
     assert not second["interrupted"] and second["failed"] == 0 and calls == ["a", "b"]
     assert core.parse_localization_file(target)[1] == {"a": "門を開く", "b": "門を閉じる"}
