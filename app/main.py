@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import urllib.request
 from urllib.parse import urlparse, unquote, urlsplit, urlunsplit, parse_qsl, urlencode
 import uuid
@@ -178,8 +179,31 @@ def _record_written_target(backup_root, metadata, target_lang):
         core.save_json(backup_root / "backup_manifest.json", metadata)
 
 
-def _inventory(root):
-    """Names and raw file digests, including hidden files. Never ignore unreadable subtrees."""
+def _snapshot_key(name):
+    # Filesystems can decompose accents. Keep exact spelling for I/O and case intact.
+    return unicodedata.normalize("NFC", name)
+
+
+def _snapshot_index(files):
+    index = {}
+    for name, digest in files.items():
+        key = _snapshot_key(name)
+        if key in index:
+            other = next(raw for raw in files if _snapshot_key(raw) == key)
+            raise OSError(f"{other} / {name} — " + i18n.t("u7.guard.collision"))
+        index[key] = digest
+    return index
+
+
+def _snapshot_sidecar(root, path, recorded):
+    # An explicit manifest entry always takes priority, even with a magic prefix.
+    return (path.name.startswith("._")
+            and _snapshot_key(path.relative_to(root).as_posix()) not in recorded
+            and core.is_appledouble(path))
+
+
+def _inventory(root, recorded=()):
+    """Raw relative names and digests. Exclude only unlisted AppleDouble metadata."""
     if root.is_symlink():
         raise OSError(str(root))
     if not root.is_dir():
@@ -195,17 +219,36 @@ def _inventory(root):
             if path.is_dir():
                 pending.append(path)
             elif path.is_file():
-                result[path.relative_to(root).as_posix()] = core._fingerprint(path)
+                if not _snapshot_sidecar(root, path, recorded):
+                    result[path.relative_to(root).as_posix()] = core._fingerprint(path)
             else:
                 raise OSError(str(path))
     return result
 
 
 def _require_match(path, expected, *, backup=False):
-    actual = _inventory(path) if isinstance(expected, dict) else core._fingerprint(path)
-    if actual != expected:
+    if isinstance(expected, dict):
+        indexed = _snapshot_index(expected)
+        actual = _inventory(path, indexed)
+        matches = actual is not None and _snapshot_index(actual) == indexed
+    else:
+        actual = core._fingerprint(path)
+        matches = actual == expected
+    if not matches:
         reason = i18n.t("u7.guard.corrupt") if backup else i18n.t("u7.guard.changed")
         raise OSError(f"{path} — {reason}")
+    return actual
+
+
+def _copy_snapshot(source, destination, files):
+    recorded = _snapshot_index(files)
+
+    def ignore(folder, names):
+        return [name for name in names
+                if _snapshot_sidecar(source, Path(folder) / name, recorded)]
+
+    shutil.copytree(source, destination, ignore=ignore)
+    _require_match(destination, files, backup=True)
 
 
 def _snapshot_manifest(snapshot):
@@ -234,10 +277,11 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
     manifest = _checked_snapshot(snapshot, require_hashes=require_hashes) if exact else {}
     safety = safety_root / "localization"
     recorded = _checked_snapshot(safety, require_hashes=True) if safety.is_dir() else {}
-    initial = _inventory(target_loc)
-    if recorded:
-        baseline = recorded["file_hashes"] if recorded["localization_existed"] else None
-        if initial != baseline:
+    if recorded and recorded["localization_existed"]:
+        initial = _require_match(target_loc, recorded["file_hashes"])
+    else:
+        initial = _inventory(target_loc)
+        if recorded and initial is not None:
             raise OSError(f"{target_loc} — " + i18n.t("u7.guard.changed"))
     stage = Path(tempfile.mkdtemp(prefix=".plt-restore-", dir=target))
     changes = []
@@ -246,23 +290,28 @@ def _restore_snapshot(snapshot, target, target_loc, exact, safety_root, *, requi
     try:
         if exact:
             staged = stage / "new"
-            shutil.copytree(snapshot, staged)
             incoming = manifest.get("file_hashes")
             if incoming is None:
                 incoming = _inventory(snapshot)
-            _require_match(staged, incoming, backup=True)
+            _copy_snapshot(snapshot, staged, incoming)
             changes.append((staged, target_loc, initial))
         else:
-            for fp in snapshot.rglob("*"):
-                if not fp.is_file() or fp.name == "backup_manifest.json" or core.is_appledouble(fp):
+            legacy = _inventory(snapshot)
+            if legacy is None:
+                raise FileNotFoundError(str(snapshot))
+            _snapshot_index(legacy)
+            for name, digest in legacy.items():
+                rel = Path(name)
+                if rel.name == "backup_manifest.json":
                     continue
-                rel = fp.relative_to(snapshot)
+                fp = snapshot / rel
                 base = target_loc if rel.parts[0].lower() in {"japanese", "english", "simp_chinese", "replace"} else target
                 dst = base / rel
                 if dst.is_dir():
                     raise IsADirectoryError(str(dst))
                 staged = stage / f"new-{len(changes)}"
                 shutil.copy2(fp, staged)
+                _require_match(staged, digest, backup=True)
                 changes.append((staged, dst, core._fingerprint(dst)))
         file_records = []
         for staged, dst, expected in changes:
@@ -5434,10 +5483,10 @@ class App(BaseTk):
         source_files = _inventory(loc)
         existed = source_files is not None
         if existed:
-            shutil.copytree(loc, dst)
+            _copy_snapshot(loc, dst, source_files)
         else:
             dst.mkdir(parents=True, exist_ok=True)
-        _require_match(dst, source_files or {}, backup=True)
+            _require_match(dst, {}, backup=True)
         _require_match(loc, source_files)
         manifest={
             'schema_version': 3,

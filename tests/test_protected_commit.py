@@ -541,3 +541,93 @@ def test_only_appledouble_metadata_is_ignored(app):
     assert set(c.gather_yml_files(app.out))==expected
     assert c.gather_yml_files(meta)==[]
     assert set(m._generated_language_files(app.out,"japanese"))==expected
+
+
+@pytest.mark.parametrize("name", ["Café", "パラドックス"])
+def test_snapshot_compares_canonical_names_only(app, name):
+    import unicodedata
+    path = write(app.loc / (name + ".txt"), b"user")
+    original = m._inventory(app.loc)
+    assert path.name in original
+    equivalent = {unicodedata.normalize("NFD", k): v for k,v in original.items()}
+    m._require_match(app.loc, equivalent, backup=True)
+    path.write_bytes(b"changed")
+    with pytest.raises(OSError):
+        m._require_match(app.loc, equivalent, backup=True)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_snapshot_ignores_only_unlisted_appledouble(app, legacy):
+    write(app.loc / "._user", b"real hidden file")
+    snap = app.save() / "localization"
+    if legacy:
+        (snap.parent / "backup_manifest.json").unlink()
+    write(snap / "._japanese", bytes.fromhex("0005160700020000"))
+    write(snap / "japanese/._map_l_japanese.yml", bytes.fromhex("00051607"))
+    app.live.write_bytes(blob("新"))
+    m._restore_snapshot(snap,app.mod,app.loc,True,app.safety())
+    assert tree(app.loc) == {app.rel:blob(), Path("._user"):b"real hidden file"}
+
+
+@pytest.mark.parametrize("kind", ["missing","changed","extra","disguised"])
+def test_snapshot_checks_dot_underscore_files(app,kind):
+    write(app.loc/"._user",b"owned")
+    snap = app.save()/"localization"
+    if kind == "missing":
+        (snap/"._user").unlink()
+    elif kind == "extra":
+        write(snap/"._extra", b"unrecorded")
+    else:
+        write(snap/"._user", b"bad" if kind=="changed" else bytes.fromhex("00051607"))
+    app.live.write_bytes(blob("新"))
+    with pytest.raises(OSError):
+        m._restore_snapshot(snap,app.mod,app.loc,True,app.safety())
+    assert app.live.read_bytes()==blob("新")
+
+
+def test_snapshot_rejects_ambiguous_names(app):
+    path = write(app.loc/"Café",b"user")
+    expected = m._inventory(app.loc)
+    expected["Cafe\u0301"] = c._fingerprint(path)
+    with pytest.raises(OSError,match=m.i18n.t("u7.guard.collision").split()[0]):
+        m._require_match(app.loc,expected,backup=True)
+
+
+def test_manifest_can_explicitly_cover_appledouble_bytes(app):
+    payload=bytes.fromhex("00051607")+b"user"
+    path=write(app.loc/"._recorded",payload)
+    expected=m._inventory(app.loc)
+    expected[path.name]=c._fingerprint(path)
+    m._require_match(app.loc,expected)
+    path.write_bytes(payload+b"changed")
+    with pytest.raises(OSError):
+        m._require_match(app.loc,expected)
+
+
+def test_recorded_magic_file_is_restored_with_snapshot(app):
+    snap = app.save() / "localization"
+    manifest = snap.parent / "backup_manifest.json"
+    data = c.load_json(manifest,{})
+    payload = bytes.fromhex("00051607") + b"explicit"
+    user = write(snap/"._recorded",payload)
+    data["file_hashes"][user.name] = c._fingerprint(user)
+    c.save_json(manifest,data)
+    m._restore_snapshot(snap,app.mod,app.loc,True,app.safety())
+    assert (app.loc/user.name).read_bytes()==payload
+
+
+def test_snapshot_rejects_normalized_aliases_before_copy(app,monkeypatch):
+    snap=app.save()/"localization"
+    manifest=snap.parent/"backup_manifest.json"
+    data=c.load_json(manifest,{})
+    data["file_hashes"].update({"Café": "a"*64, "Cafe\u0301": "b"*64})
+    c.save_json(manifest,data)
+    app.live.write_bytes(blob("現状"))
+    safety=app.safety()
+    copy=Mock(side_effect=AssertionError("copy must not start"))
+    monkeypatch.setattr(m.shutil,"copytree",copy)
+    with pytest.raises(OSError) as exc:
+        m._restore_snapshot(snap,app.mod,app.loc,True,safety)
+    assert m.i18n.t("u7.guard.collision") in str(exc.value)
+    assert app.live.read_bytes()==blob("現状")
+    copy.assert_not_called()
