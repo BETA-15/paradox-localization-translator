@@ -2981,12 +2981,42 @@ def is_appledouble(path: Path) -> bool:
 RESTORE_STAGE_PREFIX = ".plt-restore-"
 # tempfile.mkdtemp suffix, including the retained copy inside a full backup.
 _restore_stage_name = re.compile(
-    r"(?:retained-)?" + re.escape(RESTORE_STAGE_PREFIX) + r"[a-z0-9_]{8}", re.IGNORECASE
+    r"(?:retained-)?" + re.escape(RESTORE_STAGE_PREFIX) + r"[a-z0-9_]{8}", re.IGNORECASE | re.ASCII
 ).fullmatch
 
 
+_restore_skip_report = ContextVar("restore_skip_report", default=None)
+
+
+@contextmanager
+def report_restore_skips(report):
+    token = _restore_skip_report.set((set(), report))
+    try:
+        yield
+    finally:
+        _restore_skip_report.reset(token)
+
+
+def _is_restore_stage(path: Path) -> bool:
+    if not _restore_stage_name(path.name) or not path.is_dir():
+        return False
+    # Full restores stage directories. Legacy partial restores stage numbered files.
+    if not any((child.name == "new" and child.is_dir())
+               or re.fullmatch(r"old-[0-9]+", child.name)
+               or (re.fullmatch(r"new-[0-9]+", child.name) and child.is_file())
+               for child in path.iterdir()):
+        return False
+    reporting = _restore_skip_report.get()
+    if reporting:
+        seen, report = reporting
+        if path not in seen:
+            seen.add(path)
+            report(path)
+    return True
+
+
 def _in_restore_stage(path: Path) -> bool:
-    return any(_restore_stage_name(part) for part in path.parts)
+    return any(_is_restore_stage(folder) for folder in (path, *path.parents))
 
 
 def gather_yml_files(input_path: Path, exclude_lang_dir: Optional[str] = None):
@@ -3001,7 +3031,7 @@ def gather_yml_files(input_path: Path, exclude_lang_dir: Optional[str] = None):
     files = []
     for folder, dirs, names in os.walk(input_path):
         # Do not enter pending, interrupted or retained restore trees.
-        dirs[:] = [name for name in dirs if not _restore_stage_name(name)]
+        dirs[:] = [name for name in dirs if not _is_restore_stage(Path(folder) / name)]
         for name in names:
             if not os.path.normcase(name).endswith(".yml"):
                 continue
@@ -6006,7 +6036,7 @@ def find_mod_roots(root: Path) -> List[Path]:
     found: List[Path] = []
     try:
         for child in sorted(p for p in root.iterdir() if p.is_dir()):
-            if not _restore_stage_name(child.name) and _existing_localization_dir(child) is not None:
+            if not _is_restore_stage(child) and _existing_localization_dir(child) is not None:
                 found.append(child)
     except OSError:
         pass

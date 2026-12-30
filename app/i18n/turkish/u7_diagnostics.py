@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（turkish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.skipped_stage': 'Geri yükleme klasörü çeviri dışında bırakıldı: {path}',
     'u7.guard.retained': '“._” ile başlayan bazı dosyalar farklı. Şu konumlarda saklanan kopyaları kontrol edin.',
     'u7.guard.partial': 'Güncellenen dosyalar\n{files}\nYazmadan önceki tam yedek\n{path}\nGeri yüklemek için {tab} sekmesini açın. Sonraki düzenlemeler de geri alınır.',
     'u7.guard.recover_file': 'Kayıt kesildi. Özgün dosya geri yüklensin mi?',

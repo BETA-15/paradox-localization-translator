@@ -1,6 +1,7 @@
 """简体中文界面文本。"""
 
 STRINGS = {
+    'u7.guard.skipped_stage': '已跳过恢复文件夹，不翻译其中的内容。{path}',
     'u7.guard.retained': '部分以“._”开头的文件有差异。请检查保留在以下位置的副本。',
     'u7.guard.partial': '已更新的文件\n{files}\n写入前的完整备份\n{path}\n请打开“{tab}”恢复。之后的其他修改也会被撤销。',
     'u7.guard.recover_file': '保存中断。要恢复原文件吗？',

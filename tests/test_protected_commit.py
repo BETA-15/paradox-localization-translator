@@ -711,3 +711,31 @@ def test_recovery_skips_appledouble_marker(app, monkeypatch):
     app._offer_interrupted_restore()
     error.assert_not_called()
     assert sidecar.exists()
+
+
+@pytest.mark.parametrize("lang", ["english", "simp_chinese"])
+@pytest.mark.parametrize("name", [".work", ".plt-restore-archive", ".plt-restore-20261230",
+                                  ".plt-restore-original", "retained-.plt-restore-personal",
+                                  ".plt-restore-İstanbul"])
+def test_restore_lookalike_without_staged_contents_is_user_input(app, lang, name):
+    base = write(app.loc / lang / "base.yml", blob("Base", lang, 1))
+    custom = write(base.parent / name / "extra.yml", blob("Own", lang, 1))
+    assert set(c.ApprovedSource(app.mod, "japanese").files) == {base, custom}
+    assert c.gather_yml_files(custom) == [custom]
+    assert c.gather_yml_files(custom.parent) == [custom]
+
+
+@pytest.mark.parametrize("mode", ["normal", "chinese"])
+def test_skipped_stage_logged_once_per_folder(app, mode):
+    stage = app.mod / ".plt-restore-1234_abc"
+    stale = write(stage / "old-1/english/draft.yml", blob("Private", "english"))
+    other = write(app.mod / ".plt-restore-20261230/english/live.yml", blob("Active", "english"))
+    events = Mock()
+    with m._restore_skip_log(events, mode):
+        assert c.gather_yml_files(stale) == []
+        assert set(c.gather_yml_files(app.mod)) == {app.live, other}
+        assert c.gather_yml_files(stage) == []
+    events.put.assert_called_once()
+    channel, line = events.put.call_args.args[0]
+    assert channel == mode + "_log"
+    assert str(stage) in line and "Private" not in line and len(line.splitlines()) == 1

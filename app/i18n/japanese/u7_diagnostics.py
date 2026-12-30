@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（japanese）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.skipped_stage': '復元用フォルダを翻訳対象から外しました。{path}',
     'u7.guard.retained': '「._」で始まるファイルに違いがあります。残した場所を確認してください。',
     'u7.guard.partial': '反映済みのファイル\n{files}\n直前の全体の控え\n{path}\n「{tab}」で戻せます。復元すると、その後の別の編集も元に戻ります。',
     'u7.guard.recover_file': '保存が中断しました。元のファイルを戻しますか？',

@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（braz_por）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.skipped_stage': 'Pasta de restauração excluída da tradução: {path}',
     'u7.guard.retained': 'Alguns arquivos que começam com “._” são diferentes. Confira as cópias mantidas nestes locais.',
     'u7.guard.partial': 'Arquivos já atualizados\n{files}\nCópia completa antes da gravação\n{path}\nAbra {tab} para restaurar. Isso também desfaz edições posteriores.',
     'u7.guard.recover_file': 'Gravação interrompida. Restaurar o arquivo original?',

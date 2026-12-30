@@ -591,6 +591,13 @@ def _existing_language_glossary(base_path, target_lang):
     return core.translation_glossary_path(base_path, target_lang)
 
 
+def _restore_skip_log(events, mode):
+    def report(path):
+        location = str(path).replace("\n", " ").replace("\r", " ")
+        events.put((mode + "_log", i18n.t("u7.guard.skipped_stage", path=location)))
+    return core.report_restore_skips(report)
+
+
 def _queue_glossary(events, channel, base, target):
     try:
         path = core.translation_glossary_path(base, target, strict=True)
@@ -3576,7 +3583,7 @@ class App(BaseTk):
                     cache=Path(item.get("cache", "")) if item.get("cache") else self._new_cache_path(inp)
                     item["output"]=str(out); item["cache"]=str(cache)
                     live_item["output"]=str(out); live_item["cache"]=str(cache)
-                    with core.approved_source(getattr(self.chinese_controller, "approved_sources", {}).get(item_id)):
+                    with _restore_skip_log(self.events, "chinese"), core.approved_source(getattr(self.chinese_controller, "approved_sources", {}).get(item_id)):
                         result=core.run_chinese_basis_translation(inp,out,target_lang=_item_target_lang(item),model=settings["model"],url=settings["url"],workers=settings["workers"],batch_size=settings["batch"],cache_path=cache,controller=self.chinese_controller,glossary_path=None if plans else _queue_glossary(self.events, "chinese_log", self.chinese_controller.get_runtime_settings().get("glossary_path", settings["glossary"]), _item_target_lang(item)),preset=settings["preset"],auto_qa=settings["autoqa"],provider=settings["provider"],api_key=settings["api_key"],qa_backup_root=BACKUP_ROOT/"QA自動修復",normalize_spacing=settings["normalize_spacing"],extra_rules=core.combine_extra_rules(settings["extra_rules"],item.get("extra_rules", "")),
                             review_keys=review_keys)
                     self.events.put(("chinese_log", i18n.t("u2.spaces_removed", count=result.get('spaces_removed',0))))
@@ -10879,7 +10886,8 @@ class App(BaseTk):
                 dict(settings, completed=completed, damaged_registry=damaged is not None),total,repeated)))
         def work():
             try:
-                prepare_work()
+                with _restore_skip_log(self.events, mode):
+                    prepare_work()
             except Exception as exc:
                 self.events.put(('differential_prepare_error',(mode,str(exc))))
         self._differential_prepare_mode=mode
@@ -11053,7 +11061,7 @@ class App(BaseTk):
             st=getattr(self,"translation_start_settings",{})
             glossary_path = (None if getattr(self.controller, "confirmed_dictionaries", None) else
                              _queue_glossary(self.events, "normal_log", st.get("glossary"), target_lang))
-            with core.approved_source(getattr(self.controller, "approved_sources", {}).get(item_id)):
+            with _restore_skip_log(self.events, "normal"), core.approved_source(getattr(self.controller, "approved_sources", {}).get(item_id)):
                 result=core.run_translation(
                     job["input"], job["output"], model=st.get("model", ""), url=st.get("url", ""),
                     workers=max(1,int(st.get("workers",1) or 1)), batch_size=max(1,int(st.get("batch",40) or 40)), cache_path=cache_file,

@@ -1,6 +1,7 @@
 """U7 종합 진단·백업 복원（korean）。키 앞에는 단위 이름을 붙입니다."""
 
 STRINGS = {
+    'u7.guard.skipped_stage': '복원용 폴더를 번역 대상에서 제외했습니다. {path}',
     'u7.guard.retained': '“._”로 시작하는 파일에 차이가 있습니다. 아래 위치에 보관한 사본을 확인하세요.',
     'u7.guard.partial': '이미 갱신한 파일\n{files}\n쓰기 전 전체 백업\n{path}\n{tab}에서 복원할 수 있습니다. 이후의 다른 수정도 되돌립니다.',
     'u7.guard.recover_file': '저장이 중단되었습니다. 원래 파일을 복원할까요?',

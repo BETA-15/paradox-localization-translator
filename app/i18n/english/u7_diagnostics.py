@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（english）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.skipped_stage': 'Skipped restore folder during translation: {path}',
     'u7.guard.retained': 'Some files starting with “._” differ. Check the copies kept at these locations.',
     'u7.guard.partial': 'Files already updated\n{files}\nFull backup before writing\n{path}\nOpen {tab} to restore. Restoring also undoes later edits.',
     'u7.guard.recover_file': 'Saving was interrupted. Restore the original file?',

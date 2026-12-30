@@ -1,6 +1,7 @@
 """U7 総合診断・バックアップ復元（polish）。key の頭は単位の名前にする。"""
 
 STRINGS = {
+    'u7.guard.skipped_stage': 'Pominięto folder przywracania podczas tłumaczenia: {path}',
     'u7.guard.retained': 'Niektóre pliki o nazwach od „._” różnią się. Sprawdź kopie zachowane w tych miejscach.',
     'u7.guard.partial': 'Zaktualizowane pliki\n{files}\nPełna kopia sprzed zapisu\n{path}\nOtwórz {tab}, aby przywrócić. Przywrócenie cofnie też późniejsze zmiany.',
     'u7.guard.recover_file': 'Zapis przerwany. Przywrócić oryginalny plik?',
