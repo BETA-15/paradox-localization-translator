@@ -475,3 +475,23 @@ def test_batch_does_not_truncate_recovery_notice(app,monkeypatch):
     app._apply_bulk_overwrite_done(0,0,14,['other']*13+[m._PartialOverwrite('recovery-path')],'normal')
     assert 'recovery-path' in info.call_args.args[1]
     app.tab_backup_restore.master.select.assert_called_once_with(app.tab_backup_restore)
+
+
+@pytest.mark.parametrize('external',[True, False])
+def test_patch_failure_keeps_error_and_history(app,monkeypatch,external):
+    update=c.update_localization_value
+    seen=[]
+    def change(path,key,value):
+        if seen:
+            raise OSError('patch-full')
+        seen.append(key)
+        return update(path,key,value)
+    monkeypatch.setattr(c,'update_localization_value',change)
+    if external:
+        app.item.update(external_translation_path=str(app.mod),
+                        external_translation_localization=str(app.loc),external_gap_keys=['row0','row1'])
+        ok,reason=app._perform_external_gap_overwrite(app.item,False,False)
+    else:
+        ok,reason=app._merge_missing_only_output(app.item,app.loc,app.mod,False,False)
+    assert not ok and 'patch-full' in reason and app.live.name in reason
+    assert isinstance(reason,m._PartialOverwrite)

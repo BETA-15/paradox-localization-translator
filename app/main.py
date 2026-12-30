@@ -8668,9 +8668,6 @@ class App(BaseTk):
         except Exception as exc:
             record_error(i18n.t('u1.overwrite_error'), exc, str(target_root))
             reason = i18n.t('u1.missing_overwrite_failed', error=exc)
-            reason = i18n.t('u6.could_not_overwrite_later_translation_mod', exc=exc, backup_root=backup_root, target_name=i18n.t("lang." + target_lang))
-            reason = i18n.t('u6.error_overwriting_differences_to_translation_mod', value=e, backup_root=backup_root, target_name=i18n.t("lang." + target_lang))
-            reason = i18n.t('u6.error_overwriting_files_backup_location', value=e, backup_root=backup_root)
             return _overwrite_failure(self, reason, backup_root, notify)
 
     def _source_gap_notice_for_items(self, items):
@@ -8826,7 +8823,8 @@ class App(BaseTk):
             return True,reason
         except Exception as exc:
             record_error(i18n.t('u6.same_name_file_conflict_translation_mod', target_name=i18n.t("lang." + target_lang)),exc,str(ext_root))
-            return _overwrite_failure(self, exc, backup_root, notify)
+            reason = i18n.t('u6.could_not_overwrite_later_translation_mod', exc=exc, backup_root=backup_root, target_name=i18n.t("lang." + target_lang))
+            return _overwrite_failure(self, reason, backup_root, notify)
 
     def _queue_item_is_completed(self, item):
         status=str(item.get("status", ""))
@@ -9044,7 +9042,8 @@ class App(BaseTk):
             return True,reason
         except Exception as e:
             record_error(i18n.t('u6.translation_mod_difference_overwrite', target_name=i18n.t("lang." + target_lang)), e, str(ext_root))
-            return _overwrite_failure(self, e, backup_root, notify)
+            reason = i18n.t('u6.error_overwriting_differences_to_translation_mod', value=e, backup_root=backup_root, target_name=i18n.t("lang." + target_lang))
+            return _overwrite_failure(self, reason, backup_root, notify)
 
     def _merge_translation_gaps_into_external_mod(self, item):
         ok,_=self._perform_external_gap_overwrite(item,confirm=True,notify=True)
@@ -9121,7 +9120,8 @@ class App(BaseTk):
             return True, reason
         except Exception as e:
             record_error(i18n.t('u6.direct_mod_overwrite'), e, str(mod_root))
-            return _overwrite_failure(self, e, backup_root, notify)
+            reason = i18n.t('u6.error_overwriting_files_backup_location', value=e, backup_root=backup_root)
+            return _overwrite_failure(self, reason, backup_root, notify)
 
     def _overwrite_single_item_interactive(self, item, prefer_external=True):
         problem = _overwrite_language_problem(self, item)
