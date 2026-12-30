@@ -14,11 +14,11 @@ jobs:
       - name: Verify the exact completed build and download only its Linux artifact
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_ID: '0'
-          BUILD_ATTEMPT: '0'
-          ARTIFACT_ID: '0'
-          ZIP_SHA256: 'UNSET'
-          ELF_SHA256: 'UNSET'
+          BUILD_ID: '52843169001'
+          BUILD_ATTEMPT: '1'
+          ARTIFACT_ID: '18277044931'
+          ZIP_SHA256: '7a3d6b85dfb0760f83d832dd9f520ffc7287650daf9b2e19ece41caf73a34b78'
+          ELF_SHA256: 'ba46a972c8b3feee4f70d455a7e61f43cab4bebb9b7b77427fd825a51888dc5d'
         shell: bash
         run: |
           python3 -I - <<'PY'
