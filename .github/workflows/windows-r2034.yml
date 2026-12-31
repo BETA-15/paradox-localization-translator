@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'ccc96536188c6bf78cdd4e5e212b6bb9521c0ec0' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '7bd56c28886969f5ce5dac7de879fe0de7cd9f62' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -303,7 +303,10 @@ jobs:
                       words=self.view(dialog)
                       if not words or not all(norm(s) in norm(self.text) for s in required):return None
                       return locate(words,label)
-                  return wait('control '+label,match,18)
+                  try:return wait('control '+label,match,30)
+                  except TimeoutError:
+                      if self.h and self.active(self.h) and u.GetForegroundWindow()==self.h and title(self.h)==self.caption:self.shot('failure')
+                      raise
               def shot(self,key):
                   check(self.active(self.h) and u.GetForegroundWindow()==self.h,'capture ownership')
                   check(frame.stat().st_size>600 and frame.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'),'PNG')
@@ -456,7 +459,10 @@ jobs:
                   def is_running():
                       check(proc.poll() is None,'early exit')
                       return state.is_file() and read(state).get('active') is True
-                  wait('current active marker',is_running,30)
+                  try:wait('current active marker',is_running,100)
+                  except Exception:
+                      watch.startup_info(proc,globals())
+                      raise
                   marker=started(proc,before,previous)
                   s=Screen(proc,marker)
                   if number==1:
@@ -646,6 +652,24 @@ jobs:
               def after(self):
                   self.alive()
                   require(self.tags()>self.prior,'no model list request from app')
+              def startup_info(self,proc,driver):
+                  # No raw titles, stack traces, paths or other applications' windows.
+                  import ctypes as c
+                  u=driver['u']
+                  tmp=driver['here']/'TEMP'
+                  print('Startup check: extraction',any(tmp.glob('_MEI*')),'data folders',len(list((self.root/'data').iterdir())))
+                  @c.WINFUNCTYPE(c.c_int,c.c_void_p,c.c_ssize_t)
+                  def inspect(h,param):
+                      if not u.IsWindowVisible(h):return 1
+                      pid=driver['owner'](h)
+                      if pid!=proc.pid and not driver['app_child'](proc,pid):return 1
+                      caption=driver['title'](h)
+                      kind=c.create_unicode_buffer(100)
+                      u.GetClassNameW(h,kind,len(kind))
+                      labels=['Unhandled exception in script','Fatal error','Error','Failed to execute','Python','Paradox Localization Translator']
+                      print('EXE owned window',pid,'dialog' if kind.value=='#32770' else 'other',next((s for s in labels if caption.startswith(s)),'unclassified'))
+                      return 1
+                  u.EnumWindows(inspect,0)
               def finish(self):
                   self.stop.set()
                   self.thread.join(5)
