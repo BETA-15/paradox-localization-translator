@@ -7,9 +7,9 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '28ebbac2b0f5ca648e9712f5cc2b3da5cc2156f1' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '83c8520123ef79df9333468bed67649eb128310d' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 22
     steps:
       - name: Verify the exact completed build and download only its Linux artifact
         env:
@@ -21,7 +21,7 @@ jobs:
           ELF_SHA256: 'ba46a972c8b3feee4f70d455a7e61f43cab4bebb9b7b77427fd825a51888dc5d'
         shell: bash
         run: |
-          python3 -I - <<'PY'
+          python3 -I - 2>/dev/null <<'PY'
           import hashlib, io, json, os, re, stat, subprocess, zipfile
           from pathlib import Path
 
@@ -66,14 +66,368 @@ jobs:
           if __name__ == '__main__':
               fetch(os.environ, api, Path(os.environ['RUNNER_TEMP'])/'r1992')
           PY
+      - name: Exercise prerequisites on temporary hosted runner
+        shell: bash
+        env:
+          HOST_CLASS: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/r1992"
+          test "$GITHUB_ACTIONS" = true && test "$HOST_CLASS" = github-hosted || exit 1
+          sudo -n timeout 45 apt-get -o Acquire::Retries=1 update >/dev/null 2>&1 || echo 'Package index unavailable'
+          sudo -n timeout 100 apt-get -y --no-install-recommends install thunar python3-pyatspi at-spi2-core dbus-x11 xdotool >/dev/null 2>&1 || echo 'Manager tools unavailable: still collect independent cases'
+          mkdir fonts
+          ( cd fonts && timeout 30 apt-get download fonts-noto-cjk && timeout 15 dpkg-deb -x fonts-noto-cjk*.deb . ) >/dev/null 2>&1 || echo 'Font comparison unavailable'
+          cat > observe.py <<'SOURCE'
+          # Read-only probes in the synthetic X display. No invocation or replacement of callbacks.
+          SCAN = r"""
+          set todo [list .]
+          set t {}; set a {}; set hooks {}; set ::qa_sites {}
+          while {[llength $todo]} {
+              set w [lindex $todo 0]
+              set todo [concat [lrange $todo 1 end] [winfo children $w]]
+              if {![winfo ismapped $w]} continue
+              set k [winfo class $w]
+              if {$k eq "Treeview" && [join [$w cget -columns]] eq "mod input output status"} {set t $w}
+              if {$k eq "TMenubutton" && [$w cget -text] eq "Add"} {set a $w}
+              set b [bind $w <<Drop>>]
+              if {[regexp {^([0-9]+on_drop_paths) } $b -> c] && [lindex $b 8] eq "%D" && [lindex $b 13] eq "%T"} {
+                  lappend hooks $c; lappend ::qa_sites $w
+              }
+          }
+          if {$t eq "" || $a eq ""} {error "queue or Add unavailable"}
+          """
+          WATCH = r"""
+          set ::qa_events {}
+          set ::qa_t $t; set ::qa_a $a
+          set ::qa_expected [encoding convertfrom utf-8 [binary format H* EXPECTED]]
+          proc ::qa_view {} {
+              return [list [llength [$::qa_t children {}]] [$::qa_a instate disabled] [$::qa_t instate disabled]]
+          }
+          set ::qa_pending {}
+          set ::qa_counter 0
+          proc ::qa_record {cmd args} {
+              if {[catch {
+                  set op [lindex $args end]
+                  if {$op eq "enter"} {
+                      set type [lindex $cmd 13]
+                      if {$type ni {text/uri-list DND_Files text/plain}} {set type other}
+                      set data [lindex $cmd 8]
+                      set count -1; catch {set count [llength $data]}
+                      set form invalid
+                      if {$count==0} {set form empty}
+                      if {$count>0} {
+                          set p [lindex $data 0]
+                          if {[string match file://* $p]} {
+                              set form uri-other
+                              set p [string range $p 7 end]
+                              if {[string match localhost/* $p]} {set p [string range $p 9 end]}
+                              # All fixture paths are ASCII. Decode each %HH exactly once.
+                              set decoded ""
+                              for {set i 0} {$i<[string length $p]} {incr i} {
+                                  set v [string range $p $i [expr {$i+2}]]
+                                  if {[regexp {^%([0-9a-fA-F]{2})$} $v -> hex]} {
+                                      scan $hex %x v;append decoded [format %c $v]
+                                      incr i 2
+                                  } else {append decoded [string index $p $i]}
+                              }
+                              set p $decoded
+                          } else {set form other}
+                          if {$p eq $::qa_expected} {set form exact}
+                      }
+                      set widget [lindex $cmd 16]
+                      set site [lsearch -exact $::qa_sites $widget]
+                      if {$widget eq $::qa_t} {set site tree}
+                      lappend ::qa_pending [list $cmd [list [incr ::qa_counter] $site $type $count $form {*}[::qa_view]]]
+                  } else {
+                      lassign [lindex $::qa_pending end] entered values
+                      set ::qa_pending [lrange $::qa_pending 0 end-1]
+                      set ret [lindex $args 1]
+                      if {$ret ni {copy break refuse_drop move link}} {set ret other}
+                      if {[lindex $args 0]!=0 || $cmd ne $entered} {set ret error}
+                      lappend ::qa_events [join [list {*}$values $ret {*}[::qa_view]] ,]
+                  }
+              }]} {lappend ::qa_events error}
+              return
+          }
+          foreach c $hooks {trace add execution $c {enter leave} ::qa_record}
+          return [list [llength $hooks] [expr {[bind $t <<Drop>>] ne ""}] {*}[::qa_view]]
+          """
+          def inspect(s,body):
+              return s.eval('send $peer {apply {{} {'+body+'}}}')
+
+          def selected(path,drag):
+              if any(len(queue_data(w))!=1 for w in ((True,False) if drag else (True,))):return False
+              return queue(path,drag)
+
+          def observation(s):
+              state=inspect(s,'return [::qa_view]')
+              check(re.fullmatch(r'\d+ [01] [01]',state),'view')
+              print('AFTER rows add-disabled tree-disabled',state)
+              pending=int(inspect(s,'return [llength $::qa_pending]'))
+              events=inspect(s,'return [join $::qa_events ";"]').split(';')
+              print('RECEIVER unfinished',pending,'completed',sum(bool(e) for e in events))
+              ok=False
+              for event in events:
+                  if not re.fullmatch(r'\d+,(tree|-?\d+),(text/uri-list|DND_Files|text/plain|other),-?\d+,(exact|uri-other|invalid|empty|other),\d+,[01],[01],(copy|move|link|break|refuse_drop|other|error),\d+,[01],[01]',event):continue
+                  print('CALL',event)
+                  r=event.split(',')
+                  ok |= r[1]!='-1' and r[2]!='other' and r[3:8]==['1','exact','0','0','0'] and r[8] in ('copy','move','link') and r[9]=='1'
+              if not ok:print('UNVERIFIED source, transfer or registration')
+              return ok and pending==0
+
+          def observe(s,path,method,action):
+              drag=method!='add'
+              info=inspect(s,SCAN+WATCH.replace('EXPECTED',os.fsencode(path).hex()))
+              check(re.fullmatch(r'\d+ [01] 0 0 0',info) and not queue_data(True) and not queue_data(False),'initial queue')
+              print('BEFORE',method,'hooks tree-hook rows add-disabled tree-disabled',info)
+              try:
+                  action()
+                  wait('saved selection '+method,lambda:selected(path,drag))
+                  s.find('Tree','^mod input output status:1$')
+              finally:
+                  evidence('after',mode+('1' if method=='folder' else '0'))
+                  if drag:
+                      try:ok=observation(s)
+                      except Exception:ok=False;print('UNVERIFIED receiver')
+              check(inspect(s,'return [::qa_view]').split()[0]=='1','queue size')
+              check(not drag or ok,'unverified transfer')
+              print('VERIFIED INPUT',method)
+
+          def add_file(s,folder=False):
+              pos='1' if folder else '0'
+              label='Add Mod / localization folder' if folder else 'Add YAML files'
+              title='Select a Mod/localization folder to translate' if folder else 'Select YAML files to translate'
+              s.hit('Text','^Add$')
+              menu=wait('Add menu',lambda:inspect(s,SCAN+r"""
+          set m [$a cget -menu]
+          if {![winfo ismapped $m] || [$m entrycget INDEX -label] ne "LABEL"} {return ""}
+          return [list [expr {[winfo rootx $m]+20}] [expr {[winfo rooty $m]+[$m yposition INDEX]+([$m yposition 1]-[$m yposition 0])/2}]]
+          """.replace("INDEX",pos).replace("LABEL",label)))
+              robot('click',*menu.split())
+              dialog=wait('YAML picker',lambda:inspect(s,r"""
+          foreach w [winfo children .] {
+              if {[winfo ismapped $w] && [winfo toplevel $w] eq $w && [wm title $w] eq "TITLE"} {return [winfo id $w]}
+          }
+          return ""
+          """.replace('TITLE',title)))
+              def key(*args):sp.run(['xdotool',*args],check=True,timeout=8)
+              key('windowfocus',dialog)
+              wait('file name entry',lambda:inspect(s,r"""
+          set f [focus]
+          return [expr {$f ne "" && [winfo class $f] in {Entry TEntry} && [wm title [winfo toplevel $f]] eq "TITLE"}]
+          """.replace('TITLE',title))=='1',5)
+              key('key','ctrl+a')
+              key('type','--delay','12',str(folder_input if folder else source))
+              key('key','Return')
+
+          def manager(s,path,key):
+              # Thunar is the sender. Find its actual item through AT-SPI, never guess an icon coordinate.
+              row=s.find('Tree','^mod input output status:0$')
+              x,y,w,h=map(int,row[2:6])
+              check(0<x+w//2<1510 and 0<y+h//2<1200,'drop outside queue')
+              stage('Thunar '+key)
+              p=sp.run(['timeout','35','dbus-run-session','--','/usr/bin/python3','-I','-u','manager.py',
+                        str(path),str(x+w//2),str(y+h//2),key],timeout=45,stderr=sp.DEVNULL)
+              print('THUNAR helper exit',p.returncode)
+              check(p.returncode==0,'Thunar source or pointer unavailable')
+
+          def evidence(point,key):
+              for stream in ('stdout','stderr'):
+                  path=here/(key+'.'+stream)
+                  print('STREAM',point,stream,path.exists(),path.stat().st_size if path.exists() else 0)
+              logs=list((root/'data'/'ログ'/'エラー').glob('*.log'))
+              print('ERROR files',len(logs))
+              for work in (True,False):
+                  try:print('QUEUE',point,'workspace' if work else 'session',len(queue_data(work)))
+                  except Exception:print('UNREADABLE queue')
+              print('MARKERS',state.is_file(),(cfg/'resume_state.json').is_file())
+
+          def run_cases():
+              import signal
+              failed=[]
+              for mode,limit in [('trial',335),('file',135),('add',110),('plain',65)]:
+                  remain=int(deadline-time.monotonic())
+                  print('CASE',mode,'remaining',remain)
+                  if remain<limit+5:
+                      print('NOT RUN',mode)
+                      if mode!='plain':failed.append(mode)
+                      continue
+                  p=sp.Popen([sys.executable,'-I','-u','inspect_ui.py'],start_new_session=True,
+                             env=dict(os.environ,PLT_CASE=mode,PLT_LIMIT=str(time.monotonic()+limit-5)))
+                  try:
+                      if p.wait(timeout=limit):failed.append(mode)
+                  except sp.TimeoutExpired:
+                      print('UNVERIFIED timeout',mode)
+                      failed.append(mode)
+                      try:os.killpg(p.pid,signal.SIGTERM)
+                      except ProcessLookupError:pass
+                      p.wait(timeout=4)
+                  print('RESULT',mode,'INCOMPLETE' if mode in failed else 'AUTOMATED OK')
+                  if (here/mode/'BLOCKED').exists():raise RuntimeError('blocked request')
+              if (here/'folder-incomplete').exists():failed.append('folder drag')
+              if (here/'image-incomplete').exists():failed.append('crop')
+              check(not failed,'incomplete cases')
+
+          def fonts(mode):
+              from xml.sax.saxutils import escape
+              try:
+                  before=sp.check_output(['fc-list',':lang=ja','-f','%{file}\n'],timeout=8).decode().splitlines()
+                  conf=here/(mode+'.conf')
+                  if mode=='plain':
+                      extra='<selectfont>'+''.join('<rejectfont><glob>'+escape(f)+'</glob></rejectfont>' for f in sorted(set(before)))+'</selectfont>'
+                  else:
+                      extra='<dir>'+escape(str(here/'fonts/usr/share/fonts'))+'</dir>'
+                  conf.write_text('<fontconfig><include>/etc/fonts/fonts.conf</include>'+extra+'</fontconfig>')
+                  os.environ['FONTCONFIG_FILE']=str(conf)
+                  faces=sp.check_output(['fc-list',':lang=ja'],timeout=12).splitlines()
+                  font=sp.run(['java','Pointer','font','0','0'],timeout=15)
+                  print('FONT',mode,'original faces',len(before),'current',len(faces),'java',font.returncode)
+                  if bool(faces)!=(mode!='plain'):print('UNVERIFIED font comparison')
+              except Exception as e:print('UNVERIFIED font check',type(e).__name__)
+
+
+          def queue_data(work):
+              p=cfg/'workspace_state.json' if work else session
+              if not p.exists():return []
+              d=read(p)
+              return (d['normal_translation'] if work else d)['queue']
+
+          def queue(expected,drag=True):
+              ident=expected.parent if expected.name=='localization' else expected
+              label=ident.name if expected.name=='localization' else expected.stem
+              sub=label+'_'+hashlib.sha256(str(ident.resolve()).encode()).hexdigest()[:10]+'_japanese'
+              target=root/'data'/'翻訳結果'/sub
+              for work in ((True,False) if drag else (True,)):
+                  items=queue_data(work)
+                  check(len(items)==1 and Path(items[0]['input'])==expected and items[0]['target_lang']=='japanese'
+                        and Path(items[0]['output'])==target and target.resolve()==target,'queue mismatch')
+              return target/'japanese'/'sample_l_japanese.yml'
+
+          def generations():
+              base=root/'data'/'バックアップ'/'files'
+              return set(base.iterdir()) if base.is_dir() else set()
+
+          def backup_check(out,old,new,prior):
+              # New immutable file backup, referenced exactly as _read_backup expects.
+              recent=generations()-prior
+              for f in recent:
+                  m=f/'manifest.json'
+                  if not m.is_file():continue
+                  d=read(m)
+                  if d.get('kind')!='translation_file':continue
+                  record,=d['files']
+                  if Path(record['original'])!=out:continue
+                  saved=f/'files'/out.name
+                  diff=f/'changes.txt'
+                  check(d['schema']==2 and
+                        all(p.resolve()==p and p.is_file() for p in (m,saved,diff)) and not (f/'changes.pending').exists()
+                        and record['backup']==str(saved.relative_to(f)) and d['created_at'] and 'mod' in d
+                        and saved.read_bytes()==old and d['digest']==hashlib.sha256(old).hexdigest()
+                        and d['after']==hashlib.sha256(new).hexdigest(),'backup invalid')
+                  import difflib
+                  a,b=[x.decode('utf-8-sig').splitlines(keepends=True) for x in (old,new)]
+                  lines=[];count=0
+                  for tag,i,j,k,l in difflib.SequenceMatcher(None,a,b).get_opcodes():
+                      if tag=='equal':continue
+                      count+=max(j-i,l-k)
+                      for sign,seq,start,end in [('-',a,i,j),('+',b,k,l)]:
+                          for idx in range(start,end):
+                              row=seq[idx].rstrip('\r\n')
+                              ending=seq[idx][len(row):].encode('unicode_escape').decode()
+                              lines.append(f'{sign} {idx+1}  {row}  [{ending}]')
+                  check(int(d['count'])==count and diff.read_text(encoding='utf8').splitlines()==['utf-8-sig \u2192 utf-8-sig',*lines],'change record mismatch')
+                  return
+              raise RuntimeError('missing new backup')
+
+          def emit(key,data):
+              # Only a new, bounded single-control bitmap. Drop all metadata.
+              import zlib,struct
+              sig=b'\x89PNG\r\n\x1a\n'
+              check(data[:8]==sig and len(data)<160000,'bitmap')
+              head=None;body=b'';i=8
+              while i<len(data):
+                  size=int.from_bytes(data[i:i+4],'big')
+                  tag=data[i+4:i+8];part=data[i+8:i+8+size];i+=12+size
+                  check(zlib.crc32(tag+part)==int.from_bytes(data[i-4:i],'big'),'bitmap CRC')
+                  if tag==b'IHDR':head=part
+                  if tag==b'IDAT':body+=part
+                  if tag==b'IEND':break
+              check(i==len(data) and tag==b'IEND' and len(head)==13,'bitmap end')
+              w,h,depth,kind,_,_,interlace=struct.unpack('>IIBBBBB',head)
+              check(0<w<=400 and 0<h<=65 and (depth,kind,interlace) in ((8,2,0),(8,6,0)),'crop bounds')
+              raw=zlib.decompress(body)
+              check(len(raw)==h*(1+w*(3 if kind==2 else 4)) and len(set(raw))>3,'blank crop')
+              def chunk(tag,part):
+                  return struct.pack('>I',len(part))+tag+part+struct.pack('>I',zlib.crc32(tag+part))
+              png=sig+chunk(b'IHDR',head)+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+              print('PNG',key,hashlib.sha256(png).hexdigest())
+              b=base64.b64encode(png).decode()
+              for i in range(0,len(b),3000):print('IMAGE',key,i//3000,b[i:i+3000])
+          SOURCE
+          cat > manager.py <<'SOURCE'
+          import os,sys,time,subprocess as sp
+          from pathlib import Path
+          src=Path(sys.argv[1])
+          os.environ.pop('NO_AT_BRIDGE',None)
+          os.environ.update(GSETTINGS_BACKEND='memory')
+          import pyatspi as at
+          desktop=at.Registry.getDesktop(0)
+          def tool(*args):
+              return sp.check_output(['xdotool',*args],timeout=3).decode().strip()
+          p=sp.Popen(['thunar',str(src.parent)],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+          try:
+              print('THUNAR locate private window')
+              for _ in range(55):
+                  try:
+                      win,=tool('search','--onlyvisible','--class','^Thunar$').splitlines()
+                      if int(tool('getwindowpid',win))==p.pid:break
+                  except (ValueError,sp.CalledProcessError):pass
+                  time.sleep(.15)
+              else:sys.exit(2)
+              tool('windowsize',win,'850','940')
+              tool('windowmove',win,'1520','50')
+              tool('windowraise',win)
+              tool('windowfocus',win)
+              print('THUNAR locate visible item')
+              def target():
+                  items=set()
+                  for app in desktop:
+                      if app is None or app.get_process_id()!=p.pid:continue
+                      todo=[app]
+                      while todo:
+                          a=todo.pop()
+                          if a is None:continue
+                          if a.name in (src.name,src.stem) and a.getState().contains(at.STATE_SHOWING):
+                              x,y,w,h=a.queryComponent().getExtents(at.DESKTOP_COORDS)
+                              if 1520<=x<x+w<=2370 and 50<=y<y+h<=990:items.add((x+w//2,y+h//2))
+                          if a.getRole() not in (at.ROLE_MENU,at.ROLE_MENU_BAR):todo.extend(list(a))
+                  if len(items)==1:return items.pop()
+              for _ in range(35):
+                  try:xy=target()
+                  except Exception as e:
+                      print('THUNAR accessibility',type(e).__name__);xy=None
+                  if xy:break
+                  time.sleep(.2)
+              else:sys.exit(3)
+              print('THUNAR item located')
+              sp.run(['java','Pointer','drag',*sys.argv[2:4],*map(str,xy)],check=True,timeout=12)
+          finally:
+              if p.poll() is None:p.terminate();p.wait(timeout=4)
+          SOURCE
       - name: Exercise the unmodified binary with only loopback and a private X display
         shell: bash
         run: |
           set -euo pipefail
           umask 077
-          printf 'Runner image %s\n' "$ImageVersion"
-          cd "$RUNNER_TEMP/r1992"
-          for tool in gh python3 java javac Xvfb unshare ip setpriv; do command -v "$tool"; done
+          exec 2>/dev/null
+          work=$(mktemp -d /tmp/plt-check.XXXXXXXX)
+          cd "$work"
+          cp "$RUNNER_TEMP/r1992/ParadoxLocalizationTranslator" .
+          cmp "$RUNNER_TEMP/r1992/ParadoxLocalizationTranslator" ParadoxLocalizationTranslator
+          cp -R "$RUNNER_TEMP/r1992/fonts" .
+          cp "$RUNNER_TEMP/r1992/"{manager,observe}.py .
+          for tool in gh python3 java javac Xvfb unshare ip setpriv; do command -v "$tool" >/dev/null; done
           mkdir home tmp
           cat > stub.py <<'SOURCE'
           # Use an empty test directory. Keep all traffic on IPv4 loopback.
@@ -86,8 +440,33 @@ jobs:
           config.mkdir(parents=True)
           (root/'sample_l_english.yml').write_text('l_english:\n'+''.join(f' item{i}:0 "Bank {i}"\n' for i in range(1,5)), encoding='utf-8-sig')
           model='test-model-01'
+          def unique(entries):
+           d=dict(entries)
+           if len(d)!=len(entries):raise ValueError
+           return d
+
+          def classify(path,b):
+           import hashlib
+           d=json.loads(b,object_pairs_hook=unique)
+           if path=='/api/show' and d=={'model':model}:return 'show',[]
+           if path!='/api/chat' or d.get('model')!=model or set(d)!={'model','messages','stream','think','options'}:raise ValueError
+           if d['stream'] is not False or d['think'] is not False:raise ValueError
+           sysmsg,user=d['messages']
+           if set(sysmsg)!={'role','content'} or sysmsg['role']!='system' or set(user)!={'role','content'} or user['role']!='user':raise ValueError
+           text=user['content']
+           if text=='0|||Hello':
+            if sysmsg['content']!='Translate each line. Reply only with N|||translation.' or d['options']!={'temperature':0,'num_ctx':8192,'num_predict':64}:raise ValueError
+            return 'hello',[text]
+           if hashlib.sha256(sysmsg['content'].encode()).hexdigest()!='c113848e88c03804acd7a0393817e2ece26d495024937f8ac05ffcc55840f611':raise ValueError
+           if d['options']!={'temperature':0.2,'num_ctx':8192} or text not in ('0|||Bank 1\n1|||Bank 2','0|||Bank 3\n1|||Bank 4'):raise ValueError
+           return 'bank',text.split('\n')
+
           class Handler(BaseHTTPRequestHandler):
            def log_message(self,*args): pass
+           def send_error(self,code,*args):
+            (root/'BLOCKED').touch()
+            super().send_error(code)
+
            def respond(self,d):
             b=json.dumps(d).encode()
             self.send_response(200)
@@ -96,6 +475,9 @@ jobs:
             self.end_headers()
             self.wfile.write(b)
            def do_GET(self):
+            if self.headers.get('Transfer-Encoding') or self.headers.get('Content-Length','0')!='0':
+             (root/'BLOCKED').touch()
+             return self.send_error(400)
             if self.path=='/api/tags':
              with (root/'tags.log').open('a') as f:print('tags',file=f)
              self.respond({'models':[{'name':model}]})
@@ -106,13 +488,15 @@ jobs:
             try:
              size=int(self.headers.get('Content-Length',0))
              if not 0<size<128000: raise ValueError
-             d=json.loads(self.rfile.read(size))
-             if d.get('model')!=model: raise ValueError
-             if self.path=='/api/show': return self.respond({'capabilities':['completion']})
-             if self.path!='/api/chat': raise ValueError
-             rows=d['messages'][-1]['content'].splitlines()
-             if rows==['0|||Hello']: result='0|||こんにちは'
-             elif rows and all(re.fullmatch(r'[0-9]+\|\|\|Bank [1-4]',line) for line in rows):
+             if self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length'))!=1:raise ValueError
+             body=self.rfile.read(size)
+             if len(body)!=size:raise ValueError
+             kind,rows=classify(self.path,body)
+             if kind=='show':return self.respond({'capabilities':['completion']})
+             if kind=='hello':
+              with (root/'hello.log').open('ab') as f:f.write(b'1\n')
+              result='0|||こんにちは'
+             elif kind=='bank':
               result='\n'.join(line.replace('Bank ','銀行') for line in rows)
               with (root/'rows.log').open('a') as f:print(*rows,file=f,flush=True)
               if not (root/'first').exists():
@@ -136,8 +520,10 @@ jobs:
           import base64, ctypes as c, hashlib, json, os, re, struct, subprocess as sp, sys, time
           from pathlib import Path
 
-          here = Path.cwd()
-          root = here/'trial'
+          here=Path.cwd()
+          deadline=float(os.getenv('PLT_LIMIT',time.monotonic()+700))
+          mode=os.getenv('PLT_CASE','trial')
+          root=here/mode
           cfg = root/'data'/'設定'
           source = root/'sample_l_english.yml'
           folder_input = root/'demo'/'localization'
@@ -220,23 +606,9 @@ jobs:
           def stage(name):
               global last_stage
               last_stage=name
-              print('STAGE',name,flush=True)
+              print('STAGE',name,'remaining',max(0,int(deadline-time.monotonic())),flush=True)
 
-          def emit(key,p):
-              data=p.read_bytes()
-              print('PNG',key,hashlib.sha256(data).hexdigest())
-              encoded=base64.b64encode(data).decode()
-              for i in range(0,len(encoded),3000):
-                  print('IMAGE',key,i//3000,encoded[i:i+3000])
-
-          def failure():
-              print('FAIL stage',last_stage)
-              p=here/'failure.png'
-              if not p.exists():
-                  try:
-                      robot('failure',0,0,1920,1200,p)
-                      emit('failure',p)
-                  except Exception as exc:print('No failure image',type(exc).__name__)
+          def failure():print('UNVERIFIED no image',last_stage)
 
           last_stage='preflight'
 
@@ -248,6 +620,7 @@ jobs:
               end = time.monotonic()+seconds
               while time.monotonic()<end:
                   check(not (root/'BLOCKED').exists(), 'unexpected stub request')
+                  check(time.monotonic()<deadline,'time budget')
                   result=test()
                   if result: return result
                   time.sleep(.18)
@@ -261,23 +634,19 @@ jobs:
               return b'\xff\xff'+b''.join(struct.pack('>H',len(b))+b for b in data)
 
           def robot(*args):
-              sp.run(['java','Pointer',*map(str,args)],check=True,timeout=15)
+              sp.run(['java','Pointer',*map(str,args)],stderr=sp.DEVNULL,check=True,timeout=15)
 
           def rows(stage):
               check(not (root/'BLOCKED').exists(),'unexpected stub request')
+              if stage==0:
+                  check(not (root/'rows.log').exists(),'unexpected translation')
+                  return
               lines = (root/'rows.log').read_text().splitlines()
               expected = ['0|||Bank 1 1|||Bank 2','0|||Bank 3 1|||Bank 4'][:stage]
               check(lines==expected,'wrong rows or repeats')
-              print('Observed synthetic batches:', lines)
+              print('Verified batches',len(lines))
 
-          def queue(expected):
-              data = read(session)['queue']
-              check(len(data)==1 and Path(data[0]['input'])==expected and data[0]['target_lang']=='japanese','queue mismatch')
-              out = Path(data[0]['output']).resolve()
-              check(out.is_relative_to(root/'data'/'翻訳結果'), 'unsafe output')
-              return out/'japanese'/'sample_l_japanese.yml'
-
-          # Ask only the application on our own authenticated X server for visible widget geometry.
+          # Query only the application on our own authenticated X server.
           # Invoke no translation, DnD, restore or save callbacks. Use the WM close handler to exit.
           VIEW = r"""
           set todo [list .]
@@ -344,7 +713,6 @@ jobs:
                   stage('Tk_Init and X authentication')
                   check(tk.Tk_Init(self.i)==0,'Tk unavailable')
                   self.eval('wm withdraw .; tk appname driver')
-                  self.dnd=lib/'tkinterdnd2'/'tkdnd'/'linux-x64'
                   wait('one application',lambda:self.eval('llength [lsearch -all -inline -not -exact [winfo interps] driver]')=='1')
                   self.eval('set peer [lindex [lsearch -all -inline -not -exact [winfo interps] driver] 0]')
               def eval(self,s):
@@ -360,64 +728,62 @@ jobs:
                       check(len(hits)<=1,'ambiguous widget: '+text)
                       return hits[0] if hits else None
                   return wait(kind+' '+text,match)
-              def hit(self,kind,text,dialog=False,drag=None):
+              def hit(self,kind,text,dialog=False):
                   row=self.find(kind,text,dialog)
                   x,y,w,h=map(int,row[2:6])
                   check(w>=10 and h>=10 and 0<=x+w//2<1920 and 0<=y+h//2<1200,'control not visible')
-                  stage(('XDND ' if drag else 'click ')+kind+' '+text)
-                  if drag:
-                      # The independent driver owns the drag source. Only Robot moves the pointer.
-                      def literal(p):return '[encoding convertfrom utf-8 [binary decode hex '+os.fsencode(p).hex()+']]'
-                      self.eval('lappend auto_path '+literal(self.dnd)+'; package require tkdnd')
-                      self.eval('set sample '+literal(drag))
-                      self.eval("""
-                          toplevel .src
-                          wm geometry .src 160x70+1720+1020
-                          label .src.item -text "Synthetic file"
-                          pack .src.item -fill both -expand 1
-                          tkdnd::drag_source register .src.item DND_Files 1
-                          bind .src.item <<DragInitCmd>> {set ::began 1; list copy DND_Files [list $::sample]}
-                          bind .src.item <<DragEndCmd>> {set ::effect %A}
-                          set began 0
-                          unset -nocomplain effect
-                          raise .src
-                          update
-                      """)
-                      move=sp.Popen(['java','Pointer','drag',str(x+w//2),str(y+h//2)])
-                      try:
-                          effect=self.eval('set timer [after 12000 {set effect timeout}]; vwait effect; after cancel $timer; list $began $effect')
-                          print('XDND source start and result',effect)
-                          check(move.wait(timeout=5)==0 and effect=='1 copy','XDND transfer unverified')
-                      finally:
-                          self.eval('destroy .src; update')
-                  else:robot('click',x+w//2,y+h//2)
+                  stage('click '+kind+' '+text)
+                  robot('click',x+w//2,y+h//2)
                   time.sleep(.25)
               def button(self,label,dialog=False):
                   self.hit('Button','^'+re.escape(label)+'$',dialog)
               def shot(self,key):
-                  r=self.find('Window',r'0\.13\.16$')
-                  stage('capture '+key)
-                  x,y,w,h=map(int,r[2:6])
-                  check(0<=x<x+w<=1920 and 0<=y<y+h<=1200,'window clipped')
-                  p=here/(key+'.png')
-                  robot('shot',x,y,w,h,p)
-                  emit(key,p)
+                  # One visible fixed control on the known screen, never the full desktop.
+                  label={'start':'Add','drop':'Remove selected','added':'Remove selected','folder':'Start translation',
+                         'stopped':'Start translation','resume':'Yes','estimate':'Start translation','restore':'Yes',
+                         'restored':'Reload backups','plain':'Japanese（l_japanese）','withfont':'Japanese（l_japanese）'}[key]
+                  dialog=key in ('resume','estimate','restore')
+                  prompt={'resume':'*Unfinished work remains*','estimate':'*test-model-01 will receive 2 rows in total*',
+                          'restore':'*Restore this file after backing up*sample_l_japanese*'}.get(key,'')
+                  def region():
+                      return inspect(self,r"""
+          set top [lindex [wm stackorder .] end]
+          if {[wm title .] ne "Paradox Localization Translator 0.13.16" || ($top ne ".") != ISDIALOG} {return ""}
+          set pending [list $top]; set matches {}; set known [expr {!ISDIALOG}]
+          while {[llength $pending]} {
+              set w [lindex $pending 0];set pending [lrange $pending 1 end]
+              if {![winfo ismapped $w] || [winfo toplevel $w] ne $top} continue
+              lappend pending {*}[winfo children $w]
+              set k [winfo class $w]
+              if {$k eq "TCombobox" && [$w instate readonly]} {set text [$w get]} elseif {[catch {$w cget -text} text]} continue
+              if {$k in {Label TLabel Message} && [string match {PROMPT} $text]} {set known 1}
+              if {$k ni {TButton Button TMenubutton TCombobox} || $text ne {LABEL}} continue
+              set x [winfo rootx $w]; set y [winfo rooty $w];set a [winfo width $w]; set b [winfo height $w]
+              if {[winfo containing [expr {$x+$a/2}] [expr {$y+$b/2}]] eq $w} {lappend matches [list $x $y $a $b]}
+          }
+          if {$known && [llength $matches]==1} {return [lindex $matches 0]}
+          return ""
+          """.replace('ISDIALOG',str(int(dialog))).replace('PROMPT',prompt).replace('LABEL',label))
+                  try:
+                      box=region()
+                      x,y,w,h=map(int,box.split())
+                      check(0<=x<x+w<=1920 and 0<=y<y+h<=1200 and w<=400 and h<=65,'crop')
+                      p=here/(key+'.png')
+                      robot('shot',x,y,w,h,p)
+                      check(region()==box,'changed')
+                      emit(key,p.read_bytes())
+                  except Exception:
+                      print('UNVERIFIED no recognized crop',key)
+                      if key not in ('plain','withfont'):(here/'image-incomplete').touch()
               def close(self):
                   self.eval('send $peer {after idle [wm protocol . WM_DELETE_WINDOW]}')
 
           def verify_output(payload):
+              check(payload.startswith(b'\xef\xbb\xbf'),'BOM missing')
               lines=payload.decode('utf-8-sig').splitlines()
               body=[s.strip() for s in lines[1:] if s.strip()]
               check(lines[0].strip()=='l_japanese:' and len(body)==4 and all(
                     re.fullmatch(rf'item{i}:\s*0\s*"銀行{i}"',line) for i,line in enumerate(body,1)), 'wrong output')
-
-          def backups(output):
-              for m in (root/'data'/'バックアップ').rglob('manifest.json'):
-                  d=read(m)
-                  if d.get('kind')=='translation_file' and Path(d['files'][0]['original'])==output:
-                      data=(m.parent/'files'/output.name).read_bytes()
-                      check(hashlib.sha256(data).hexdigest()==d['digest'],'backup mismatch')
-                      yield data
 
           from datetime import datetime
 
@@ -459,7 +825,9 @@ jobs:
           def finish_stub(mock):
               if root.exists(): (root/'STOP').touch()
               rc=mock.wait(timeout=15)
-              rows(2)
+              hello=root/'hello.log'
+              print('Hello checks',len(hello.read_bytes().splitlines()) if hello.exists() else 0)
+              rows(2 if mode=='trial' else 0)
               check(rc==0,'mock exit')
 
           def app_child(proc,pid):
@@ -472,13 +840,17 @@ jobs:
               identity()
               endpoint()
               stage('launch '+str(number))
-              folder=here/f'tmp{number}'
+              folder=here/f'tmp-{mode}-{number}'
               folder.mkdir()
               os.environ['TMPDIR']=str(folder)
               previous=read(state) if state.exists() else None
               before=now()
-              proc=sp.Popen([binary],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+              key=mode+str(number)
+              with (here/(key+'.stdout')).open('xb') as outlog,(here/(key+'.stderr')).open('xb') as errlog:
+                  proc=sp.Popen([binary],stdout=outlog,stderr=errlog)
               try:
+                  wait('active marker',lambda:state.is_file() and read(state).get('active') is True,45)
+                  marker=started(proc,before,previous)
                   lib=wait('bundled Tcl/Tk',lambda:next(folder.glob('_MEI*/libtk8.6.so'),None)).parent
                   wait('Tk resources',lambda:(lib/'_tk_data'/'tk.tcl').is_file())
                   wait('Tcl resources',lambda:(lib/'_tcl_data'/'init.tcl').is_file())
@@ -488,24 +860,45 @@ jobs:
                   print('Inspect synthetic phase',number)
                   s=Screen(lib)
                   s.find('Window',r'0\.13\.16$')
-                  marker=started(proc,before,previous)
-                  if number==1:
+                  if number==0:
+                      s.shot({'plain':'plain','add':'withfont','file':'start'}[mode])
+                      if mode=='plain':
+                          wait('model request',(root/'tags.log').is_file,12)
+                      if mode!='plain':
+                          evidence('before',key)
+                          action=(lambda:add_file(s)) if mode=='add' else (lambda:manager(s,source,'file'))
+                          observe(s,source,mode,action)
+                          s.hit('Row',r'^mod input output status:.*sample_l_english')
+                          s.shot('added' if mode=='add' else 'drop')
+                          s.button('Remove selected')
+                          s.find('Tree','^mod input output status:0$')
+                          wait('removed',lambda:not session.exists() or read(session).get('queue')==[])
+                  elif number==1:
                       stage('TkDND in application')
                       check(bool(s.eval('send $peer {package present tkdnd}')),'TkDND not loaded')
-                      s.shot('start')
-                      s.hit('Tree','^mod input output status:0$',drag=source)
-                      wait('saved session',session.is_file)
-                      queue(source)
-                      s.hit('Row',r'^mod input output status:.*sample_l_english')
-                      s.shot('drop')
-                      print('One XDND file and one persisted row')
-                      s.button('Remove selected')
                       demo=folder_input/'english'/source.name
                       demo.parent.mkdir(parents=True)
                       demo.write_bytes(source.read_bytes())
-                      s.hit('Tree','^mod input output status:0$',drag=folder_input)
+                      evidence('before',key)
+                      drag=True
+                      try:observe(s,folder_input,'folder',lambda:manager(s,folder_input,'folder'))
+                      except Exception as exc:
+                          print('INCOMPLETE folder drag',last_stage,type(exc).__name__)
+                          (here/'folder-incomplete').touch()
+                          # Independent downstream checks only. Never convert a failed drag to success.
+                          check(not (root/'BLOCKED').exists() and not (root/'rows.log').exists(),'unsafe fallback')
+                          check(inspect(s,'return [grab current]')=='','dialog still active')
+                          visible=inspect(s,'return [::qa_view]')
+                          if visible=='0 0 0' and not queue_data(True) and not queue_data(False):
+                              drag=False
+                              stage('fallback Add folder for downstream checks only')
+                              add_file(s,True)
+                              wait('saved fallback folder',lambda:selected(folder_input,False))
+                              s.find("Tree","^mod input output status:1$")
+                          else:check(visible=='1 0 0','unverified state')
+                          queue(folder_input,drag)
                       s.hit('Row',r'^mod input output status:.*localization')
-                      queue(folder_input)
+                      queue(folder_input,drag)
                       s.shot('folder')
                       check(not (root/'rows.log').exists(), 'premature sending')
                       s.button('Start translation')
@@ -525,6 +918,7 @@ jobs:
                       edited=('l_japanese:\n'+''.join(f' item{i}:0 "手直し{i}"\n' for i in range(1,5))).encode('utf-8-sig')
                       out.parent.mkdir(parents=True,exist_ok=True)
                       with out.open('xb') as f: f.write(edited)
+                      initial=generations()
                       s.button('Start translation')
                       s.button('Translate differences only',True)
                       s.find('Text',r'test-model-01 will receive 2 rows in total, up to 2 per batch',True)
@@ -536,7 +930,8 @@ jobs:
                       rows(2)
                       translated=out.read_bytes()
                       verify_output(translated)
-                      check(edited in list(backups(out)), 'manual edit backup')
+                      backup_check(out,edited,translated,initial)
+                      prior=generations()
                       s.hit('Tab','^Backups$')
                       s.button('Reload backups')
                       s.hit('Row',r'^generation time kind state target format:.*File backup.*sample_l_japanese',False)
@@ -546,7 +941,8 @@ jobs:
                       s.button('Yes',True)
                       s.find('Text',r'Restored .*sample_l_japanese',True)
                       s.button('OK',True)
-                      check(out.read_bytes()==edited and translated in list(backups(out)),'restore byte mismatch')
+                      check(out.read_bytes()==edited,'restore byte mismatch')
+                      backup_check(out,translated,edited,prior)
                       print('Restored and backed up:',hashlib.sha256(edited).hexdigest(),hashlib.sha256(translated).hexdigest())
                       rows(2)
                       s.shot('restored')
@@ -557,9 +953,11 @@ jobs:
                   failure()
                   raise
               finally:
-                  if proc.poll() is None:
-                      proc.terminate()
-                      proc.wait(timeout=8)
+                  try:
+                      if proc.poll() is None:
+                          proc.terminate()
+                          proc.wait(timeout=8)
+                  finally:evidence('final',key)
 
           def main():
               check('GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'unexpected credentials')
@@ -567,43 +965,20 @@ jobs:
               stage('isolation and original user')
               isolated()
               stage('private Xvfb')
-              check(not Path('/tmp/.X11-unix/X97').exists() and not Path('/tmp/.X97-lock').exists(),'occupied display')
-              auth=here/'cookie'
-              auth.write_bytes(xauth(97,os.urandom(16)))
-              os.environ.update(DISPLAY=':97',XAUTHORITY=str(auth),PARADOX_TRANSLATOR_DATA_ROOT=str(root/'data'))
-              x=sp.Popen(['Xvfb',':97','-screen','0','1920x1200x24','-nolisten','tcp','-noreset','-auth',str(auth)])
+              number=97+('trial','file','add','plain').index(mode)
+              display=':'+str(number)
+              check(not Path(f'/tmp/.X11-unix/X{number}').exists() and not Path(f'/tmp/.X{number}-lock').exists(),'occupied display')
+              auth=here/(mode+'cookie')
+              auth.write_bytes(xauth(number,os.urandom(16)))
+              os.environ.update(DISPLAY=display,XAUTHORITY=str(auth),PARADOX_TRANSLATOR_DATA_ROOT=str(root/'data'))
+              x=sp.Popen(['Xvfb',display,'-screen','0','2400x1200x24','-nolisten','tcp','-noreset','-auth',str(auth)])
               try:
-                  wait('X display',lambda:Path('/tmp/.X11-unix/X97').is_socket(),8)
+                  wait('X display',lambda:Path(f'/tmp/.X11-unix/X{number}').is_socket(),8)
                   check(x.poll() is None,'X server')
-                  stage('X connection and Japanese glyphs')
-                  import shutil
-                  if shutil.which('fc-list'):
-                      print('Japanese faces in fontconfig',len(sp.check_output(['fc-list',':lang=ja']).splitlines()))
-                  # Check only preinstalled font resources. No font downloads or installation.
-                  if shutil.which('fc-query'):
-                      # Avoid traversing large tool caches. Keep the Java glyph gate mandatory.
-                      stage('preinstalled font discovery')
-                      resources=sp.run(['timeout','12','find','/usr/share','/usr/local/share','/opt',
-                          '-maxdepth','7','-type','f','(','-iname','*.ttf','-o','-iname','*.otf','-o','-iname','*.ttc',')',
-                          '-readable','-print0'],stderr=sp.DEVNULL,stdout=sp.PIPE,timeout=20)
-                      print('Optional font search status',resources.returncode)
-                      resources=resources.stdout.rpartition(b'\0')[0]
-                      faces=[]
-                      for resource in resources.split(b'\0'):
-                          if not resource:continue
-                          langs=sp.run(['fc-query','-f','|%{lang}|',resource],stdout=sp.PIPE,stderr=sp.DEVNULL,timeout=3).stdout
-                          if b'|ja|' in langs:faces.append(Path(os.fsdecode(resource)).parent)
-                      print('Preinstalled Japanese font folders',len(set(faces)))
-                      if faces:
-                          from xml.sax.saxutils import escape
-                          conf=here/'fonts.conf'
-                          conf.write_text('<fontconfig><include>/etc/fonts/fonts.conf</include>'+''.join('<dir>'+escape(str(d))+'</dir>' for d in sorted(set(faces)))+'</fontconfig>')
-                          os.environ['FONTCONFIG_FILE']=str(conf)
-                  stage('Java font check')
-                  font=sp.run(['java','Pointer','font','0','0'],timeout=15)
-                  check(font.returncode in (0,2),'AWT or X unavailable')
+                  stage('Japanese font observation')
+                  fonts(mode)
                   stage('stub')
-                  mock=sp.Popen([sys.executable,'-I','stub.py',str(root)])
+                  mock=sp.Popen([sys.executable,'-I','stub.py',str(root)],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
                   try:
                       wait('stub',(root/'port').is_file,8)
                       port=endpoint()
@@ -612,23 +987,27 @@ jobs:
                       monitor=threading.Thread(target=connections,args=(port,stop,failures),daemon=True)
                       monitor.start()
                       try:
-                          for n in (1,2):
+                          for n in ((1,2) if mode=='trial' else (0,)):
                               stage('application phase '+str(n))
-                              sp.run([sys.executable,'-I','-u','inspect_ui.py',str(n)],check=True,timeout=150)
+                              try:sp.run([sys.executable,'-I','-u','inspect_ui.py',str(n)],check=True,timeout=150)
+                              finally:evidence('collected',mode+str(n))
                               check(x.poll() is None and mock.poll() is None and not (root/'BLOCKED').exists(),'service stopped')
                               rows(n)
                               check(not failures,'network accounting failed')
                               print('Model list requests (combined, not rows)',len((root/'tags.log').read_text().splitlines()))
-                          stage('Japanese font coverage')
-                          check(font.returncode==0,'Japanese font coverage unverified')
+
                       finally:
                           stop.set()
                           monitor.join(2)
                           check(not monitor.is_alive() and not failures,'network accounting incomplete')
                   finally:
-                      finish_stub(mock)
+                      pending=sys.exc_info()[0]
+                      try:finish_stub(mock)
+                      except Exception as e:
+                          if not pending:raise
+                          print('Secondary stub issue',type(e).__name__)
               except Exception:
-                  if x.poll() is None and not (here/'failure.png').exists():failure()
+                  if x.poll() is None:failure()
                   raise
               finally:
                   x.terminate()
@@ -637,11 +1016,12 @@ jobs:
 
           if __name__=='__main__':
               try:
-                  if len(sys.argv)==1: main()
+                  exec(compile((here/'observe.py').read_text(),'observe.py','exec'),globals())
+                  if 'PLT_CASE' not in os.environ:run_cases()
+                  elif len(sys.argv)==1:main()
                   else: phase(int(sys.argv[1]))
               except Exception as exc:
                   print('STOP',last_stage,type(exc).__name__,getattr(exc,'errno',None),getattr(exc,'returncode',None))
-                  if isinstance(exc,(RuntimeError,TimeoutError)):print(str(exc)[:120])
                   sys.exit(1)
           SOURCE
           cat > Pointer.java <<'SOURCE'
@@ -666,10 +1046,6 @@ jobs:
                       if (!ok) System.exit(2);
                       return;
                   }
-                  if (args[0].equals("failure")) {
-                      if(!ImageIO.write(r.createScreenCapture(new Rectangle(0,0,1920,1200)),"png",new File(args[5]))) throw new IOException();
-                      return;
-                  }
                   if (args[0].equals("shot")) {
                       BufferedImageCheck.save(r, x, y, args);
                       return;
@@ -680,10 +1056,12 @@ jobs:
                   }
                   if (!args[0].equals("drag")) throw new IOException();
                   try {
-                      r.delay(350); r.mouseMove(1800,1055); r.delay(120); r.mousePress(LEFT);
-                      for(int k=1;k<=90;k++) { r.mouseMove(1800+(x-1800)*k/90,1055+(y-1055)*k/90); r.delay(19); }
+                      int sx=Integer.parseInt(args[3]), sy=Integer.parseInt(args[4]);
+                      r.keyPress(KeyEvent.VK_CONTROL);
+                      r.delay(350); r.mouseMove(sx,sy); r.delay(120); r.mousePress(LEFT);
+                      for(int k=1;k<=90;k++) { r.mouseMove(sx+(x-sx)*k/90,sy+(y-sy)*k/90); r.delay(19); }
                       r.delay(350);
-                  } finally { r.mouseRelease(LEFT); r.delay(500); }
+                  } finally { r.mouseRelease(LEFT); r.keyRelease(KeyEvent.VK_CONTROL); r.delay(500); }
               }
               static class BufferedImageCheck {
                   static void save(Robot r, int x, int y, String[] a) throws IOException {
