@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '7dee0a5b65ee9dd0c2f344b08d650f54de22645f' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -73,7 +73,7 @@ jobs:
           umask 077
           printf 'Runner image %s\n' "$ImageVersion"
           cd "$RUNNER_TEMP/r1992"
-          for tool in gh python3 java javac Xvfb unshare ip; do command -v "$tool"; done
+          for tool in gh python3 java javac Xvfb unshare ip setpriv; do command -v "$tool"; done
           mkdir home tmp
           cat > stub.py <<'SOURCE'
           # Use an empty test directory. Keep all traffic on IPv4 loopback.
@@ -96,8 +96,12 @@ jobs:
             self.end_headers()
             self.wfile.write(b)
            def do_GET(self):
-            if self.path=='/api/tags': self.respond({'models':[{'name':model}]})
-            else:self.send_error(404)
+            if self.path=='/api/tags':
+             with (root/'tags.log').open('a') as f:print('tags',file=f)
+             self.respond({'models':[{'name':model}]})
+            else:
+             (root/'BLOCKED').touch()
+             self.send_error(404)
            def do_POST(self):
             try:
              size=int(self.headers.get('Content-Length',0))
@@ -122,7 +126,7 @@ jobs:
           with HTTPServer(('127.0.0.1',0),Handler) as srv:
            port=srv.server_port
            opts={'provider':'Ollama','url':'http://127.0.0.1:'+str(port),'model':model,'batch':2,'workers':1}
-           (config/'app_preferences.json').write_text(json.dumps({'ui_language':'english','window_close':{'action':'quit'},'translation_llm':opts,'target_lang':'japanese'}),encoding='utf-8')
+           (config/'app_preferences.json').write_text(json.dumps({'ui_language':'english','window_close':{'action':'quit'},'translation_llm':opts,'monitor_llm':opts,'target_lang':'japanese'}),encoding='utf-8')
            (root/'port').write_text(str(port))
            srv.timeout=1
            end=time.monotonic()+840
@@ -140,10 +144,107 @@ jobs:
           session = cfg/'session.json'
           state = cfg/'runtime_state.json'
           binary = here/'ParadoxLocalizationTranslator'
+          def identity():
+              u,g=int(os.environ['TRIAL_UID']),int(os.environ['TRIAL_GID'])
+              check(u>0 and g>0 and os.getresuid()==(u,u,u) and os.getresgid()==(g,g,g) and not os.getgroups(),'wrong test user')
+              status=dict(r.split(':',1) for r in Path('/proc/self/status').read_text().splitlines() if ':' in r)
+              check(int(status['Pid'])==os.getpid() and int(status['NoNewPrivs'])==1 and
+                    all(int(status[x],16)==0 for x in ('CapInh','CapPrm','CapEff','CapAmb')),'privileges or proc mismatch')
+              check(os.readlink('/proc/self/ns/net')!=os.environ['PARENT_NET'],'not isolated')
+              print('PASS original unprivileged user, no capabilities, proc and network namespace')
+
+          def isolated():
+              import socket, errno
+              identity()
+              dev=json.loads(sp.check_output(['ip','-j','link']))
+              check(len(dev)==1 and dev[0]['ifname']=='lo' and 'UP' in dev[0]['flags'],'loopback not isolated')
+              for flag,family,other in [('-4',socket.AF_INET,'192.0.2.1'),('-6',socket.AF_INET6,'2001:db8::1')]:
+                  routes=json.loads(sp.check_output(['ip','-j',flag,'route','show','table','main']))
+                  check(all(r.get('dev')=='lo' and r.get('dst') in ('::1','::1/128','127.0.0.0/8') for r in routes),'unexpected route')
+                  try:
+                      with socket.socket(family) as test:
+                          test.settimeout(1)
+                          check(test.connect_ex((other,443)) in (errno.ENETUNREACH,errno.EHOSTUNREACH,errno.EADDRNOTAVAIL),'nonlocal connection possible')
+                  except OSError as err:
+                      if family!=socket.AF_INET6 or err.errno!=errno.EAFNOSUPPORT:raise
+              with socket.socket() as server:
+                  server.bind(('127.0.0.1',0))
+                  server.listen(1)
+                  server.settimeout(2)
+                  with socket.create_connection(server.getsockname(),timeout=2) as peer:
+                      conn,addr=server.accept()
+                      with conn:
+                          conn.settimeout(2)
+                          peer.sendall(b'x')
+                          check(addr[0]=='127.0.0.1' and conn.recv(1)==b'x','loopback test')
+              print('PASS isolated lo, no IPv4/IPv6 egress, IPv4 loopback round trip')
+
+          def connections(port,stop,failures):
+              # This private namespace contains only the test and its stub. Count client observations, not repeats.
+              import socket
+              previous=set()
+              seen=set()
+              try:
+                  while not stop.is_set():
+                      records=set()
+                      for name,family in [('tcp',socket.AF_INET),('tcp6',socket.AF_INET6)]:
+                          table=Path('/proc/net')/name
+                          if family==socket.AF_INET6 and not table.exists():continue
+                          for line in table.read_text().splitlines()[1:]:
+                              local,remote,state=line.split()[1:4]
+                              addr,rport=remote.split(':')
+                              if state=='0A' or not int(rport,16):continue
+                              ip=socket.inet_ntop(family,b''.join(bytes.fromhex(addr[i:i+8])[::-1] for i in range(0,len(addr),8)))
+                              check(ip in ('127.0.0.1','::1'),'nonlocal peer')
+                              if int(local.split(':')[1],16)==port:continue
+                              record=(local,ip,int(rport,16))
+                              records.add(record)
+                              if record not in previous:
+                                  seen.add(record)
+                                  if record[2]!=port: print('OTHER_LOCAL',ip,record[2])
+                      previous=records
+                      stop.wait(.075)
+                  print('Sampled loopback clients',len(seen),'stub endpoints',sum(r[2]==port for r in seen))
+              except Exception as exc:
+                  failures.append(type(exc).__name__)
+                  print('FAIL network accounting',failures[-1])
+
+          def endpoint():
+              prefs=read(cfg/'app_preferences.json')
+              port=int((root/'port').read_text())
+              for name in ('translation_llm','monitor_llm'):
+                  llm=prefs[name]
+                  check(llm['url']==f'http://127.0.0.1:{port}' and llm['provider']=='Ollama' and llm['model']=='test-model-01' and not llm.get('api_key'),'wrong endpoint')
+              return port
+
+          def stage(name):
+              global last_stage
+              last_stage=name
+              print('STAGE',name,flush=True)
+
+          def emit(key,p):
+              data=p.read_bytes()
+              print('PNG',key,hashlib.sha256(data).hexdigest())
+              encoded=base64.b64encode(data).decode()
+              for i in range(0,len(encoded),3000):
+                  print('IMAGE',key,i//3000,encoded[i:i+3000])
+
+          def failure():
+              print('FAIL stage',last_stage)
+              p=here/'failure.png'
+              if not p.exists():
+                  try:
+                      robot('failure',0,0,1920,1200,p)
+                      emit('failure',p)
+                  except Exception as exc:print('No failure image',type(exc).__name__)
+
+          last_stage='preflight'
+
           def check(ok, msg):
               if not ok: raise RuntimeError(msg)
 
           def wait(label, test, seconds=25):
+              stage(label)
               end = time.monotonic()+seconds
               while time.monotonic()<end:
                   check(not (root/'BLOCKED').exists(), 'unexpected stub request')
@@ -163,6 +264,7 @@ jobs:
               sp.run(['java','Pointer',*map(str,args)],check=True,timeout=15)
 
           def rows(stage):
+              check(not (root/'BLOCKED').exists(),'unexpected stub request')
               lines = (root/'rows.log').read_text().splitlines()
               expected = ['0|||Bank 1 1|||Bank 2','0|||Bank 3 1|||Bank 4'][:stage]
               check(lines==expected,'wrong rows or repeats')
@@ -228,6 +330,7 @@ jobs:
           class Screen:
               def __init__(self, lib):
                   os.environ.update(TCL_LIBRARY=str(lib/'_tcl_data'),TK_LIBRARY=str(lib/'_tk_data'))
+                  stage('Tcl and Tk libraries')
                   self.t = t = c.CDLL(str(lib/'libtcl8.6.so'), mode=c.RTLD_GLOBAL)
                   tk = c.CDLL(str(lib/'libtk8.6.so'),mode=c.RTLD_GLOBAL)
                   t.Tcl_FindExecutable.argtypes=[c.c_char_p]
@@ -236,14 +339,17 @@ jobs:
                   t.Tcl_CreateInterp.restype=c.c_void_p
                   self.i=c.c_void_p(t.Tcl_CreateInterp())
                   t.Tcl_GetStringResult.restype=c.c_char_p
-                  check(t.Tcl_Init(self.i)==0 and tk.Tk_Init(self.i)==0,'Tcl/Tk unavailable')
+                  stage('Tcl_Init')
+                  check(self.i and t.Tcl_Init(self.i)==0,'Tcl unavailable')
+                  stage('Tk_Init and X authentication')
+                  check(tk.Tk_Init(self.i)==0,'Tk unavailable')
                   self.eval('wm withdraw .; tk appname driver')
                   wait('one application',lambda:self.eval('llength [lsearch -all -inline -not -exact [winfo interps] driver]')=='1')
                   self.eval('set peer [lindex [lsearch -all -inline -not -exact [winfo interps] driver] 0]')
               def eval(self,s):
                   rc=self.t.Tcl_Eval(self.i,s.encode())
                   check(rc==0,'Tk introspection unavailable')
-                  return self.t.Tcl_GetStringResult(self.i).decode()
+                  return self.t.Tcl_GetStringResult(self.i).decode('utf-8','replace')
               def view(self):
                   raw=self.eval('send $peer {apply {{} {'+VIEW+'}}}')
                   return [l.split('\t',6) for l in raw.splitlines()]
@@ -257,21 +363,19 @@ jobs:
                   row=self.find(kind,text,dialog)
                   x,y,w,h=map(int,row[2:6])
                   check(w>=10 and h>=10 and 0<=x+w//2<1920 and 0<=y+h//2<1200,'control not visible')
+                  stage(('XDND ' if drag else 'click ')+kind+' '+text)
                   robot('drag' if drag else 'click',x+w//2,y+h//2,*([drag] if drag else []))
                   time.sleep(.25)
               def button(self,label,dialog=False):
                   self.hit('Button','^'+re.escape(label)+'$',dialog)
               def shot(self,key):
                   r=self.find('Window',r'0\.13\.16$')
+                  stage('capture '+key)
                   x,y,w,h=map(int,r[2:6])
                   check(0<=x<x+w<=1920 and 0<=y<y+h<=1200,'window clipped')
                   p=here/(key+'.png')
                   robot('shot',x,y,w,h,p)
-                  data=p.read_bytes()
-                  print('PNG',key,hashlib.sha256(data).hexdigest())
-                  encoded=base64.b64encode(data).decode()
-                  for i in range(0,len(encoded),3000):
-                      print('IMAGE',key,i//3000,encoded[i:i+3000])
+                  emit(key,p)
               def close(self):
                   self.eval('send $peer {after idle [wm protocol . WM_DELETE_WINDOW]}')
 
@@ -289,19 +393,79 @@ jobs:
                       check(hashlib.sha256(data).hexdigest()==d['digest'],'backup mismatch')
                       yield data
 
+          from datetime import datetime
+
+          def now():
+              return datetime.now().isoformat(timespec='seconds')
+
+          def started(proc,before,previous):
+              marker=read(state)
+              pid=marker.get('pid')
+              check(marker!=previous and marker.get('active') is True and 'clean_exit_at' not in marker and
+                    marker.get('app_version')=='0.13.16','missing or stale running marker')
+              check(type(pid) is int and pid>0 and pid!=proc.pid and proc.poll() is None and
+                    app_child(proc,pid),'not the launched application child')
+              when=marker.get('started_at','')
+              check(valid_time(when,before,now()),'wrong start time')
+              print('RUN',pid,marker['app_version'],when)
+              return marker
+
+          def valid_time(value,lo,hi):
+              try:
+                  return datetime.fromisoformat(value).isoformat(timespec='seconds')==value and lo<=value<=hi
+              except (TypeError,ValueError):
+                  return False
+
+          def close_and_verify(proc,marker,close,number):
+              check(read(state)==marker and proc.poll() is None and app_child(proc,marker['pid']),'active marker changed')
+              closing=now()
+              close()
+              rc=proc.wait(timeout=20)
+              after=now()
+              rows(number)
+              end=read(state)
+              check(rc==0 and end.get('active') is False and 'started_at' not in end and
+                    type(end.get('pid')) is int and end['pid']==marker['pid'] and
+                    end.get('app_version')==marker['app_version'] and
+                    valid_time(end.get('clean_exit_at'),max(closing,marker['started_at']),after),'unclean or stale exit')
+              print('Clean exit',number,marker['pid'],end['app_version'],end['clean_exit_at'])
+
+          def finish_stub(mock):
+              if root.exists(): (root/'STOP').touch()
+              rc=mock.wait(timeout=15)
+              rows(2)
+              check(rc==0,'mock exit')
+
+          def app_child(proc,pid):
+              folder=Path('/proc')/str(pid)
+              status=dict(r.split(':',1) for r in (folder/'status').read_text().splitlines() if ':' in r)
+              return int(status['PPid'])==proc.pid and (folder/'exe').samefile(binary)
+
           def phase(number):
+              stage('non-root identity and endpoint')
+              identity()
+              endpoint()
+              stage('launch '+str(number))
               folder=here/f'tmp{number}'
               folder.mkdir()
               os.environ['TMPDIR']=str(folder)
+              previous=read(state) if state.exists() else None
+              before=now()
               proc=sp.Popen([binary],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
               try:
                   lib=wait('bundled Tcl/Tk',lambda:next(folder.glob('_MEI*/libtk8.6.so'),None)).parent
                   wait('Tk resources',lambda:(lib/'_tk_data'/'tk.tcl').is_file())
+                  wait('Tcl resources',lambda:(lib/'_tcl_data'/'init.tcl').is_file())
+                  wait('TkDND x64',lambda:(lib/'tkinterdnd2'/'tkdnd'/'linux-x64'/'libtkdnd2.10.3.so').is_file())
+                  check(proc.poll() is None,'early exit')
                   time.sleep(1)
                   print('Inspect synthetic phase',number)
                   s=Screen(lib)
                   s.find('Window',r'0\.13\.16$')
+                  marker=started(proc,before,previous)
                   if number==1:
+                      stage('TkDND in application')
+                      check(bool(s.eval('send $peer {package present tkdnd}')),'TkDND not loaded')
                       s.shot('start')
                       s.hit('Tree','^mod input output status:0$',drag=source)
                       wait('saved session',session.is_file)
@@ -360,9 +524,12 @@ jobs:
                       print('Restored and backed up:',hashlib.sha256(edited).hexdigest(),hashlib.sha256(translated).hexdigest())
                       rows(2)
                       s.shot('restored')
-                  s.close()
-                  check(proc.wait(timeout=20)==0 and read(state).get('clean_exit_at'),'unclean exit')
-                  print('Clean exit',number)
+                  stage('normal close '+str(number))
+                  close_and_verify(proc,marker,s.close,number)
+              except Exception:
+                  print('Application exit status',proc.poll())
+                  failure()
+                  raise
               finally:
                   if proc.poll() is None:
                       proc.terminate()
@@ -370,11 +537,11 @@ jobs:
 
           def main():
               check('GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'unexpected credentials')
-              check(Path('/proc/self/uid_map').read_text().split()[1]!='0','host root')
-              check(not Path('/tmp/.X11-unix/X97').exists(),'occupied display')
-              check([a['ifname'] for a in json.loads(sp.check_output(['ip','-j','link']))]==['lo'],'external interface')
-              sp.run(['ip','link','set','lo','up'],check=True)
-              print('Private display and isolated network, loopback only')
+              import threading
+              stage('isolation and original user')
+              isolated()
+              stage('private Xvfb')
+              check(not Path('/tmp/.X11-unix/X97').exists() and not Path('/tmp/.X97-lock').exists(),'occupied display')
               auth=here/'cookie'
               auth.write_bytes(xauth(97,os.urandom(16)))
               os.environ.update(DISPLAY=':97',XAUTHORITY=str(auth),PARADOX_TRANSLATOR_DATA_ROOT=str(root/'data'))
@@ -382,23 +549,50 @@ jobs:
               try:
                   wait('X display',lambda:Path('/tmp/.X11-unix/X97').is_socket(),8)
                   check(x.poll() is None,'X server')
+                  stage('X connection and Japanese glyphs')
+                  font=sp.run(['java','Pointer','font','0','0'],timeout=15)
+                  check(font.returncode in (0,2),'AWT or X unavailable')
+                  stage('stub')
                   mock=sp.Popen([sys.executable,'-I','stub.py',str(root)])
                   try:
                       wait('stub',(root/'port').is_file,8)
-                      for n in (1,2):
-                          sp.run([sys.executable,'-I','-u','inspect_ui.py',str(n)],check=True,timeout=150)
-                          check(x.poll() is None and mock.poll() is None and not (root/'BLOCKED').exists(),'service stopped')
+                      port=endpoint()
+                      stop=threading.Event()
+                      failures=[]
+                      monitor=threading.Thread(target=connections,args=(port,stop,failures),daemon=True)
+                      monitor.start()
+                      try:
+                          for n in (1,2):
+                              stage('application phase '+str(n))
+                              sp.run([sys.executable,'-I','-u','inspect_ui.py',str(n)],check=True,timeout=150)
+                              check(x.poll() is None and mock.poll() is None and not (root/'BLOCKED').exists(),'service stopped')
+                              rows(n)
+                              check(not failures,'network accounting failed')
+                              print('Model list requests (combined, not rows)',len((root/'tags.log').read_text().splitlines()))
+                          stage('Japanese font coverage')
+                          check(font.returncode==0,'Japanese font coverage unverified')
+                      finally:
+                          stop.set()
+                          monitor.join(2)
+                          check(not monitor.is_alive() and not failures,'network accounting incomplete')
                   finally:
-                      if root.exists(): (root/'STOP').touch()
-                      check(mock.wait(timeout=15)==0,'mock exit')
+                      finish_stub(mock)
+              except Exception:
+                  if x.poll() is None and not (here/'failure.png').exists():failure()
+                  raise
               finally:
                   x.terminate()
                   x.wait(timeout=6)
               print('All automated checks passed. Inspect the synthetic screenshots separately.')
 
           if __name__=='__main__':
-              if len(sys.argv)==1: main()
-              else: phase(int(sys.argv[1]))
+              try:
+                  if len(sys.argv)==1: main()
+                  else: phase(int(sys.argv[1]))
+              except Exception as exc:
+                  print('STOP',last_stage,type(exc).__name__,getattr(exc,'errno',None),getattr(exc,'returncode',None))
+                  if isinstance(exc,(RuntimeError,TimeoutError)):print(str(exc)[:120])
+                  sys.exit(1)
           SOURCE
           cat > Pointer.java <<'SOURCE'
           import java.awt.*;
@@ -414,6 +608,18 @@ jobs:
               public static void main(String[] args) throws Exception {
                   Robot r = new Robot();
                   int x = Integer.parseInt(args[1]), y = Integer.parseInt(args[2]);
+                  if (args[0].equals("font")) {
+                      String sample="日本語銀行手直し翻訳結果設定バックアップ";
+                      Font[] fonts=GraphicsEnvironment.getLocalGraphicsEnvironment().getAllFonts();
+                      boolean ok=sample.codePoints().allMatch(cp -> java.util.Arrays.stream(fonts).anyMatch(f -> f.canDisplay(cp)));
+                      System.out.println("Japanese font coverage "+ok);
+                      if (!ok) System.exit(2);
+                      return;
+                  }
+                  if (args[0].equals("failure")) {
+                      if(!ImageIO.write(r.createScreenCapture(new Rectangle(0,0,1920,1200)),"png",new File(args[5]))) throw new IOException();
+                      return;
+                  }
                   if (args[0].equals("shot")) {
                       BufferedImageCheck.save(r, x, y, args);
                       return;
@@ -450,8 +656,8 @@ jobs:
                   try {
                       r.delay(350); r.mouseMove(1800,1055); r.delay(120); r.mousePress(LEFT);
                       for(int k=1;k<=90;k++) { r.mouseMove(1800+(x-1800)*k/90,1055+(y-1055)*k/90); r.delay(19); }
-                      r.delay(350); r.mouseRelease(LEFT); r.delay(500);
-                  } finally { SwingUtilities.invokeAndWait(w::dispose); }
+                      r.delay(350);
+                  } finally { r.mouseRelease(LEFT); r.delay(500); SwingUtilities.invokeAndWait(w::dispose); }
               }
               static class BufferedImageCheck {
                   static void save(Robot r, int x, int y, String[] a) throws IOException {
@@ -466,5 +672,15 @@ jobs:
           # No host credentials, privileges or network fallback. Compile only the input helper.
           env -i HOME="$PWD/home" LANG=C.UTF-8 PATH="$JAVA_HOME_17_X64/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$PWD/tmp" \
             javac --release 17 -encoding UTF-8 Pointer.java
-          env -i HOME="$PWD/home" LANG=C.UTF-8 PATH="$JAVA_HOME_17_X64/bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="$PWD/tmp" \
-            unshare --user --map-root-user --net --pid --fork --kill-child -- python3 -I -u inspect_ui.py
+          # Root runs only the network setup. No user-namespace, PID remapping or host settings.
+          uid=$(id -u); gid=$(id -g); parent_net=$(readlink /proc/self/ns/net)
+          test "$uid" -gt 0 && test "$gid" -gt 0 || exit 1
+          printf 'STAGE net namespace\n'
+          sudo -n -- /usr/bin/unshare --net -- /bin/sh -ceu '
+            PATH=/usr/sbin:/usr/bin:/sbin:/bin
+            export PATH
+            ip link set lo up
+            exec /usr/bin/setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs -- \
+              /usr/bin/env -i TRIAL_UID="$1" TRIAL_GID="$2" PARENT_NET="$3" HOME="$4/home" TMPDIR="$4/tmp" \
+                PATH="$5/bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=C.UTF-8 /usr/bin/python3 -I -u inspect_ui.py
+          ' net-setup "$uid" "$gid" "$parent_net" "$PWD" "$JAVA_HOME_17_X64"
