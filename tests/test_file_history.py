@@ -334,5 +334,5 @@ def test_localized_error_log(monkeypatch):
         for text in (i18n.t_lang(lang, "p0.file_error", name="a", stage="b",
                                  error_type="Value", action="c"), "Exception: bad input"):
             record.reset_mock()
-            main.App._append_log(app, text, is_error=True)
+            main.App._append_log(app, main._LogMessage(text, is_error=True))
             record.assert_called_once()

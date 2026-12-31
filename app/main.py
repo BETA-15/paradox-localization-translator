@@ -2348,6 +2348,13 @@ def _save_editor(action):
     return save
 
 
+class _LogMessage(str):
+    def __new__(cls, text, *, is_error):
+        message = super().__new__(cls, text)
+        message.is_error = is_error
+        return message
+
+
 def _summary_patterns():
     from string import Formatter
     for lang in i18n.UI_LANGUAGES:
@@ -3293,8 +3300,8 @@ class App(BaseTk):
         self.chinese_vocabulary_label.config(text=i18n.t("u2.korean_basis_hint") if selected == "korean"
                                             else i18n.t("u2." + "vocabulary_hint"))
 
-    def _append_chinese_log(self, text, *, is_error=False):
-        if is_error:
+    def _append_chinese_log(self, text):
+        if getattr(text, "is_error", False):
             record_error("GUI log", detail=str(text))
         if not hasattr(self, "chinese_log"):
             return
@@ -10673,10 +10680,10 @@ class App(BaseTk):
             self.review_last_qa_repair_result=result
             self.qa_summary_var.set(i18n.t('u3.qa_repair_complete_log', text=text))
         elif origin=="chinese":
-            self._append_chinese_log(i18n.t('u3.qa_repair_complete_log', text=text), is_error=has_errors)
+            self._append_chinese_log(_LogMessage(i18n.t('u3.qa_repair_complete_log', text=text), is_error=has_errors))
             self._append_chinese_log(i18n.t('u3.repair_log', report_path=report_path))
         else:
-            self._append_log(i18n.t('u3.qa_repair_complete_log', text=text), is_error=has_errors)
+            self._append_log(_LogMessage(i18n.t('u3.qa_repair_complete_log', text=text), is_error=has_errors))
             self._append_log(i18n.t('u3.repair_log', report_path=report_path))
         self._refresh_operation_states()
         self._set_llm_idle(i18n.t('u3.llm_idle'),i18n.t('u3.qa_repair_complete'))
@@ -10714,8 +10721,8 @@ class App(BaseTk):
         if stage=="file_done":
             summary=(i18n.t('u3.qa_file_summary', progress=progress, filename=filename, initial_errors=payload.get('initial_errors',0), final_errors=payload.get('final_errors',0), repaired=payload.get('repaired',0)))
             has_errors = bool(payload.get("initial_errors") or payload.get("final_errors"))
-            if origin=="chinese": self._append_chinese_log(i18n.t('u3.qa_repair_file_log', summary=summary), is_error=has_errors)
-            elif origin=="normal": self._append_log(i18n.t('u3.qa_repair_file_log', summary=summary), is_error=has_errors)
+            if origin=="chinese": self._append_chinese_log(_LogMessage(i18n.t('u3.qa_repair_file_log', summary=summary), is_error=has_errors))
+            elif origin=="normal": self._append_log(_LogMessage(i18n.t('u3.qa_repair_file_log', summary=summary), is_error=has_errors))
 
     def _apply_qa_auto_repair_error(self, origin, error_type, message):
         self.qa_repair_thread=None; self.qa_repair_controller=None; self._qa_repair_origin=None
@@ -14146,8 +14153,9 @@ class App(BaseTk):
         if not path: return
         self._open_path(path)
 
-    def _append_log(self,text, *, is_error=None):
+    def _append_log(self,text):
         self.log.config(state="normal"); self.log.insert("end",text+"\n"); self.log.see("end"); self.log.config(state="disabled")
+        is_error = getattr(text, "is_error", None)
         if is_error is None:
             is_error = _log_is_error(str(text))
         if is_error:
@@ -14350,7 +14358,7 @@ class App(BaseTk):
                     elif payload.get("kind")=="encoding_recovered":
                         self._append_log(i18n.t('p0.auto_repair_utf_8_bom', name=Path(payload.get('file','')).name, detected_encoding=payload.get('detected_encoding','')))
                     elif payload.get("kind")=="file_error":
-                        self._append_log(payload.get('source_error') or i18n.t('p0.file_error', name=Path(payload.get('file','')).name, stage=payload.get('stage',''), error_type=payload.get('error_type',''), action=payload.get('action','')), is_error=True)
+                        self._append_log(_LogMessage(payload.get('source_error') or i18n.t('p0.file_error', name=Path(payload.get('file','')).name, stage=payload.get('stage',''), error_type=payload.get('error_type',''), action=payload.get('action','')), is_error=True))
                 elif kind=="chinese_queue_status":
                     item_id,status=payload
                     item=app_state.queue_item_by_id(self.chinese_queue_items,item_id)
@@ -14373,7 +14381,7 @@ class App(BaseTk):
                         self._append_chinese_log(i18n.t('p0.translating_lines', name=Path(payload.get('file','')).name, done=done, total=total))
                     elif payload.get("kind")=="file_error":
                         message = payload.get("source_error") or f"{payload.get('file', '')} {payload.get('message', '')}"
-                        self._append_chinese_log(message, is_error=True)
+                        self._append_chinese_log(_LogMessage(message, is_error=True))
                     elif payload.get("kind")=="file_preserved":
                         self._append_chinese_log(payload["message"])
                     elif payload.get("kind")=="file_done":
@@ -14397,7 +14405,7 @@ class App(BaseTk):
                         self.chinese_progress["value"]=100
                         qa_e=payload.get('qa_errors',0); qa_w=payload.get('qa_warnings',0); qa_n=payload.get('qa_notices',0); qa_r=payload.get('qa_repaired',0)
                         self.chinese_progress_var.set(i18n.t('p0.completed_items_qa_errors_warnings', processed_files=payload.get('processed_files',0), queue_total=payload.get('queue_total',len(self.chinese_queue_items)), qa_e=qa_e, qa_w=qa_w, qa_n=qa_n, qa_r=qa_r))
-                        self._append_chinese_log(i18n.t('p0.auto_qa_and_fixes_for', qa_e=qa_e, qa_w=qa_w, qa_n=qa_n, qa_r=qa_r), is_error=bool(qa_e))
+                        self._append_chinese_log(_LogMessage(i18n.t('p0.auto_qa_and_fixes_for', qa_e=qa_e, qa_w=qa_w, qa_n=qa_n, qa_r=qa_r), is_error=bool(qa_e)))
                         for report in payload.get('qa_reports') or []: self._append_chinese_log(i18n.t('p0.qa_repair_log', report=report))
                         for backup in payload.get('qa_backups') or []: self._append_chinese_log(i18n.t('p0.pre_qa_repair_backup', backup=backup))
                         self._append_chinese_log(i18n.t('p0.output', output=payload.get('output',self.chinese_output_var.get())))
