@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '4d318882c30b5e9c76365c1150cafd3ecd11d3b6' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '6efbf258dcc4138c2a04034eb532bfde4f6ecabf' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -115,14 +115,15 @@ jobs:
           from pathlib import Path
 
           here=Path.cwd()
-          deadline=time.monotonic()+480
+          mode=here.name
+          deadline=float(sys.argv[2]) if __name__=='__main__' else time.monotonic()+60
           root=here/'trial'
           cfg=root/'data'/'\u8a2d\u5b9a'
           source=root/'sample_l_english.yml'
           folder_input=root/'demo'/'localization'
           session=cfg/'session.json'
           state=cfg/'runtime_state.json'
-          binary=here/'ParadoxLocalizationTranslator.exe'
+          binary=here.parent/'ParadoxLocalizationTranslator.exe'
           last_stage='hosted Windows'
           frame=here/'frame.png'
           H=wt.HANDLE
@@ -138,7 +139,7 @@ jobs:
               return f
 
           def setup():
-              global u,k,job
+              global u,k
               u=c.WinDLL('user32',use_last_error=True)
               k=c.WinDLL('kernel32',use_last_error=True)
               bind(u,'GetForegroundWindow',H)
@@ -165,13 +166,12 @@ jobs:
               bind(k,'CloseHandle',I,H)
               bind(k,'OpenProcess',H,D,I,D)
               bind(k,'QueryFullProcessImageNameW',I,H,D,wt.LPWSTR,P(D))
-              # The driver owns a private job before any process under test is started.
+              # Join the parent's private job before starting any helpers.
               check(c.sizeof(H)==8,'x64 required')
-              job=bind(k,'CreateJobObjectW',H,H,wt.LPCWSTR)(None,None)
-              limits=c.create_string_buffer(144)
-              D.from_buffer(limits,16).value=0x2000
-              check(job and bind(k,'SetInformationJobObject',I,H,I,H,D)(job,9,limits,144),'kill-on-close')
-              check(bind(k,'AssignProcessToJobObject',I,H,H)(job,-1),'job assignment')
+              job=bind(k,'OpenJobObjectW',H,D,I,wt.LPCWSTR)(1,False,sys.argv[1])
+              check(job,'private job')
+              try:check(bind(k,'AssignProcessToJobObject',I,H,H)(job,-1),'job assignment')
+              finally:k.CloseHandle(job)
 
           def app_child(proc,pid):
               snap=k.CreateToolhelp32Snapshot(2,0)
@@ -384,6 +384,9 @@ jobs:
 
           def rows(stage):
               check(not (root/'BLOCKED').exists(),'unexpected stub request')
+              if stage==0:
+                  check(not (root/'rows.log').exists(),'unexpected translation')
+                  return
               lines = (root/'rows.log').read_text().splitlines()
               expected = ['0|||Bank 1 1|||Bank 2','0|||Bank 3 1|||Bank 4'][:stage]
               check(lines==expected,'wrong rows or repeats')
@@ -438,7 +441,7 @@ jobs:
               rc=mock.wait(timeout=15)
               hello=root/'hello.log'
               print('Hello checks',len(hello.read_bytes().splitlines()) if hello.exists() else 0)
-              rows(2)
+              rows(2 if mode=='folder' else 0)
               check(rc==0,'mock exit')
 
 
@@ -448,7 +451,7 @@ jobs:
               check(hashlib.sha256(binary.read_bytes()).hexdigest()=='29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd','EXE changed')
               route=resume_route() if number==2 else None
               previous=read(state) if state.exists() else None
-              check((number==1 and previous is None) or (number==2 and previous and previous.get('active') is False),'prior state')
+              check((number in (0,1) and previous is None) or (number==2 and previous and previous.get('active') is False),'prior state')
               watch.before(endpoint())
               before=now()
               proc=sp.Popen([str(binary)],env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
@@ -460,14 +463,17 @@ jobs:
                   marker=started(proc,before,previous)
                   note('pid',marker)
                   check(ocr is not None,'no OCR')
-                  if number==1:check(watch.line(ocr,45)=='READY','OCR unavailable')
+                  if number!=2:check(watch.line(ocr,45)=='READY','OCR unavailable')
                   s=Screen(proc,marker)
-                  if number==1:
+                  if number!=2:
                       s.find('Mod / Item',required=['Drag and drop enabled','Mod / Item','Output'])
                       check(not session.exists() or read(session).get('queue')==[],'preexisting queue')
+                  if number==0:
+                      if mode=='file':watch.file_result(s,globals())
+                      else:add_sample(s)
+                      rows(0)
+                  elif number==1:
                       s.shot('start')
-                      watch.file_result(s,globals())
-                      add_sample(s)
                       demo=folder_input/'english'/source.name
                       demo.parent.mkdir(parents=True)
                       demo.write_bytes(source.read_bytes())
@@ -547,7 +553,7 @@ jobs:
               import runpy
               check(cfg.name==''.join(map(chr,(0x8a2d,0x5b9a))),'config name')
               check(os.name=='nt' and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('HOST_CLASS')=='github-hosted' and
-                    here==Path(r'C:\PLT-R2034') and 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'host')
+                    here.parent==Path(r'C:\PLT-R2034') and mode in ('folder','file','add') and 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'host')
               setup()
               env={k:os.environ[k] for k in ('SystemRoot','WINDIR','ComSpec','SystemDrive','OS','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS') if k in os.environ}
               env['PATH']=os.environ['SystemRoot']+r'\System32;'+os.environ['SystemRoot']+r'\System32\WindowsPowerShell\v1.0'
@@ -570,7 +576,7 @@ jobs:
                       watch.alive()
                       watch.thread.start()
                       try:
-                          for number in (1,2):
+                          for number in ((1,2) if mode=='folder' else (0,)):
                               watch.alive()
                               phase(number)
                               rows(number)
@@ -582,7 +588,7 @@ jobs:
                   print('Model list requests',len((root/'tags.log').read_text().splitlines()))
               finally:
                   if ocr is not None:cleanup(close_ocr)
-              print('PASS automated gates only, check eight screenshots separately')
+              print('PASS automated case',mode)
 
           if __name__=='__main__':
               for name in ('checks.py','controls.py'):exec(compile((here/name).read_text(encoding='utf-8-sig'),name,'exec'),globals())
@@ -756,8 +762,35 @@ jobs:
                   s.automatic=True
                   s.shot('resume')
 
+          def add_position(s,notes,hits):
+              # OCR boxes are window-relative. Match the actual menu button and guide siblings.
+              if len(hits)!=1 or len(notes)!=1:return None
+              w,a=hits[0],notes[0]
+              X,Y,W,H=s.bounds
+              def box(t):
+                  x,y=int(t['x']+t['w']/2),int(t['y']+t['h']/2)
+                  h=u.WindowFromPoint(wt.POINT(X+x,Y+y))
+                  if not h or h==s.h or u.GetAncestor(h,2)!=s.h or owner(h)!=s.pid or not u.IsWindowVisible(h):return
+                  l,b,width,height=rect(h)
+                  l-=X;b-=Y
+                  if not (0<=l<=t['x'] and t['x']+t['w']<=l+width<=W and
+                          0<=b<=t['y'] and t['y']+t['h']<=b+height<=H):return
+                  return h,l,b,width,height,x,y
+              btn,guide=box(w),box(a)
+              if not btn or not guide:return None
+              h,l,t,bw,bh,x,y=btn
+              g,r,v,gw,gh,_,_=guide
+              note('Add bounds',(l,t,bw,bh),(r,v,gw,gh))
+              parent=u.GetAncestor(h,1)
+              if not parent or g==h or parent!=u.GetAncestor(g,1) or not u.IsWindowEnabled(h):return None
+              if not (w['w']<bw<W*.22 and w['h']<bh<=6*w['h'] and 0<=r-l-bw<=4*w['h']):return None
+              # Center of the entire wrapped guide, not just the first OCR line.
+              if abs((t+bh/2)-(v+gh/2))>max(3,min(bh,gh)*.25) or abs(y-(t+bh/2))>bh*.3:return None
+              if u.GetForegroundWindow()!=s.h or rect(s.h)!=s.bounds:return None
+              return x,y
+
           def add_sample(s):
-              # This is an additional check. It cannot substitute for either native drop.
+              # Required in its own fresh process; never substitutes for a drop.
               check(not queue_data(True) and not queue_data(False),'not empty')
               s.button('Add',required=['Mod / Item','Output','Drag and drop enabled'])
               menu_text=bind(u,'GetMenuStringW',I,H,I,wt.LPWSTR,I,D)
@@ -830,6 +863,95 @@ jobs:
               wait('removed Add',lambda:not queue_data(True) and not queue_data(False))
               print('VERIFIED INPUT add')
           '@ | Set-Content controls.py -Encoding UTF8
+          @'
+          from pathlib import Path
+          import shutil,sys,subprocess as sp,time,uuid,ctypes as c
+          from ctypes import wintypes as wt
+
+          class Boundary:
+              job=None
+              def open(self):
+                  self.name='PLT-'+uuid.uuid4().hex
+                  k=self.k=c.WinDLL('kernel32',use_last_error=True)
+                  self.u=c.WinDLL('user32',use_last_error=True)
+                  k.CreateJobObjectW.restype=wt.HANDLE
+                  c.set_last_error(0)
+                  raw=k.CreateJobObjectW(None,wt.LPCWSTR(self.name))
+                  if not raw or c.get_last_error()==183:raise OSError('private job')
+                  self.job=wt.HANDLE(raw)
+                  limits=c.create_string_buffer(144)
+                  wt.DWORD.from_buffer(limits,16).value=0x2000
+                  if not k.SetInformationJobObject(self.job,9,limits,144):raise c.WinError()
+                  self.before=self.windows()
+              def active(self):
+                  # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION.ActiveProcesses after four times and two DWORDs.
+                  info=c.create_string_buffer(48)
+                  if not self.k.QueryInformationJobObject(self.job,1,info,48,None):raise c.WinError()
+                  return wt.DWORD.from_buffer(info,40).value
+              def windows(self):
+                  seen=set()
+                  @c.WINFUNCTYPE(wt.BOOL,wt.HWND,wt.LPARAM)
+                  def visit(hwnd,_):
+                      if self.u.IsWindowVisible(wt.HWND(hwnd)):seen.add(hwnd)
+                      return True
+                  if not self.u.EnumWindows(visit,0):raise c.WinError()
+                  return seen
+              def dispose(self):
+                  if self.job and not self.k.CloseHandle(self.job):raise c.WinError()
+              def idle(self):
+                  return not self.active() and not (self.windows()-self.before)
+              def close(self,end):
+                  try:
+                      until=min(end,time.monotonic()+7)
+                      while time.monotonic()<until:
+                          if self.idle():
+                              time.sleep(.15)
+                              if self.idle():return True
+                          time.sleep(.15)
+                      return False
+                  except OSError:return False
+                  finally:self.dispose()
+
+          def suite(base):
+              cases=(('folder',380),('file',145),('add',155))
+              failed=[]
+              for i,(case,seconds) in enumerate(cases):
+                  print('CASE',case,flush=True)
+                  work=base/case
+                  end=time.monotonic()+seconds
+                  fence=Boundary()
+                  ok=finished=clean=False
+                  try:
+                      fence.open()
+                      work.mkdir()
+                      for name in ('inspect_ui.py','checks.py','controls.py','watch.py','stub.py','ocr.ps1','drag.ps1'):
+                          shutil.copyfile(base/name,work/name)
+                      # Give the driver 27s for teardown, then reserve 8s for the parent.
+                      rc=sp.run([sys.executable,'-I','-u','inspect_ui.py',fence.name,str(end-35)],cwd=work,
+                                stderr=sp.DEVNULL,timeout=max(0,end-time.monotonic()-8)).returncode
+                      finished=True
+                      ok=rc==0
+                  except sp.TimeoutExpired:print('UNVERIFIED case timeout',case)
+                  except OSError as e:print('UNVERIFIED case setup',case,type(e).__name__)
+                  finally:
+                      try:
+                          if finished:clean=fence.close(end)
+                          else:fence.dispose()
+                      except OSError:clean=False
+                  flags=[f for f in ('BLOCKED','PROBE_TIMEOUT','PROBE_IO','WRITE_FAILED') if (work/'trial'/f).exists()]
+                  if flags:print('UNVERIFIED stub',case,*flags)
+                  print('CLEANUP',case,'verified' if clean else 'unverified','remaining',max(0,int(end-time.monotonic())))
+                  ok=ok and clean and not flags
+                  print('RESULT',case,'AUTOMATED OK' if ok else 'INCOMPLETE',flush=True)
+                  if not ok:failed.append(case)
+                  if not clean or 'BLOCKED' in flags:
+                      if i+1<len(cases):print('NOT RUN',*(name for name,_ in cases[i+1:]))
+                      return 1
+              return int(bool(failed))
+
+          if __name__=='__main__':
+              sys.exit(suite(Path.cwd()))
+          '@ | Set-Content suite.py -Encoding UTF8
 
       - name: Prepare verification and local helper scripts
         shell: powershell
@@ -948,7 +1070,12 @@ jobs:
                           require(0<len(body)<=4096 and r.getheader('Content-Length')==str(len(body)),'stub length')
                           expected={'models':[{'name':'test-model-01'}]}
                           require(json.loads(body)==expected and body==json.dumps(expected).encode(),'stub body')
-                  except (HTTPException,OSError,ValueError) as e:raise RuntimeError('UNVERIFIED stub response') from e
+                  except OSError as e:
+                      (self.root/('PROBE_TIMEOUT' if isinstance(e,TimeoutError) else 'PROBE_IO')).touch()
+                      raise RuntimeError('UNVERIFIED stub transport') from e
+                  except (HTTPException,ValueError,RuntimeError) as e:
+                      (self.root/'BLOCKED').touch()
+                      raise RuntimeError('UNVERIFIED stub response') from e
                   finally:h.close()
                   self.alive()
               def monitor(self):
@@ -956,7 +1083,6 @@ jobs:
                       while not self.stop.wait(1):self.probe()
                   except Exception:
                       self.failed.set()
-                      (self.root/'BLOCKED').touch()
               def tags(self):
                   p=self.root/'tags.log'
                   return len(p.read_text().splitlines()) if p.exists() else 0
@@ -993,12 +1119,7 @@ jobs:
                                     abs(center(a)[1]-center(w)[1])<=1.2*max(a['h'],w['h']) for a in notes)]
                       try:d['note']('Add',words,notes,hits)
                       except Exception:pass
-                      # Reject ambiguous candidates even if only one passes the tighter row test.
-                      if len(hits)!=1:return None
-                      w=hits[0]
-                      aligned=[a for a in notes if 0<a['x']-w['x']<12*w['h'] and
-                               abs(center(a)[1]-center(w)[1])<=.7*min(a['h'],w['h'])]
-                      return center(w) if len(aligned)==1 else None
+                      return d['add_position'](s,notes,hits)
                   if label=='Backups':
                       a,b=token('Diagnostics'),token('Settings')
                       if a and b and beside(a,b) and center(a)[1]<s.bounds[3]*.3:
@@ -1196,6 +1317,9 @@ jobs:
             super().send_error(code)
 
            def respond(self,d,probe=False):
+            try:self.reply(d,probe)
+            except OSError:(root/'WRITE_FAILED').touch()
+           def reply(self,d,probe):
             b=json.dumps(d).encode()
             self.send_response(200)
             if probe:self.send_header('X-Proof',proof)
@@ -1464,7 +1588,7 @@ jobs:
           }
           Assert-Policy
           try{
-            python.exe -I -u inspect_ui.py 2>$null
+            python.exe -I -u suite.py 2>$null
             $rc=$LASTEXITCODE
           }finally{Assert-Policy}
           if($rc -ne 0){Write-Output 'UNVERIFIED or failed. Review the last stage.';exit 1}
