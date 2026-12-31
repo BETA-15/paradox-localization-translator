@@ -302,3 +302,35 @@ def test_ui_refreshes_and_reports_a_partial_delete(target, monkeypatch):
     detail = error.call_args.args[1]
     assert str(row["entry_root"]) in detail and "files" in detail and "残った" in detail
     assert records()[0]["incomplete"]
+
+
+def test_readonly_snapshot(target):
+    target.chmod(0o444)
+    original = target.stat()
+    folder = c._save_before_change(target, OLD, NEW)
+    saved = folder / "files" / target.name
+    for path in (saved, target):
+        assert path.read_bytes() == OLD
+        assert path.stat().st_mode == original.st_mode
+        assert path.stat().st_mtime_ns == original.st_mtime_ns
+
+
+def test_localized_error_log(monkeypatch):
+    from unittest.mock import Mock
+    import i18n
+    record = Mock()
+    monkeypatch.setattr(main, "record_error", record)
+    app = Mock()
+    for lang in i18n.UI_LANGUAGES:
+        for key in ("u9.qa_repair_summary", "u9.chinese_qa_summary"):
+            for errors in (0, 1, 10):
+                text = i18n.t_lang(lang, key, error_count=errors, warning_count=2,
+                                   notice_count=3, repaired_count=4, repair_attempts=5)
+                record.reset_mock()
+                main.App._append_log(app, text.strip())
+                assert record.call_count == bool(errors), text
+        for text in (i18n.t_lang(lang, "p0.file_error", name="a", stage="b",
+                                 error_type="OSError", action="c"), "Exception: bad input"):
+            record.reset_mock()
+            main.App._append_log(app, text)
+            record.assert_called_once()
