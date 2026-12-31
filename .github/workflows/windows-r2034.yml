@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'bbdc496225cd2c06124fcdef6498d01ce080bbca' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'ccc96536188c6bf78cdd4e5e212b6bb9521c0ec0' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -822,31 +822,58 @@ jobs:
           if($exe -ine 'C:\PLT-R2034\ParadoxLocalizationTranslator.exe' -or $env:HOST_CLASS -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true'){throw 'UNVERIFIED runner'}
           if((Get-FileHash $exe -Algorithm SHA256).Hash -ne '29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd'){throw 'EXE changed'}
           $remote=@('0.0.0.1-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+          function Active-Profiles {
+            $active=@(Get-NetConnectionProfile | ForEach-Object {
+              switch ([string]$_.NetworkCategory) {
+                'DomainAuthenticated' {'Domain'}
+                'Private' {'Private'}
+                'Public' {'Public'}
+                default {throw 'UNVERIFIED network profile'}
+              }
+            } | Sort-Object -Unique)
+            if(!$active.Count){throw 'UNVERIFIED active profiles'}
+            return $active
+          }
           function Assert-Policy {
             if((Get-Service MpsSvc).Status -ne 'Running'){throw 'UNVERIFIED firewall service'}
             $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore)
             if($profiles.Count -ne 3 -or @($profiles|Where-Object {[string]$_.Enabled -ne 'True' -or @($_.DisabledInterfaceAliases|Where-Object {$_ -and $_ -ne 'NotConfigured'}).Count -or [string]$_.AllowLocalFirewallRules -eq 'False'}).Count){throw 'UNVERIFIED profiles'}
+            $current=@(Active-Profiles)
+            if(Compare-Object $current $bound){throw 'UNVERIFIED profile transition'}
+            foreach($profile in @('Any')+$current){
+            $ruleName=if($profile -eq 'Any'){$name}else{"$name-$profile"}
             # Re-read the resultant policy after propagation, including its raw CIM status.
             for($i=0;$i -lt 6;$i++){
-              $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore | Where-Object Name -eq $name)
+              $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore | Where-Object Name -eq $ruleName)
               if($rules.Count -ne 1){throw 'UNVERIFIED effective rule'}
               $r=$rules[0]
               $enforced=@($r.CimInstanceProperties['EnforcementStatus'].Value)
+              # InactiveProfile is only admissible on the additional all-profile rule.
+              # Every individual active profile must return Full alone.
               $full=($enforced.Count -eq 1 -and [string]$enforced[0] -eq '1')
+              if($profile -eq 'Any' -and $current.Count -lt 3 -and $enforced.Count -eq 2 -and $enforced -contains 1 -and $enforced -contains 5){$full=$true}
+              Write-Output ("Required profile: "+$profile)
               Write-Output ("Policy read {0}: raw={1}, display={2}, primary={3}, source={4}" -f $i,($enforced -join ','),($r.EnforcementStatus -join ','),$r.PrimaryStatus,$r.PolicyStoreSourceType)
               if($full){break}
               Start-Sleep -Milliseconds 750
             }
             if(!$full){throw 'UNVERIFIED rule not fully enforced'}
-            if($r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Action -ne 'Block' -or $r.Profile -ne 'Any' -or $r.PrimaryStatus -ne 'OK'){throw 'UNVERIFIED block'}
+            if($r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Action -ne 'Block' -or [string]$r.Profile -ne $profile -or $r.PrimaryStatus -ne 'OK'){throw 'UNVERIFIED block'}
             if(($r|Get-NetFirewallApplicationFilter).Program -ine $exe -or ($r|Get-NetFirewallPortFilter).Protocol -ne 'Any' -or ($r|Get-NetFirewallInterfaceFilter).InterfaceAlias -ne 'Any'){throw 'UNVERIFIED scope'}
             $got=@(($r|Get-NetFirewallAddressFilter).RemoteAddress)
             Write-Output ("Effective ranges: "+($got -join ","))
             if($got.Count -ne $remote.Count -or (Compare-Object $remote $got)){throw 'UNVERIFIED ranges'}
+            }
             Write-Output 'PASS effective outbound EXE block on all profiles, IPv4 and IPv6'
           }
           if(Get-NetFirewallRule -Name $name -PolicyStore ActiveStore -ErrorAction SilentlyContinue){throw 'UNVERIFIED existing rule'}
           New-NetFirewallRule -Name $name -DisplayName $name -Direction Outbound -Action Block -Program $exe -RemoteAddress $remote -Enabled True -Profile Any -Protocol Any | Out-Null
+          $bound=@(Active-Profiles)
+          foreach($profile in $bound){
+            $specific="$name-$profile"
+            if(Get-NetFirewallRule -Name $specific -PolicyStore ActiveStore -ErrorAction SilentlyContinue){throw 'UNVERIFIED duplicate'}
+            New-NetFirewallRule -Name $specific -DisplayName $specific -Direction Outbound -Action Block -Program $exe -RemoteAddress $remote -Enabled True -Profile $profile -Protocol Any | Out-Null
+          }
           Assert-Policy
           python.exe -I -u inspect_ui.py
           if($LASTEXITCODE -ne 0){throw 'UNVERIFIED or failed. Review the last stage.'}
