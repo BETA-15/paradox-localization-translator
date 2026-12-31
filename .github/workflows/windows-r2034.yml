@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'e9f51f3a47f6b4c7fbf00cef023119b47c5689cc' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '4d318882c30b5e9c76365c1150cafd3ecd11d3b6' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -216,6 +216,10 @@ jobs:
               check(not any((root/name).exists() for name in ('STOP','BLOCKED')) and not (here/'cancel').exists(),'stop requested')
               check(not any(u.GetAsyncKeyState(v)&0x8000 for v in (2,4,16,17,18,27,91,92)),'foreign input')
 
+          def note(*args):
+              try:trace(*args)
+              except Exception:pass
+
           def pointer(app,target,dest,src=None):
               origin=src[0] if src else target
               a=src[1] if src else dest
@@ -234,9 +238,11 @@ jobs:
               done=False
               try:
                   u.mouse_event(2,0,0,0,0)
+                  note('press',a,dest)
                   time.sleep(.16 if src else .06)
                   if src:check(u.GetForegroundWindow()==origin,'source activation')
                   last=a
+                  if src:note('moving')
                   for xy in path[1:]:
                       safe()
                       check(held() and cursor()==last and point(xy) in (origin,target),'drag interrupted')
@@ -252,6 +258,7 @@ jobs:
                           (here/'cancel').touch()
                   finally:
                       u.mouse_event(4,0,0,0,0)
+                      note('release',done)
                       time.sleep(.08)
                       check(not held(),'mouse still down')
 
@@ -317,7 +324,7 @@ jobs:
                       if not words:return self.pending('empty') if words==[] else None
                       for i,item in enumerate(required):
                           if norm(item) not in norm(self.text):return self.pending('required-'+str(i))
-                      try:pos=locate(words,label)
+                      try:pos=None if label=='Add' and not dialog else locate(words,label)
                       except RuntimeError:pos=None
                       if not pos:pos=watch.position(self,label,dialog,globals())
                       return pos or self.pending('target')
@@ -340,16 +347,7 @@ jobs:
                       time.sleep(.3)
                       return
                   left=max(self.bounds[0]+5,dest[0]-185);top=max(self.bounds[1]+5,dest[1]-140)
-                  p=helper('drag.ps1',mode,left,top,stdout=sp.DEVNULL)
-                  try:
-                      src=wait('own drag source',lambda:watch.origin(p,mode,self,globals()),12)
-                      x,y,w,h=rect(src)
-                      pointer(self,self.h,dest,(src,(x+w//2,y+h*2//3),p))
-                      check(p.wait(timeout=8)==0,'source failed')
-                      effect=here/(mode+'.effect')
-                      return effect.is_file() and effect.read_text()=='Copy'
-                  finally:
-                      if p.poll() is None:p.terminate();p.wait(5)
+                  return drag_source(self,mode,left,top,dest)
               def close(self):
                   check(self.main and self.active(self.main) and u.GetForegroundWindow()==self.main and title(self.main)==main_title,'close target')
                   check(u.PostMessageW(self.main,16,0,0),'normal close')
@@ -448,6 +446,7 @@ jobs:
               stage('verify endpoint, binary and prior state')
               endpoint()
               check(hashlib.sha256(binary.read_bytes()).hexdigest()=='29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd','EXE changed')
+              route=resume_route() if number==2 else None
               previous=read(state) if state.exists() else None
               check((number==1 and previous is None) or (number==2 and previous and previous.get('active') is False),'prior state')
               watch.before(endpoint())
@@ -459,6 +458,7 @@ jobs:
                       return state.is_file() and read(state).get('active') is True
                   watch.inspect_start(proc,globals(),number,is_running)
                   marker=started(proc,before,previous)
+                  note('pid',marker)
                   check(ocr is not None,'no OCR')
                   if number==1:check(watch.line(ocr,45)=='READY','OCR unavailable')
                   s=Screen(proc,marker)
@@ -467,6 +467,7 @@ jobs:
                       check(not session.exists() or read(session).get('queue')==[],'preexisting queue')
                       s.shot('start')
                       watch.file_result(s,globals())
+                      add_sample(s)
                       demo=folder_input/'english'/source.name
                       demo.parent.mkdir(parents=True)
                       demo.write_bytes(source.read_bytes())
@@ -485,10 +486,7 @@ jobs:
                       rows(1)
                       s.shot('stopped')
                   else:
-                      expect=['Unfinished work remains','Restore and resume']
-                      s.find('Yes',True,expect)
-                      s.shot('resume')
-                      s.button('Yes',True,expect)
+                      resume_screen(s,route)
                       s.queue_row()
                       out=queue(folder_input)
                       edited=('l_japanese:\n'+''.join(f' item{i}:0 "\u624b\u76f4\u3057{i}"\n' for i in range(1,5))).encode('utf-8-sig')
@@ -525,6 +523,9 @@ jobs:
                       s.shot('restored')
                   stage('normal close '+str(number))
                   close_and_verify(proc,marker,s.close,number)
+              except Exception:
+                  note('stop')
+                  raise
               finally:
                   watch.report(number,'end')
                   if proc.poll() is None:
@@ -584,12 +585,251 @@ jobs:
               print('PASS automated gates only, check eight screenshots separately')
 
           if __name__=='__main__':
-              exec(compile((here/'checks.py').read_text(encoding='utf-8-sig'),'checks.py','exec'),globals())
+              for name in ('checks.py','controls.py'):exec(compile((here/name).read_text(encoding='utf-8-sig'),name,'exec'),globals())
               try:main()
               except Exception as exc:
+                  note('stop')
                   print('UNVERIFIED / FAIL',last_stage,type(exc).__name__,getattr(exc,'winerror',None))
                   sys.exit(1)
           '@ | Set-Content inspect_ui.py -Encoding UTF8
+
+      - name: Prepare queue controls
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-Location C:\PLT-R2034
+          @'
+          # Diagnostics never supply input or decide a verdict. No OCR text or arbitrary titles.
+          events=[]
+          diag_pid=None
+          reported=False
+          def trace(key,*args):
+              global diag_pid,reported
+              if key=='pid':
+                  diag_pid=args[0]['pid']
+              elif key=='stop':
+                  if reported:return
+                  reported=True
+                  print('STOP STAGE',last_stage)
+                  for event in events:print('TRACE',*event)
+                  windows()
+              else:
+                  if key=='Add':
+                      words,notes,hits=args
+                      def positions(seq):
+                          return [(int(w['x']),int(w['y']),int(w['w']),int(w['h'])) for w in seq]
+                      raw=positions(w for w in words if norm(w['s'])=='add')
+                      args=(len(raw),raw,len(notes),positions(notes),len(hits),positions(hits))
+                  event=(last_stage,key,*args)
+                  if not events or event!=events[-1]:events.append(event)
+
+          def kind(h):
+              if not h:return 'none'
+              b=c.create_unicode_buffer(128)
+              u.GetClassNameW(h,b,len(b))
+              if b.value.startswith('WindowsForms10.'):return 'WinForms'
+              return b.value if b.value in ('TkTopLevel','#32768','#32770','ConsoleWindowClass','Shell_TrayWnd','Progman','WorkerW') else 'other'
+
+          def inventory():
+              from collections import Counter
+              counts=Counter()
+              callback=c.WINFUNCTYPE(I,H,wt.LPARAM)
+              @callback
+              def collect(h,_):
+                  try:
+                      if u.IsWindowVisible(h):counts[kind(h)]+=1
+                  except Exception:counts['unknown']+=1
+                  return 1
+              if bind(u,'EnumWindows',I,callback,wt.LPARAM)(collect,0):
+                  print('VISIBLE WINDOWS',sum(counts.values()),dict(counts))
+
+          def windows():
+              h=u.GetForegroundWindow()
+              who='other' if h else 'none'
+              caption='withheld'
+              if h:
+                  pid=owner(h)
+                  if pid==diag_pid:who='app'
+                  elif globals().get('ocr') and pid==ocr.pid:who='sender'
+                  if who in ('app','sender'):
+                      text=title(h)
+                      if text in (main_title,'R2034-file','R2034-folder','Select YAML files to translate','Paradox Localization Translator',''):
+                          caption=text or 'empty'
+              print('FOREGROUND',who,kind(h),caption)
+              try:inventory()
+              except Exception:pass
+
+          def resume_route():
+              # INV-54. Decide before restart, before a periodic save can reorder records.
+              ws=read(cfg/'workspace_state.json')
+              saved=read(session)
+              other=read(cfg/'resume_state.json')
+              def stamp(x):
+                  n=x.get('saved_at_ns')
+                  check(type(n) is int and n>0 and x.get('app_version')=='0.13.16','invalid save')
+                  return n
+              check(not ws.get('pending_resume'),'unexpected pending session')
+              check(stamp(saved)==stamp(other) and saved['queue']==other['queue'],'fallback copies differ')
+              for obj in (saved,other):
+                  check(obj.get('restore_on_launch') is True or obj.get('active') is True,'inactive fallback')
+              queue(folder_input)
+              job,=saved['queue']
+              cache=Path(job['cache'])
+              check(cache.resolve().is_relative_to((root/'data').resolve()) and cache.is_file(),'no trial cache')
+              check(job['cache']==queue_data(True)[0]['cache'],'different cache')
+              route='automatic' if stamp(ws)>stamp(saved) else 'prompt'
+              print('RESTORE expected',route)
+              return route
+
+          def drag_source(s,mode,left,top,dest):
+              check(mode in ('file','folder') and ocr.poll() is None,'drag helper')
+              stage('own drag source')
+              ocr.stdin.write(f'drag {mode} {left} {top}\n');ocr.stdin.flush()
+              note('source requested')
+              msg=watch.line(ocr,20)
+              check(re.fullmatch(r'SOURCE [1-9][0-9]*',msg),'source not ready')
+              h=int(msg.split()[1])
+              note('source handle')
+              def ready():
+                  guard()
+                  check(ocr.poll() is None and owner(h)==ocr.pid and title(h)=='R2034-'+mode,'source identity')
+                  if not u.IsWindowVisible(h) or not u.IsWindowEnabled(h):return False
+                  check(u.GetForegroundWindow() in (h,s.h),'unexpected foreground')
+                  if u.GetForegroundWindow()!=h:u.SetForegroundWindow(h)
+                  return u.GetForegroundWindow()==h
+              wait('confirmed source foreground',ready,6)
+              note('source foreground')
+              x,y,w,height=rect(h)
+              pointer(s,s.h,dest,(h,(x+w//2,y+height*2//3),ocr))
+              note('await receipt')
+              effect=watch.line(ocr,10)
+              note('receipt',effect=='EFFECT Copy')
+              check(effect in ('EFFECT Copy','EFFECT Other'),'missing source receipt')
+              return effect=='EFFECT Copy'
+
+          def verify_row(s,key):
+              # The queue identifies the job by its input, not by text elsewhere in the window.
+              def visible():
+                  s.find('Mod / Item',required=['Mod / Item','Output','Drag and drop enabled'])
+                  x,y=s.anchor
+                  words=[w for w in s.words if abs(w['y']+w['h']/2-y-24)<=11]
+                  if any(y+36<=w['y']+w['h']/2<=y+56 and w['x']>x-100 and norm(w['s']) for w in s.words):return False
+                  return any(norm(' '.join(t['s'] for t in words[i:i+n])) in (norm(key),norm(key+'yml'))
+                             for i in range(len(words)) for n in range(1,7))
+              wait('visible queue input',visible,8)
+
+          def verify_fallback(before):
+              # The visible row can predate Yes. Check the files before any subsequent save.
+              def committed():
+                  a=read(session)
+                  b=read(cfg/'resume_state.json')
+                  ws=read(cfg/'workspace_state.json')
+                  stamp=a.get('saved_at_ns')
+                  if not (type(stamp) is int and stamp>before['saved_at_ns']
+                          and type(b.get('saved_at_ns')) is int and b['saved_at_ns']==stamp
+                          and type(ws.get('saved_at_ns')) is int and ws['saved_at_ns']>before['saved_at_ns']):
+                      return False
+                  if any(x.get('active') is not False or x.get('restore_on_launch') is not False for x in (a,b)):
+                      return False
+                  pending=ws.get('pending_resume')
+                  if pending and (not isinstance(pending,dict) or pending.get('restore_on_launch')):
+                      return False
+                  def same(items):
+                      return len(items)==1 and all(items[0].get(k)==before['queue'][0][k]
+                                                   for k in ('input','target_lang','output','cache'))
+                  return (a['queue']==b['queue'] and same(a['queue']) and same(ws['normal_translation']['queue']))
+              wait('verify fallback saved and no repeat prompt',committed,5)
+
+          def resume_screen(s,route):
+              if route=='prompt':
+                  expect=['Unfinished work remains','Restore and resume']
+                  s.find('Yes',True,expect)
+                  s.shot('resume')
+                  before=read(session)
+                  s.button('Yes',True,expect)
+                  verify_fallback(before)
+              else:check(route=='automatic','unknown restore')
+              verify_row(s,'demo/localization')
+              queue(folder_input)
+              rows(1)
+              if route=='automatic':
+                  s.automatic=True
+                  s.shot('resume')
+
+          def add_sample(s):
+              # This is an additional check. It cannot substitute for either native drop.
+              check(not queue_data(True) and not queue_data(False),'not empty')
+              s.button('Add',required=['Mod / Item','Output','Drag and drop enabled'])
+              menu_text=bind(u,'GetMenuStringW',I,H,I,wt.LPWSTR,I,D)
+              message=bind(u,'SendMessageTimeoutW',wt.LPARAM,H,D,wt.WPARAM,wt.LPARAM,D,D,P(c.c_size_t))
+              def send(h,msg,arg=0):
+                  result=c.c_size_t()
+                  check(owner(h)==s.pid and message(h,msg,0,arg,2,1500,c.byref(result)),'control not responding')
+                  return result.value
+              def window_class(h):
+                  b=c.create_unicode_buffer(100)
+                  u.GetClassNameW(h,b,len(b))
+                  return b.value
+              def popup():
+                  win=u.FindWindowW('#32768',None)
+                  if not win or owner(win)!=s.pid or not u.IsWindowVisible(win):return None
+                  handle=send(win,0x1e1)
+                  label=c.create_unicode_buffer(100)
+                  if not handle:return None
+                  count=bind(u,'GetMenuItemCount',I,H)(handle)
+                  note('menu',count)
+                  check(count==2,'not the Add menu')
+                  # Tk owner-drawn entries can lack a string. Index 0 opens the YAML picker.
+                  if menu_text(handle,0,label,len(label),0x400):check(norm(label.value)=='addyamlfiles','wrong menu')
+                  return win,handle
+              win,menu=wait('own Add YAML files menu',popup,5)
+              x,y=s.anchor
+              left,top,w,h=rect(win)
+              check(left-10<=s.xy[0]+x<=left+w+10 and abs(top-s.xy[1]-y)<60,'unrelated menu')
+              r=wt.RECT()
+              check(bind(u,'GetMenuItemRect',I,H,H,I,P(wt.RECT))(None,menu,0,c.byref(r)),'menu rect')
+              def click(h,xy,front):
+                  guard()
+                  check(not held() and owner(h)==s.pid and u.GetForegroundWindow() in front,'unexpected foreground')
+                  check(u.SetCursorPos(*xy),'move')
+                  time.sleep(.15)
+                  guard()
+                  check(not held() and cursor()==xy and u.GetForegroundWindow() in front and owner(h)==s.pid and
+                        u.WindowFromPoint(wt.POINT(*xy))==h,'unexpected window')
+                  try:u.mouse_event(2,0,0,0,0);note('press',xy,xy);time.sleep(.07)
+                  finally:u.mouse_event(4,0,0,0,0)
+                  check(not held(),'button down')
+              click(win,((r.left+r.right)//2,(r.top+r.bottom)//2),(s.main,win))
+              class Info(c.Structure):
+                  _fields_=[('size',D),('flags',D),('active',H),('focus',H),('capture',H),('menu',H),('move',H),('caret',H),('rect',wt.RECT)]
+              gui=bind(u,'GetGUIThreadInfo',I,D,P(Info))
+              def picker():
+                  h=u.GetForegroundWindow()
+                  if not h or owner(h)!=s.pid or window_class(h)!='#32770' or title(h)!='Select YAML files to translate':return None
+                  info=Info();info.size=c.sizeof(info)
+                  if not gui(0,c.byref(info)) or info.active!=h:return None
+                  e=info.focus
+                  ok=u.GetDlgItem(h,1)
+                  focus=e and ok and u.GetAncestor(e,2)==h and window_class(e)=='Edit'
+                  note('picker focus',bool(focus))
+                  if focus and u.GetAncestor(ok,2)==h and window_class(ok)=='Button':
+                      return h,e,ok
+              h,e,ok=wait('own file picker',picker,10)
+              buf=c.create_unicode_buffer(str(source))
+              check(send(e,12,c.addressof(buf))==1,'picker entry')
+              value=c.create_unicode_buffer(512);length=c.c_size_t()
+              check(message(e,13,len(value),c.addressof(value),2,1500,c.byref(length)) and value.value==str(source),'wrong file')
+              check(picker()==(h,e,ok) and u.IsWindowEnabled(ok),'dialog changed')
+              x,y,w,height=rect(ok)
+              click(ok,(x+w//2,y+height//2),(h,))
+              wait('Add workspace',lambda:len(queue_data(True))==1)
+              queue(source,False)
+              verify_row(s,'sample_l_english')
+              s.queue_row()
+              s.button('Remove selected')
+              wait('removed Add',lambda:not queue_data(True) and not queue_data(False))
+              print('VERIFIED INPUT add')
+          '@ | Set-Content controls.py -Encoding UTF8
 
       - name: Prepare verification and local helper scripts
         shell: powershell
@@ -744,6 +984,21 @@ jobs:
                       if h and s.active(h) and norm(d['title'](h))==norm(label):
                           x,y,w,hgt=d['rect'](h);a,b,W,H=s.bounds
                           if a<=x<x+w<=a+W and b<=y<y+hgt<=b+H:return (x-a+w//2,y-b+hgt//2)
+                  if label=='Add' and not dialog:
+                      # Use the note beside the menu, never the intro, status or Add cache.
+                      notes=[a for a in words if norm(a['s'])=='selected' and any(
+                          norm(b['s'])=='files' and beside(a,b) and b['x']-a['x']<10*a['h'] for b in words)]
+                      hits=[w for w in words if norm(w['s'])=='add' and w['x']<s.bounds[2]*.22
+                            and any(0<a['x']-w['x']<12*w['h'] and
+                                    abs(center(a)[1]-center(w)[1])<=1.2*max(a['h'],w['h']) for a in notes)]
+                      try:d['note']('Add',words,notes,hits)
+                      except Exception:pass
+                      # Reject ambiguous candidates even if only one passes the tighter row test.
+                      if len(hits)!=1:return None
+                      w=hits[0]
+                      aligned=[a for a in notes if 0<a['x']-w['x']<12*w['h'] and
+                               abs(center(a)[1]-center(w)[1])<=.7*min(a['h'],w['h'])]
+                      return center(w) if len(aligned)==1 else None
                   if label=='Backups':
                       a,b=token('Diagnostics'),token('Settings')
                       if a and b and beside(a,b) and center(a)[1]<s.bounds[3]*.3:
@@ -777,14 +1032,6 @@ jobs:
                           if b and label=='Restore selected backup' and center(a)[1]<s.bounds[3]*.55 and center(a)[0]>s.bounds[2]*.55:return center(a)
                   return None
 
-              def origin(self,p,mode,s,d):
-                  u=d['u']
-                  require(p.poll() is None,'source ended')
-                  h=u.FindWindowW(None,'R2034-'+mode)
-                  if not h or d['owner'](h)!=p.pid or not u.IsWindowVisible(h) or not u.IsWindowEnabled(h):return None
-                  if d['title'](h)!='R2034-'+mode or u.GetForegroundWindow() not in (s.h,h):return None
-                  if u.GetForegroundWindow()!=h:u.SetForegroundWindow(h)
-                  return h
 
               def inspect_start(self,proc,d,n,is_running):
                   try:
@@ -810,10 +1057,11 @@ jobs:
                   # Only exact words in a previously identified control, using this OCR frame.
                   label={'start':'Mod','drop':'Remove','folder':'Start','stopped':'Start','resume':'Yes',
                          'estimate':'Start','restore':'Yes','restored':'Reload'}[key]
+                  if key=='resume' and getattr(s,'automatic',False):label='Mod'
                   require(s.active(s.h) and d['u'].GetForegroundWindow()==s.h and d['title'](s.h)==s.caption,'capture ownership')
                   x,y=s.anchor
                   words=[r for r in s.words if r['s']==label and abs(r['y']+r['h']/2-y)<=r['h']*.6 and r['x']<=x+5 and x-r['x']<=140]
-                  if not words and key=='start':
+                  if not words and label=='Mod':
                       words=[r for r in s.words if r['s'] in ('Mod/Item','Mod/','Mod / Item') and abs(r['y']+r['h']/2-y)<r['h'] and abs(r['x']-x)<140]
                   require(len(words)==1,'unknown crop')
                   w=words[0]
@@ -1045,6 +1293,12 @@ jobs:
           [Console]::WriteLine('READY')
           while($line=[Console]::ReadLine()){
             $a=$line.Split(' ')
+            if($a[0] -eq 'drag'){
+              if($line -notmatch '^drag (file|folder) [0-9]+ [0-9]+$'){throw 'source parameters'}
+              $ready=$false
+              & "$PSScriptRoot\drag.ps1" -Kind ([string]$a[1]) -Left ([int]$a[2]) -Top ([int]$a[3])
+              continue
+            }
             if($a[0] -in @('crop','row')){
               if(!$ready -or [Capture]::GetForegroundWindow() -ne $win){throw 'no current frame'}
               $ready=$false
@@ -1122,25 +1376,33 @@ jobs:
           $f.ClientSize=[Drawing.Size]::new(125,48)
           $f.BackColor=[Drawing.Color]::LightBlue
           $f.TopMost=$true
-          $f.Add_Shown({$f.BringToFront();$f.Activate()})
+          $f.Tag=@{sample=$src;cancelFile="$PSScriptRoot\cancel";effect='Other'}
+          $f.Add_Shown({
+            param($sender,$eventArgs)
+            $sender.BringToFront()
+            $sender.Activate()
+            [Console]::WriteLine("SOURCE "+$sender.Handle.ToInt64())
+          })
           $f.Add_MouseDown({
             param($sender,$e)
             if($e.Button -ne [Windows.Forms.MouseButtons]::Left){return}
             $data=[Windows.Forms.DataObject]::new()
-            $data.SetData([Windows.Forms.DataFormats]::FileDrop,[string[]]@($src))
+            $data.SetData([Windows.Forms.DataFormats]::FileDrop,[string[]]@($sender.Tag.sample))
             $effect=$sender.DoDragDrop($data,[Windows.Forms.DragDropEffects]::Copy)
-            [IO.File]::WriteAllText("$PSScriptRoot\$Kind.effect",$effect.ToString())
+            if($effect -eq [Windows.Forms.DragDropEffects]::Copy){$sender.Tag.effect='Copy'}
             $sender.Close()
           })
           $f.Add_QueryContinueDrag({
             param($sender,$e)
-            if($e.EscapePressed -or (Test-Path "$PSScriptRoot\cancel")){$e.Action=[Windows.Forms.DragAction]::Cancel}
+            if($e.EscapePressed -or (Test-Path -LiteralPath $sender.Tag.cancelFile)){$e.Action=[Windows.Forms.DragAction]::Cancel}
           })
           $timer=[Windows.Forms.Timer]::new()
           $timer.Interval=24000
           $timer.Add_Tick({$f.Close()})
           $timer.Start()
-          try{[Windows.Forms.Application]::Run($f)}finally{$timer.Dispose();$f.Dispose()}
+          $receipt=$f.Tag
+          try{[void]$f.ShowDialog()}finally{$timer.Dispose();$f.Dispose()}
+          [Console]::WriteLine("EFFECT "+$receipt.effect)
           '@ | Set-Content drag.ps1 -Encoding UTF8
           $ErrorActionPreference='Stop'
           $exe=(Resolve-Path .\ParadoxLocalizationTranslator.exe).Path
