@@ -7,9 +7,9 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '7bd56c28886969f5ce5dac7de879fe0de7cd9f62' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '833c811479f655c439b112498791d862a0dc1a32' && github.run_attempt == 1
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 14
     steps:
       - name: Require an interactive hosted Windows session or stop unverified
         shell: powershell
@@ -100,7 +100,7 @@ jobs:
 
           if __name__ == '__main__':
               fetch(os.environ, api, Path(r'C:\PLT-R2034'))
-          '@ | python.exe -I -
+          '@ | python.exe -I - 2>$null
           if($LASTEXITCODE -ne 0){throw 'Artifact verification failed'}
       - name: Prepare the isolated Windows inspection driver
         shell: powershell
@@ -115,8 +115,9 @@ jobs:
           from pathlib import Path
 
           here=Path.cwd()
+          deadline=time.monotonic()+480
           root=here/'trial'
-          cfg=root/'data'/'設定'
+          cfg=root/'data'/'\u8a2d\u5b9a'
           source=root/'sample_l_english.yml'
           folder_input=root/'demo'/'localization'
           session=cfg/'session.json'
@@ -292,7 +293,8 @@ jobs:
                   x,y,w,hgt=rect(h)
                   check(0<w<=4096 and 0<hgt<=2400,'window dimensions')
                   ocr.stdin.write(f'{h} {self.pid} {w} {hgt}\n');ocr.stdin.flush()
-                  words=json.loads(ocr.stdout.readline())
+                  words=json.loads(watch.line(ocr))
+                  self.words=words
                   check(self.active(h) and u.GetForegroundWindow()==h and rect(h)==(x,y,w,hgt),'window changed')
                   self.h=h;self.xy=(x,y);self.bounds=(x,y,w,hgt);self.caption=title(h)
                   self.text=' '.join(t['s'] for t in words)
@@ -303,14 +305,13 @@ jobs:
                       words=self.view(dialog)
                       if not words or not all(norm(s) in norm(self.text) for s in required):return None
                       return locate(words,label)
-                  try:return wait('control '+label,match,30)
-                  except TimeoutError:
-                      if self.h and self.active(self.h) and u.GetForegroundWindow()==self.h and title(self.h)==self.caption:self.shot('failure')
-                      raise
+                  self.anchor=wait('control '+label,match,30)
+                  return self.anchor
               def shot(self,key):
-                  check(self.active(self.h) and u.GetForegroundWindow()==self.h,'capture ownership')
-                  check(frame.stat().st_size>600 and frame.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'),'PNG')
-                  emit(key,frame)
+                  try:watch.crop(self,key,globals())
+                  except Exception:
+                      print('UNVERIFIED no recognized crop',key)
+                      raise
               def button(self,label,dialog=False,required=()):
                   a,b=self.find(label,dialog,required)
                   pointer(self,self.h,(self.xy[0]+a,self.xy[1]+b))
@@ -331,7 +332,9 @@ jobs:
                       src=wait('own drag source',ready,8)
                       x,y,w,h=rect(src)
                       pointer(self,self.h,dest,(src,(x+w//2,y+h*2//3),p))
-                      check(p.wait(timeout=8)==0 and (here/(mode+'.effect')).read_text()=='Copy','OLE copy')
+                      check(p.wait(timeout=8)==0,'source failed')
+                      effect=here/(mode+'.effect')
+                      return effect.is_file() and effect.read_text()=='Copy'
                   finally:
                       if p.poll() is None:p.terminate();p.wait(5)
               def close(self):
@@ -349,14 +352,7 @@ jobs:
           def stage(name):
               global last_stage
               last_stage=name
-              print('STAGE',name,flush=True)
-
-          def emit(key,p):
-              data=p.read_bytes()
-              print('PNG',key,hashlib.sha256(data).hexdigest())
-              encoded=base64.b64encode(data).decode()
-              for i in range(0,len(encoded),3000):
-                  print('IMAGE',key,i//3000,encoded[i:i+3000])
+              print('STAGE',name,'remaining',max(0,int(deadline-time.monotonic())),flush=True)
 
           def check(ok, msg):
               if not ok: raise RuntimeError(msg)
@@ -366,6 +362,7 @@ jobs:
               end = time.monotonic()+seconds
               while time.monotonic()<end:
                   check(not (root/'BLOCKED').exists(), 'unexpected stub request')
+                  check(time.monotonic()<deadline,'time budget')
                   result=test()
                   if result: return result
                   time.sleep(.18)
@@ -379,28 +376,14 @@ jobs:
               lines = (root/'rows.log').read_text().splitlines()
               expected = ['0|||Bank 1 1|||Bank 2','0|||Bank 3 1|||Bank 4'][:stage]
               check(lines==expected,'wrong rows or repeats')
-              print('Observed synthetic batches:', lines)
-
-          def queue(expected):
-              data = read(session)['queue']
-              check(len(data)==1 and Path(data[0]['input'])==expected and data[0]['target_lang']=='japanese','queue mismatch')
-              out = Path(data[0]['output']).resolve()
-              check(out.is_relative_to(root/'data'/'翻訳結果'), 'unsafe output')
-              return out/'japanese'/'sample_l_japanese.yml'
+              print('Verified batches',len(lines))
 
           def verify_output(payload):
+              check(payload.startswith(b'\xef\xbb\xbf'),'BOM missing')
               lines=payload.decode('utf-8-sig').splitlines()
               body=[s.strip() for s in lines[1:] if s.strip()]
               check(lines[0].strip()=='l_japanese:' and len(body)==4 and all(
-                    re.fullmatch(rf'item{i}:\s*0\s*"銀行{i}"',line) for i,line in enumerate(body,1)), 'wrong output')
-
-          def backups(output):
-              for m in (root/'data'/'バックアップ').rglob('manifest.json'):
-                  d=read(m)
-                  if d.get('kind')=='translation_file' and Path(d['files'][0]['original'])==output:
-                      data=(m.parent/'files'/output.name).read_bytes()
-                      check(hashlib.sha256(data).hexdigest()==d['digest'],'backup mismatch')
-                      yield data
+                    re.fullmatch(rf'item{i}:\s*0\s*"\u9280\u884c{i}"',line) for i,line in enumerate(body,1)), 'wrong output')
 
           from datetime import datetime
 
@@ -442,6 +425,8 @@ jobs:
           def finish_stub(mock):
               if root.exists(): (root/'STOP').touch()
               rc=mock.wait(timeout=15)
+              hello=root/'hello.log'
+              print('Hello checks',len(hello.read_bytes().splitlines()) if hello.exists() else 0)
               rows(2)
               check(rc==0,'mock exit')
 
@@ -459,28 +444,20 @@ jobs:
                   def is_running():
                       check(proc.poll() is None,'early exit')
                       return state.is_file() and read(state).get('active') is True
-                  try:wait('current active marker',is_running,100)
-                  except Exception:
-                      watch.startup_info(proc,globals())
-                      raise
+                  watch.inspect_start(proc,globals(),number,is_running)
                   marker=started(proc,before,previous)
+                  check(ocr is not None,'no OCR')
+                  if number==1:check(watch.line(ocr,45)=='READY','OCR unavailable')
                   s=Screen(proc,marker)
                   if number==1:
-                      s.find('Source localization',required=['Drag and drop enabled'])
+                      s.find('Source localization',required=['Drag and drop enabled','Mod / Item','Output'])
                       check(not session.exists() or read(session).get('queue')==[],'preexisting queue')
                       s.shot('start')
-                      s.queue_row('file')
-                      wait('file queue',session.is_file)
-                      queue(source)
-                      s.queue_row()
-                      s.find('Remove selected')
-                      s.shot('drop')
-                      s.button('Remove selected')
-                      wait('removed',lambda:not session.exists() or read(session).get('queue')==[])
+                      watch.file_result(s,globals())
                       demo=folder_input/'english'/source.name
                       demo.parent.mkdir(parents=True)
                       demo.write_bytes(source.read_bytes())
-                      s.queue_row('folder')
+                      check(s.queue_row('folder'),'folder copy')
                       wait('folder queue',lambda:session.is_file() and len(read(session).get('queue',[]))==1)
                       queue(folder_input)
                       s.queue_row()
@@ -501,9 +478,10 @@ jobs:
                       s.button('Yes',True,expect)
                       s.queue_row()
                       out=queue(folder_input)
-                      edited=('l_japanese:\n'+''.join(f' item{i}:0 "手直し{i}"\n' for i in range(1,5))).encode('utf-8-sig')
+                      edited=('l_japanese:\n'+''.join(f' item{i}:0 "\u624b\u76f4\u3057{i}"\n' for i in range(1,5))).encode('utf-8-sig')
                       out.parent.mkdir(parents=True,exist_ok=True)
                       with out.open('xb') as f:f.write(edited)
+                      initial=generations()
                       s.button('Start translation')
                       s.button('Translate differences only',True,required=['Translate everything from scratch'])
                       estimate=['test-model-01 will receive 2 rows in total','up to 2 per batch']
@@ -515,7 +493,8 @@ jobs:
                       rows(2)
                       translated=out.read_bytes()
                       verify_output(translated)
-                      check(edited in list(backups(out)),'manual edit backup')
+                      backup_check(out,edited,translated,initial)
+                      prior=generations()
                       s.button('Backups')
                       s.button('Reload backups')
                       s.button('File backup',required=['Restore selected backup'])
@@ -525,7 +504,8 @@ jobs:
                       s.shot('restore')
                       s.button('Yes',True,expect)
                       s.button('OK',True,['Restored','sample_l_japanese'])
-                      check(out.read_bytes()==edited and translated in list(backups(out)),'restore byte mismatch')
+                      check(out.read_bytes()==edited,'restore byte mismatch')
+                      backup_check(out,translated,edited,prior)
                       print('Restored and backed up:',hashlib.sha256(edited).hexdigest(),hashlib.sha256(translated).hexdigest())
                       rows(2)
                       s.find('Reload backups')
@@ -533,6 +513,7 @@ jobs:
                   stage('normal close '+str(number))
                   close_and_verify(proc,marker,s.close,number)
               finally:
+                  watch.report(number,'end')
                   if proc.poll() is None:
                       print('UNVERIFIED abnormal termination, private job will close')
 
@@ -550,6 +531,7 @@ jobs:
           def main():
               global env,ocr,watch
               import runpy
+              check(cfg.name==''.join(map(chr,(0x8a2d,0x5b9a))),'config name')
               check(os.name=='nt' and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('HOST_CLASS')=='github-hosted' and
                     here==Path(r'C:\PLT-R2034') and 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'host')
               setup()
@@ -560,15 +542,15 @@ jobs:
                   env[k]=str(here/k)
               env['PARADOX_TRANSLATOR_DATA_ROOT']=str(root/'data')
               stage('English OCR preflight')
-              ocr=helper('ocr.ps1',stdin=sp.PIPE,stdout=sp.PIPE,text=True,encoding='utf-8')
+              try:ocr=helper('ocr.ps1',stdin=sp.PIPE,stdout=sp.PIPE,text=True,encoding='utf-8')
+              except OSError:ocr=None
               try:
-                  check(ocr.stdout.readline().strip()=='READY','OCR unavailable')
                   stage('local Python stub')
                   mock=sp.Popen([sys.executable,'-I','stub.py',str(root)],env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
                   try:
                       wait('stub',(root/'port').is_file,10)
                       port=endpoint()
-                      print('Test endpoint: 127.0.0.1',port)
+                      print('Loopback endpoint checked')
                       env.update(HTTP_PROXY=f'http://127.0.0.1:{port}',HTTPS_PROXY=f'http://127.0.0.1:{port}',NO_PROXY='127.0.0.1,::1')
                       watch=runpy.run_path('watch.py')['Watch'](root,mock,port)
                       watch.alive()
@@ -585,24 +567,103 @@ jobs:
                       cleanup(finish_stub,mock)
                   print('Model list requests',len((root/'tags.log').read_text().splitlines()))
               finally:
-                  cleanup(close_ocr)
+                  if ocr is not None:cleanup(close_ocr)
               print('PASS automated gates only, check eight screenshots separately')
 
           if __name__=='__main__':
+              exec(compile((here/'checks.py').read_text(encoding='utf-8-sig'),'checks.py','exec'),globals())
               try:main()
               except Exception as exc:
                   print('UNVERIFIED / FAIL',last_stage,type(exc).__name__,getattr(exc,'winerror',None))
-                  if type(exc)==RuntimeError:print(str(exc)[:105])
                   sys.exit(1)
           '@ | Set-Content inspect_ui.py -Encoding UTF8
 
-      - name: Enforce effective outbound block and test Windows
+      - name: Prepare verification and local helper scripts
         shell: powershell
         env:
           HOST_CLASS: ${{ runner.environment }}
         run: |
           $ErrorActionPreference='Stop'
           Set-Location C:\PLT-R2034
+          @'
+          def queue_data(work):
+              p=cfg/'workspace_state.json' if work else session
+              if not p.exists():return []
+              d=read(p)
+              return (d['normal_translation'] if work else d)['queue']
+
+          def queue(expected,drag=True):
+              ident=expected.parent if expected.name=='localization' else expected
+              label=ident.name if expected.name=='localization' else expected.stem
+              sub=label+'_'+hashlib.sha256(str(ident.resolve()).encode()).hexdigest()[:10]+'_japanese'
+              target=root/'data'/'\u7ffb\u8a33\u7d50\u679c'/sub
+              for work in ((True,False) if drag else (True,)):
+                  items=queue_data(work)
+                  check(len(items)==1 and Path(items[0]['input'])==expected and items[0]['target_lang']=='japanese'
+                        and Path(items[0]['output'])==target and target.resolve()==target,'queue mismatch')
+              return target/'japanese'/'sample_l_japanese.yml'
+
+          def generations():
+              base=root/'data'/'\u30d0\u30c3\u30af\u30a2\u30c3\u30d7'/'files'
+              return set(base.iterdir()) if base.is_dir() else set()
+
+          def backup_check(out,old,new,prior):
+              # New immutable file backup, referenced exactly as _read_backup expects.
+              recent=generations()-prior
+              for f in recent:
+                  m=f/'manifest.json'
+                  if not m.is_file():continue
+                  d=read(m)
+                  if d.get('kind')!='translation_file':continue
+                  record,=d['files']
+                  if Path(record['original'])!=out:continue
+                  saved=f/'files'/out.name
+                  diff=f/'changes.txt'
+                  check(d['schema']==2 and
+                        all(p.resolve()==p and p.is_file() for p in (m,saved,diff)) and not (f/'changes.pending').exists()
+                        and record['backup']==str(saved.relative_to(f)) and d['created_at'] and 'mod' in d
+                        and saved.read_bytes()==old and d['digest']==hashlib.sha256(old).hexdigest()
+                        and d['after']==hashlib.sha256(new).hexdigest(),'backup invalid')
+                  import difflib
+                  a,b=[x.decode('utf-8-sig').splitlines(keepends=True) for x in (old,new)]
+                  lines=[];count=0
+                  for tag,i,j,k,l in difflib.SequenceMatcher(None,a,b).get_opcodes():
+                      if tag=='equal':continue
+                      count+=max(j-i,l-k)
+                      for sign,seq,start,end in [('-',a,i,j),('+',b,k,l)]:
+                          for idx in range(start,end):
+                              row=seq[idx].rstrip('\r\n')
+                              ending=seq[idx][len(row):].encode('unicode_escape').decode()
+                              lines.append(f'{sign} {idx+1}  {row}  [{ending}]')
+                  check(int(d['count'])==count and diff.read_text(encoding='utf8').splitlines()==['utf-8-sig \u2192 utf-8-sig',*lines],'change record mismatch')
+                  return
+              raise RuntimeError('missing new backup')
+
+          def emit(key,data):
+              # Only a new, bounded single-control bitmap. Drop all metadata.
+              import zlib,struct
+              sig=b'\x89PNG\r\n\x1a\n'
+              check(data[:8]==sig and len(data)<160000,'bitmap')
+              head=None;body=b'';i=8
+              while i<len(data):
+                  size=int.from_bytes(data[i:i+4],'big')
+                  tag=data[i+4:i+8];part=data[i+8:i+8+size];i+=12+size
+                  check(zlib.crc32(tag+part)==int.from_bytes(data[i-4:i],'big'),'bitmap CRC')
+                  if tag==b'IHDR':head=part
+                  if tag==b'IDAT':body+=part
+                  if tag==b'IEND':break
+              check(i==len(data) and tag==b'IEND' and len(head)==13,'bitmap end')
+              w,h,depth,kind,_,_,interlace=struct.unpack('>IIBBBBB',head)
+              check(0<w<=400 and 0<h<=65 and (depth,kind,interlace) in ((8,2,0),(8,6,0)),'crop bounds')
+              raw=zlib.decompress(body)
+              check(len(raw)==h*(1+w*(3 if kind==2 else 4)) and len(set(raw))>3,'blank crop')
+              def chunk(tag,part):
+                  return struct.pack('>I',len(part))+tag+part+struct.pack('>I',zlib.crc32(tag+part))
+              png=sig+chunk(b'IHDR',head)+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+              print('PNG',key,hashlib.sha256(png).hexdigest())
+              b=base64.b64encode(png).decode()
+              for i in range(0,len(b),3000):print('IMAGE',key,i//3000,b[i:i+3000])
+          '@ | Set-Content checks.py -Encoding UTF8
           @'
           from http.client import HTTPConnection,HTTPException
           import json,threading
@@ -616,6 +677,7 @@ jobs:
                   self.token=(root/'proof').read_text()
                   self.stop=threading.Event()
                   self.failed=threading.Event()
+                  self.incomplete=False
                   self.thread=threading.Thread(target=self.monitor,daemon=True)
               def alive(self):
                   require(not self.failed.is_set() and self.mock.poll() is None,'stub unavailable')
@@ -648,32 +710,121 @@ jobs:
               def before(self,port):
                   require(port==self.port,'stub port changed')
                   self.prior=self.tags()
+                  self.requests=self.count()
                   self.probe()
               def after(self):
                   self.alive()
                   require(self.tags()>self.prior,'no model list request from app')
-              def startup_info(self,proc,driver):
-                  # No raw titles, stack traces, paths or other applications' windows.
-                  import ctypes as c
-                  u=driver['u']
-                  tmp=driver['here']/'TEMP'
-                  print('Startup check: extraction',any(tmp.glob('_MEI*')),'data folders',len(list((self.root/'data').iterdir())))
-                  @c.WINFUNCTYPE(c.c_int,c.c_void_p,c.c_ssize_t)
-                  def inspect(h,param):
-                      if not u.IsWindowVisible(h):return 1
-                      pid=driver['owner'](h)
-                      if pid!=proc.pid and not driver['app_child'](proc,pid):return 1
-                      caption=driver['title'](h)
-                      kind=c.create_unicode_buffer(100)
-                      u.GetClassNameW(h,kind,len(kind))
-                      labels=['Unhandled exception in script','Fatal error','Error','Failed to execute','Python','Paradox Localization Translator']
-                      print('EXE owned window',pid,'dialog' if kind.value=='#32770' else 'other',next((s for s in labels if caption.startswith(s)),'unclassified'))
-                      return 1
-                  u.EnumWindows(inspect,0)
+              def inspect_start(self,proc,d,n,is_running):
+                  try:
+                      self.alive()
+                      d['wait']('current active marker',is_running,100)
+                  finally:self.report(n,'marker')
+
+              def line(self,p,seconds=10):
+                  import queue
+                  answers=queue.Queue()
+                  def recv():
+                      try:answers.put(p.stdout.readline())
+                      except Exception:answers.put('')
+                  threading.Thread(target=recv,daemon=True).start()
+                  try:value=answers.get(timeout=seconds)
+                  except queue.Empty:
+                      p.terminate()
+                      raise TimeoutError('OCR timeout')
+                  require(value.strip(),'OCR ended')
+                  return value.strip()
+
+              def crop(self,s,key,d):
+                  # Only exact words in a previously identified control, using this OCR frame.
+                  label={'start':'Source','drop':'Remove','folder':'Start','stopped':'Start','resume':'Yes',
+                         'estimate':'Start','restore':'Yes','restored':'Reload'}[key]
+                  require(s.active(s.h) and d['u'].GetForegroundWindow()==s.h and d['title'](s.h)==s.caption,'capture ownership')
+                  x,y=s.anchor
+                  words=[r for r in s.words if r['s']==label and abs(r['y']+r['h']/2-y)<=r['h']*.6 and r['x']<=x+5 and x-r['x']<=140]
+                  require(len(words)==1,'unknown crop')
+                  w=words[0]
+                  bounds=[int(w[k]) for k in ('x','y','w','h')]
+                  require(0<bounds[2]<=160 and 0<bounds[3]<=50,'word size')
+                  ocr=d['ocr']
+                  ocr.stdin.write('crop '+' '.join(map(str,bounds))+'\n');ocr.stdin.flush()
+                  b=d['base64'].b64decode(self.line(ocr),validate=True)
+                  require(s.active(s.h) and d['u'].GetForegroundWindow()==s.h and d['title'](s.h)==s.caption,'changed window')
+                  d['emit'](key,b)
+
+              def empty(self,s,d):
+                  d['guard']()
+                  self.alive()
+                  require(not d['held']() and not (self.root/'rows.log').exists(),'unsafe continuation')
+                  s.find('Source localization',required=['Drag and drop enabled','Mod / Item','Output'])
+                  require(not d['queue_data'](True) and not d['queue_data'](False),'saved item')
+                  # Compare the first row under the header with the initial blank row, locally only.
+                  x,y=s.anchor
+                  ocr=d['ocr']
+                  ocr.stdin.write('row '+str(y+24)+'\n');ocr.stdin.flush()
+                  value=self.line(ocr)
+                  require(len(value)==64 and all(c in '0123456789ABCDEF' for c in value),'row unreadable')
+                  return (s.bounds,s.anchor,value)
+
+              def file_result(self,s,d):
+                  blank=self.empty(s,d)
+                  copied=s.queue_row('file')
+                  if copied:
+                      try:
+                          d['wait']('file queue',lambda:len(d['queue_data'](False))==1)
+                      except TimeoutError:print('INCOMPLETE file save timeout')
+                      else:
+                          d['queue'](d['source'])
+                          s.queue_row()
+                          s.find('Remove selected')
+                          s.shot('drop')
+                          s.button('Remove selected')
+                          d['wait']('removed',lambda:not d['queue_data'](True) and not d['queue_data'](False))
+                          return
+                  else:print('INCOMPLETE file Copy missing')
+                  self.incomplete=True
+                  require(self.empty(s,d)==blank,'row changed')
+                  d['guard']()
+                  self.alive()
+                  require(not d['held']() and not (self.root/'rows.log').exists(),'unsafe continuation')
+                  print('UNVERIFIED file, independent folder check')
+
+              def count(self):
+                  p=self.root/'requests.log'
+                  return len(p.read_bytes().splitlines()) if p.exists() else 0
+              def report(self,n,when):
+                  data=self.root/'data'
+                  errors=[]
+                  def record(label,fn):
+                      try:print('STARTUP',n,when,label,fn())
+                      except Exception as e:
+                          errors.append(label)
+                          print('UNVERIFIED',label,type(e).__name__)
+                  def folders():
+                      known=['\u8a2d\u5b9a','\u30ed\u30b0','\u30ad\u30e3\u30c3\u30b7\u30e5','\u7ffb\u8a33\u7d50\u679c','\u4f5c\u696d\u30c7\u30fc\u30bf','\u30d0\u30c3\u30af\u30a2\u30c3\u30d7']
+                      names={p.name for p in data.iterdir() if p.is_dir()}
+                      garbled='\u8a2d\u5b9a'.encode().decode('cp1252') in names
+                      return ([k in names for k in known],garbled,len(names-set(known)))
+                  record('known directories, garbled config, unknown count',folders)
+                  marker=data/'\u8a2d\u5b9a'/'runtime_state.json'
+                  record('marker file',marker.is_file)
+                  record('active',lambda:json.loads(marker.read_text(encoding='utf-8-sig')).get('active') is True if marker.is_file() else 'missing')
+                  def err():
+                      logs=list((data/'\u30ed\u30b0'/'\u30a8\u30e9\u30fc').glob('errors_*.log'))
+                      return (len(logs),sum(p.read_bytes().count(b'runtime marker start') for p in logs))
+                  def marker_errors():
+                      files,count=err()
+                      if count:self.incomplete=True
+                      return files,count
+                  record('error logs and marker failures',marker_errors)
+                  record('app requests',lambda:self.count()-self.requests)
+                  record('app model lists',lambda:self.tags()-self.prior)
+                  if errors:self.incomplete=True
               def finish(self):
                   self.stop.set()
                   self.thread.join(5)
                   self.alive()
+                  require(not self.incomplete,'incomplete observations')
                   require(not self.thread.is_alive(),'probe timeout')
           '@ | Set-Content watch.py -Encoding UTF8
           @'
@@ -691,12 +842,38 @@ jobs:
           proof=os.urandom(16).hex()
           root=Path(sys.argv[1]).resolve()
           root.mkdir(exist_ok=False)
-          config=root/'data'/'設定'
+          config=root/'data'/'\u8a2d\u5b9a'
+          assert config.name==''.join(map(chr,(0x8a2d,0x5b9a)))
           config.mkdir(parents=True)
           (root/'sample_l_english.yml').write_text('l_english:\n'+''.join(f' item{i}:0 "Bank {i}"\n' for i in range(1,5)), encoding='utf-8-sig')
           model='test-model-01'
+          def unique(entries):
+           d=dict(entries)
+           if len(d)!=len(entries):raise ValueError
+           return d
+
+          def classify(path,b):
+           import hashlib
+           d=json.loads(b,object_pairs_hook=unique)
+           if path=='/api/show' and d=={'model':model}:return 'show',[]
+           if path!='/api/chat' or d.get('model')!=model or set(d)!={'model','messages','stream','think','options'}:raise ValueError
+           if d['stream'] is not False or d['think'] is not False:raise ValueError
+           sysmsg,user=d['messages']
+           if set(sysmsg)!={'role','content'} or sysmsg['role']!='system' or set(user)!={'role','content'} or user['role']!='user':raise ValueError
+           text=user['content']
+           if text=='0|||Hello':
+            if sysmsg['content']!='Translate each line. Reply only with N|||translation.' or d['options']!={'temperature':0,'num_ctx':8192,'num_predict':64}:raise ValueError
+            return 'hello',[text]
+           if hashlib.sha256(sysmsg['content'].encode()).hexdigest()!='c113848e88c03804acd7a0393817e2ece26d495024937f8ac05ffcc55840f611':raise ValueError
+           if d['options']!={'temperature':0.2,'num_ctx':8192} or text not in ('0|||Bank 1\n1|||Bank 2','0|||Bank 3\n1|||Bank 4'):raise ValueError
+           return 'bank',text.split('\n')
+
           class Handler(BaseHTTPRequestHandler):
            def log_message(self,*args): pass
+           def send_error(self,code,*args):
+            (root/'BLOCKED').touch()
+            super().send_error(code)
+
            def respond(self,d,probe=False):
             b=json.dumps(d).encode()
             self.send_response(200)
@@ -705,7 +882,13 @@ jobs:
             self.send_header('Content-Length',str(len(b)))
             self.end_headers()
             self.wfile.write(b)
+           def count(self):
+            with (root/'requests.log').open('ab') as f:f.write(b'1\n')
            def do_GET(self):
+            if self.headers.get('Transfer-Encoding') or self.headers.get('Content-Length','0')!='0':
+             (root/'BLOCKED').touch()
+             return self.send_error(400)
+            if self.headers.get('X-Check')!='1':self.count()
             if self.path=='/api/tags':
              if self.headers.get('X-Check')=='1':
               return self.respond({'models':[{'name':model}]},True)
@@ -715,19 +898,22 @@ jobs:
              (root/'BLOCKED').touch()
              self.send_error(404)
            def do_POST(self):
+            self.count()
             with lock:self.post()
            def post(self):
             try:
              size=int(self.headers.get('Content-Length',0))
              if not 0<size<128000: raise ValueError
-             d=json.loads(self.rfile.read(size))
-             if d.get('model')!=model: raise ValueError
-             if self.path=='/api/show': return self.respond({'capabilities':['completion']})
-             if self.path!='/api/chat': raise ValueError
-             rows=d['messages'][-1]['content'].splitlines()
-             if rows==['0|||Hello']: result='0|||こんにちは'
-             elif rows and all(re.fullmatch(r'[0-9]+\|\|\|Bank [1-4]',line) for line in rows):
-              result='\n'.join(line.replace('Bank ','銀行') for line in rows)
+             if self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length'))!=1:raise ValueError
+             body=self.rfile.read(size)
+             if len(body)!=size:raise ValueError
+             kind,rows=classify(self.path,body)
+             if kind=='show':return self.respond({'capabilities':['completion']})
+             if kind=='hello':
+              with (root/'hello.log').open('ab') as f:f.write(b'1\n')
+              result='0|||\u3053\u3093\u306b\u3061\u306f'
+             elif kind=='bank':
+              result='\n'.join(line.replace('Bank ','\u9280\u884c') for line in rows)
               with (root/'rows.log').open('a') as f:print(*rows,file=f,flush=True)
               if not (root/'first').exists():
                (root/'first').touch()
@@ -747,6 +933,13 @@ jobs:
            end=time.monotonic()+840
            while time.monotonic()<end and not (root/'STOP').exists():srv.handle_request()
           '@ | Set-Content stub.py -Encoding UTF8
+      - name: Enforce effective outbound block and test Windows
+        shell: powershell
+        env:
+          HOST_CLASS: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-Location C:\PLT-R2034
           @'
           Add-Type -AssemblyName System.Drawing
           Add-Type -TypeDefinition @"
@@ -779,6 +972,28 @@ jobs:
           [Console]::WriteLine('READY')
           while($line=[Console]::ReadLine()){
             $a=$line.Split(' ')
+            if($a[0] -in @('crop','row')){
+              if(!$ready -or [Capture]::GetForegroundWindow() -ne $win){throw 'no current frame'}
+              $ready=$false
+              $bmp=[Drawing.Bitmap]::new("$PSScriptRoot\frame.png")
+              $stream=[IO.MemoryStream]::new()
+              try{
+                if($a[0] -eq 'row'){
+                  $box=[Drawing.Rectangle]::new(0,([int]$a[1]-6),$bmp.Width,12)
+                }else{
+                  $box=[Drawing.Rectangle]::new([int]$a[1],[int]$a[2],[int]$a[3],[int]$a[4])
+                  if($box.Width -gt 160 -or $box.Height -gt 50){throw 'crop size'}
+                }
+                $clip=$bmp.Clone($box,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
+                try{$clip.Save($stream,[Drawing.Imaging.ImageFormat]::Png)}finally{$clip.Dispose()}
+                if($a[0] -eq 'row'){
+                  $hash=[Security.Cryptography.SHA256]::Create()
+                  try{[Console]::WriteLine([BitConverter]::ToString($hash.ComputeHash($stream.ToArray())).Replace('-',''))}finally{$hash.Dispose()}
+                }else{[Console]::WriteLine([Convert]::ToBase64String($stream.ToArray()))}
+              }finally{$bmp.Dispose();$stream.Dispose()}
+              continue
+            }
+            $ready=$false
             $win=[IntPtr]([long]$a[0])
             [uint32]$owner=0
             if([Capture]::GetForegroundWindow() -ne $win -or ![Capture]::GetWindowThreadProcessId($win,[ref]$owner) -or $owner -ne [int]$a[1]){throw 'ownership'}
@@ -805,6 +1020,7 @@ jobs:
                 }})
               }finally{$bmp.Dispose()}
             }finally{$stream.Dispose()}
+            $ready=$lines.Count -gt 0
             [Console]::WriteLine((ConvertTo-Json -InputObject $lines -Compress))
           }
           '@ | Set-Content ocr.ps1 -Encoding UTF8
@@ -899,7 +1115,8 @@ jobs:
             New-NetFirewallRule -Name $specific -DisplayName $specific -Direction Outbound -Action Block -Program $exe -RemoteAddress $remote -Enabled True -Profile $profile -Protocol Any | Out-Null
           }
           Assert-Policy
-          python.exe -I -u inspect_ui.py
-          if($LASTEXITCODE -ne 0){throw 'UNVERIFIED or failed. Review the last stage.'}
-          Assert-Policy
+          try{
+            python.exe -I -u inspect_ui.py 2>$null
+            if($LASTEXITCODE -ne 0){throw 'UNVERIFIED or failed. Review the last stage.'}
+          }finally{Assert-Policy}
           Write-Output 'AUTOMATED ONLY. Human screenshot review pending. Leave the block until VM disposal.'
