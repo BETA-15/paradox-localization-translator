@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '528de8f252374255c56ef52191b927641db31a50' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'af4bae9d6bfff39986208ebac13cdb36dd8d1781' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -234,6 +234,7 @@ jobs:
               check(not held(),'button busy')
               check(point(dest)==target and point(a)==origin,'point changed')
               check(all(point(p) in (target,origin) for p in path),'outside drag path')
+              audit.current=False
               check(u.SetCursorPos(*a),'move')
               time.sleep(.08)
               audit.step='after-move'
@@ -247,6 +248,7 @@ jobs:
               try:
                   u.mouse_event(2,0,0,0,0)
                   audit.step='release'
+                  audit.current=False
                   note('press',a,dest)
                   time.sleep(.16 if src else .06)
                   if src:check(u.GetForegroundWindow()==origin,'source activation')
@@ -257,7 +259,9 @@ jobs:
                       check(held() and cursor()==last and point(xy) in (origin,target),'drag interrupted')
                       check(u.SetCursorPos(*xy),'pointer move')
                       last=xy;time.sleep(.023)
-                  if src:time.sleep(.30)
+                  if src:
+                      time.sleep(.30)
+                      verify_child(app,app.pin,dest)
                   safe()
                   check(cursor()==dest and point(dest)==target and held(),'release target')
                   done=True
@@ -300,6 +304,7 @@ jobs:
                   self.kind=buf.value
                   if buf.value not in ('TkTopLevel','#32770'):return self.pending('class')
                   caption=title(h)
+                  if dialog and caption not in ('Normal translation \u2014 Method','Paradox Localization Translator'):return self.pending('caption-or-active')
                   if (caption!=main_title)!=dialog or not self.active(h):return self.pending('caption-or-active')
                   if not dialog:
                       if self.main is None:self.main=h
@@ -309,9 +314,13 @@ jobs:
                   x,y,w,hgt=bounds
                   check(0<w<=4096 and 0<hgt<=2400,'window dimensions')
                   if self.method:self.method.verify(h)
+                  if audit.accepted is not None:frame.unlink(missing_ok=True)
                   ocr.stdin.write(f'{h} {self.pid} {w} {hgt}\n');ocr.stdin.flush()
                   if not limit:audit.step='ocr'
-                  words=json.loads(watch.line(ocr,limit() if limit else 10))
+                  try:words=json.loads(watch.line(ocr,limit() if limit else 10))
+                  except Exception:
+                      if audit.accepted is not None:partial_frame(self,h,caption,bounds)
+                      raise
                   self.words=words
                   audit.step='after-confirm-ocr' if audit.step=='confirm-ocr' else 'after-ocr'
                   verify_window(self,h,caption,bounds,(h,))
@@ -320,38 +329,28 @@ jobs:
                   check(not any(t in norm(self.text) for t in ('usersrunner','usersadmin','runneradmin','githubtoken','password','smartscreen','kaspersky','securitywarning','accessdenied')),'unexpected window')
                   return words
               def find(self,label,dialog=False,required=()):
-                  def match():
-                      audit.lookup='ocr'
-                      words=self.view(dialog)
-                      if not words:return self.pending('empty') if words==[] else None
-                      for i,item in enumerate(required):
-                          if norm(item) not in norm(self.text):return self.pending('required-'+str(i))
-                      try:pos=None if label=='Add' and not dialog else locate(words,label)
-                      except RuntimeError:pos=None
-                      if not pos:
-                          audit.lookup='alternate'
-                          pos=watch.position(self,label,dialog,globals())
-                      return pos or self.pending('target')
-                  self.anchor=wait('control '+label,match,30)
+                  self.anchor=search(self,label,dialog,required)
                   return self.anchor
               def shot(self,key):
                   try:watch.crop(self,key,globals())
                   except Exception:
                       print('UNVERIFIED no recognized crop',key)
-                      watch.incomplete=True
+                      unverified(self,'crop '+key)
               def button(self,label,dialog=False,required=()):
                   press_control(self,label,dialog,required)
               def queue_row(self,mode=None):
                   a,b=self.find('Mod / Item',required=['Mod / Item','Output','Drag and drop enabled'])
                   dest=(self.xy[0]+a,self.xy[1]+b+24)
+                  evidence(self,"queue "+(mode or "select"))
                   if not mode:
-                      pointer(self,self.h,dest)
+                      pointer(self,self.h,dest,confirm=lambda:verify_child(self,self.pin,dest))
                       time.sleep(.3)
                       return
                   left=max(self.bounds[0]+5,dest[0]-185);top=max(self.bounds[1]+5,dest[1]-140)
                   return drag_source(self,mode,left,top,dest)
               def close(self):
-                  check(self.main and self.active(self.main) and u.GetForegroundWindow()==self.main and title(self.main)==main_title,'close target')
+                  guard()
+                  check(not held() and self.main and self.active(self.main) and u.GetForegroundWindow()==self.main and title(self.main)==main_title,'close target')
                   check(u.PostMessageW(self.main,16,0,0),'normal close')
 
           def endpoint():
@@ -366,6 +365,7 @@ jobs:
               global last_stage
               audit.reset()
               last_stage=name
+              audit.current=False
               print('STAGE',name,'remaining',max(0,int(deadline-time.monotonic())),flush=True)
 
           def check(ok, msg):
@@ -468,6 +468,7 @@ jobs:
                   check(ocr is not None,'no OCR')
                   if number!=2:check(watch.line(ocr,45)=='READY','OCR unavailable')
                   s=Screen(proc,marker)
+                  audit.screen=s
                   if number!=2:
                       s.find('Mod / Item',required=['Drag and drop enabled','Mod / Item','Output'])
                       check(not session.exists() or read(session).get('queue')==[],'preexisting queue')
@@ -488,7 +489,7 @@ jobs:
                       s.shot('folder')
                       check(not (root/'rows.log').exists(),'premature submission')
                       s.button('Start translation')
-                      s.button('Translate everything from scratch',True,required=['Translate differences only'])
+                      s.button('Translate everything from scratch',True)
                       wait('first two rows',(root/'first').is_file)
                       s.button('Save and stop')
                       s.find('Start translation',required=['Stopped (cache saved)'])
@@ -503,7 +504,7 @@ jobs:
                       with out.open('xb') as f:f.write(edited)
                       initial=generations()
                       s.button('Start translation')
-                      s.button('Translate differences only',True,required=['Translate everything from scratch'])
+                      s.button('Translate differences only',True)
                       estimate=['test-model-01 will receive 2 rows in total','up to 2 per batch']
                       s.find('Start translation',True,estimate)
                       rows(1)
@@ -513,11 +514,12 @@ jobs:
                       rows(2)
                       translated=out.read_bytes()
                       verify_output(translated)
-                      backup_check(out,edited,translated,initial)
+                      check(not initial,'prior backup')
+                      s.restore=backup_check(out,edited,translated,initial)
                       prior=generations()
                       s.button('Backups')
                       s.button('Reload backups')
-                      s.button('File backup',required=['Restore selected backup'])
+                      s.button('File backup')
                       s.button('Restore selected backup')
                       expect=['Restore this file after backing up','sample_l_japanese']
                       s.find('Yes',True,expect)
@@ -534,6 +536,7 @@ jobs:
                   close_and_verify(proc,marker,s.close,number)
               except Exception:
                   note('stop')
+                  stopped()
                   raise
               finally:
                   watch.report(number,'end')
@@ -585,7 +588,7 @@ jobs:
                               rows(number)
                               watch.after()
                       finally:
-                          cleanup(watch.finish)
+                          finish_watch()
                   finally:
                       cleanup(finish_stub,mock)
                   print('Model list requests',len((root/'tags.log').read_text().splitlines()))
@@ -594,13 +597,380 @@ jobs:
               print('PASS automated case',mode)
 
           if __name__=='__main__':
-              for name in ('checks.py','controls.py'):exec(compile((here/name).read_text(encoding='utf-8-sig'),name,'exec'),globals())
+              for name in ('checks.py','controls.py','layout.py'):exec(compile((here/name).read_text(encoding='utf-8-sig'),name,'exec'),globals())
               try:main()
               except Exception as exc:
                   note('stop')
+                  stopped()
                   print('UNVERIFIED / FAIL',last_stage,type(exc).__name__,getattr(exc,'winerror',None))
                   sys.exit(1)
           '@ | Set-Content inspect_ui.py -Encoding UTF8
+
+      - name: Prepare read-only window layout checks
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-Location C:\PLT-R2034
+          @'
+          # 5dcf049: use parentage and geometry. No enumeration order or desktop coordinates.
+          def children_of(s):
+              ids=[]
+              @c.WINFUNCTYPE(I,H,wt.LPARAM)
+              def visit(h,_):
+                  ids.append(h)
+                  return 1
+              bind(u,'EnumChildWindows',I,H,type(visit),wt.LPARAM)(s.h,visit,0)
+              nodes={}
+              for h in ids:
+                  if u.GetAncestor(h,2)!=s.h or owner(h)!=s.pid:continue
+                  b=c.create_unicode_buffer(128)
+                  u.GetClassNameW(h,b,len(b))
+                  nodes[h]=(u.GetAncestor(h,1),b.value,rect(h),bool(u.IsWindowVisible(h)),bool(u.IsWindowEnabled(h)))
+              return nodes
+
+          def single(seq):
+              options=list(seq)
+              check(len(options)<=1,'ambiguous target')
+              return options[0] if options else None
+
+          def middle(box):
+              x,y,w,h=box
+              return x+w//2,y+h//2
+
+          def inside(box,pt):
+              x,y,w,h=box
+              return x<=pt[0]<x+w and y<=pt[1]<y+h
+
+          class Layout:
+              def __init__(self,s,nodes):
+                  self.s,self.nodes=s,nodes
+                  self.groups={}
+                  for h,(parent,_,(_,_,w,hgt),visible,enabled) in nodes.items():
+                      if visible and w>0 and hgt>0:self.groups.setdefault(parent,[]).append(h)
+                  for items in self.groups.values():
+                      items.sort(key=lambda h:(self.y(h),self.x(h)))
+
+              def box(self,h):return self.nodes[h][2]
+              def parent(self,h):return self.nodes[h][0] if h in self.nodes else None
+              def x(self,h):return self.box(h)[0]
+              def y(self,h):return self.box(h)[1]
+              def bottom(self,h):return self.y(h)+self.box(h)[3]
+              def right(self,h):return self.x(h)+self.box(h)[2]
+              def kids(self,h):return self.groups.get(h,[])
+              def absolute(self,pt):return tuple(a+b for a,b in zip(self.s.xy,pt))
+              def word(self,name):
+                  pt=locate(self.s.words,name)
+                  return self.absolute(pt) if pt else None
+              def hits(self,pt):return u.WindowFromPoint(wt.POINT(*pt))
+              def row(self,parent,n,wrap=False):
+                  items=self.kids(parent)
+                  if len(items)!=n or any(self.kids(h) for h in items):return
+                  for a,b in zip(items,items[1:]):
+                      if wrap and self.bottom(a)<=self.y(b):continue
+                      if self.right(a)>self.x(b) or self.y(a)!=self.y(b) or self.bottom(a)!=self.bottom(b):return
+                  return tuple(items)
+
+              def action(self,label):
+                  # main.py 3050-3124: two 7-control FlowRows and a table in qbox.
+                  # FlowRow wraps in insertion order. The four actions are below qbox.
+                  tree=getattr(self.s,'tree',None)
+                  if tree not in self.nodes:return
+                  table=self.parent(tree)
+                  queue=self.parent(table)
+                  right=self.parent(queue)
+                  if len(self.kids(table))!=3 or tree not in self.kids(table):return
+                  bars=[h for h in self.kids(queue) if self.row(h,7,True) and self.bottom(h)<=self.y(table)]
+                  if len(bars)!=2 or self.bottom(bars[0])>self.y(bars[1]):return
+                  if label=='Remove selected':return self.kids(bars[0])[1]
+                  bank=single(self.row(h,4,True) for h in self.kids(right)
+                              if self.y(h)>=self.bottom(queue) and self.row(h,4,True))
+                  if not bank:return
+                  # The same four HWNDs must survive the mode dialog. Never infer from 'Save'.
+                  if label=='Save and stop':
+                      check(getattr(self.s,'started_bank',None)==bank,'child changed')
+                  self.bank=bank
+                  for i,name in enumerate(('Start translation','Pause','Save and stop','Open output')):
+                      other=[r for r in self.s.words if any(inside(self.box(h),self.absolute(
+                             (r['x']+r['w']/2,r['y']+r['h']/2))) for h in bank if h!=bank[i])]
+                      check(not locate(other,name),'label changed')
+                  return bank[2 if label=='Save and stop' else 0]
+
+              def add(self):
+                  # main.py 3023-3042: pickbar (menu, wrapped guide), then outbar.
+                  tree=getattr(self.s,'tree',None)
+                  if tree not in self.nodes:return
+                  def choices():
+                      for src,items in self.groups.items():
+                          if len(items)!=8 or self.right(src)>self.x(tree):continue
+                          pick,out=items[2],items[7]
+                          if len(self.kids(pick))!=2 or len(self.kids(out))!=2:continue
+                          a,b=sorted(self.kids(pick),key=self.x)
+                          if self.right(a)+8==self.x(b) and self.bottom(pick)<self.y(out) and not self.kids(a):
+                              yield a
+                  return single(choices())
+
+              def backup(self):
+                  # main.py 5574-5647. The two-control strip is ABOVE the three-control
+                  # view/delete strip. Never choose either button of the second strip.
+                  def choices():
+                      for right,items in self.groups.items():
+                          if len(items)!=4:continue
+                          action,files,table,detail=items
+                          if [len(self.kids(p)) for p in items]!=[2,3,3,1]:continue
+                          if not self.bottom(action)<=self.y(files)<self.bottom(files)<=self.y(table):continue
+                          label,restore=sorted(self.kids(action),key=self.x)
+                          if self.right(label)+8!=self.x(restore) or self.kids(restore):continue
+                          panes=self.kids(self.parent(right))
+                          if len(panes)!=2:continue
+                          left=min(panes,key=self.x)
+                          if self.right(left)>self.x(right) or len(self.kids(left))!=7:continue
+                          listing,reload=self.kids(left)[-2:]
+                          if len(self.kids(listing))!=3 or self.kids(reload) or self.bottom(listing)>self.y(reload):continue
+                          tree=max(self.kids(table),key=lambda h:self.box(h)[2]*self.box(h)[3])
+                          yield reload,tree,restore
+                  return single(choices())
+
+              def words_in(self,h):
+                  return [r for r in self.s.words if inside(self.box(h),self.absolute(
+                          (r['x']+r['w']/2,r['y']+r['h']/2)))]
+
+              def display(self,h,expected):
+                  if ' '.join(w['s'] for w in self.words_in(h)).split()!=expected.split():
+                      self.missing.append(expected)
+
+              def stopped_status(self):
+                  actions=self.parent(self.bank[0])
+                  items=self.kids(self.parent(actions))
+                  tail=items[items.index(actions)+1:]
+                  if len(tail)!=3:return False
+                  status,bar,log=tail
+                  if self.kids(status) or self.kids(bar) or not self.kids(log):return False
+                  if not self.bottom(actions)<=self.y(status)<self.bottom(status)<=self.y(bar)<self.bottom(bar)<=self.y(log):return False
+                  text=' '.join(w['s'] for w in self.words_in(status))
+                  return re.fullmatch(r'Stopped\s*\(\s*cache\s+saved\s*\)',text.strip()) is not None
+
+              def choose(self,label,dialog):
+                  self.missing=[]
+                  s=self.s
+                  pt=None
+                  if dialog:
+                      if label in ('Yes','OK'):
+                          if s.kind!='#32770' or s.caption!='Paradox Localization Translator':return
+                          target=u.GetDlgItem(s.h,6 if label=='Yes' else 1)
+                          if target not in self.nodes or self.nodes[target][1]!='Button':return
+                          text=norm(title(target))
+                          if text:check(text==norm(label),'label changed')
+                      else:
+                          if s.kind!='TkTopLevel':return
+                          if s.method:
+                              s.method.verify(s.h)
+                              count,index=3,int(s.method.name=='full')
+                          else:
+                              if label!='Start translation' or s.caption!='Paradox Localization Translator':return
+                              if not s.main or bind(u,'GetWindow',H,H,D)(s.h,4)!=s.main:return
+                              count,index=2,0
+                          row=single(self.row(p,count) for p in self.groups if self.row(p,count))
+                          if not row:return
+                          target=row[index]
+                          if s.method:
+                              for i,text in enumerate(('Translate differences only','Translate everything from scratch')):
+                                  if i!=index:self.display(row[i],text)
+                  elif label in ('Start translation','Save and stop','Remove selected'):
+                      target=self.action(label)
+                  elif label=='Add':target=self.add()
+                  elif label in ('Reload backups','File backup','Restore selected backup'):
+                      group=self.backup()
+                      if not group:return
+                      reload,tree,restore=group
+                      if label=='File backup':
+                          rows=self.words_in(tree)
+                          span=locate(rows,s.restore[0].name,True)
+                          kind=locate(rows,'File backup')
+                          if not span or not kind:return
+                          if ''.join(''.join(w['s'] for w in span).split())!=s.restore[0].name:return
+                          file=locate(rows,s.restore[0].name)
+                          if abs(file[1]-kind[1])>10 or file[0]<=kind[0]:return
+                          self.display(restore,'Restore selected backup')
+                          pt=self.absolute(file)
+                          target=tree
+                      else:target=reload if label=='Reload backups' else restore
+                  elif label in ('Backups','Mod / Item'):
+                      # Notebook tabs and Treeview headings are painted, not separate HWNDs.
+                      xy=locate(s.words,label) or watch.position(s,label,False,globals())
+                      if not xy:return
+                      pt=self.absolute(xy)
+                      if label=='Backups' and not locate(s.words,label):self.missing.append(label)
+                      target=self.hits(pt)
+                      if label=='Backups':
+                          tree=getattr(s,'tree',None)
+                          below={}
+                          while tree in self.nodes and self.parent(tree) not in below:
+                              below[self.parent(tree)]=tree
+                              tree=self.parent(tree)
+                          if target not in below or pt[1]>=self.y(below[target]):return
+                          if pt[1]>s.xy[1]+s.bounds[3]*.35:return
+                      else:
+                          if target not in self.nodes or len(self.kids(self.parent(target)))!=3:return
+                          if not inside(self.box(target),(pt[0],pt[1]+24)):return
+                          if getattr(s,'tree',None):check(target==s.tree,'child changed')
+                          s.tree=target
+                  else:raise RuntimeError('unknown control')
+                  if not target or target not in self.nodes:return
+                  parent,cls,box,vis,enabled=self.nodes[target]
+                  if not vis or not enabled:return
+                  if pt is None:
+                      if self.kids(target) or bind(u,'GetWindow',H,H,D)(target,5):return
+                      pt=middle(box)
+                      words=[r for r in s.words if inside(box,self.absolute((r['x']+r['w']/2,r['y']+r['h']/2)))]
+                      # A recognized different command is a veto. Missing glyphs do not identify a button.
+                      text=norm(' '.join(r['s'] for r in words))
+                      commands=('Add','Select','Open','Save settings','Pause','Save and stop','Open output','Start translation',
+                                'Remove selected','Clear all','Change output','Reload backups','Restore selected backup',
+                                'Delete backup','View changes','Yes','No','OK','Cancel',
+                                'Translate everything from scratch','Translate differences only')
+                      check(not any(text==norm(cmd) and cmd!=label for cmd in commands),'label changed')
+                      self.display(target,label)
+                      audit.lookup='child+ocr' if text==norm(label) else 'child'
+                  if not inside(box,pt) or not inside(s.bounds,pt):return
+                  if self.hits(pt)!=target:return
+                  return (target,parent,box,pt)
+
+          def verify_child(s,pin,pt=None):
+              child,parent,box,center=pin
+              xy=pt or center
+              check(u.GetAncestor(child,2)==s.h and u.GetAncestor(child,1)==parent and owner(child)==s.pid,'child changed')
+              check(u.IsWindowVisible(child),'child hidden')
+              check(u.IsWindowEnabled(child),'child disabled')
+              check(rect(child)==box,'child bounds')
+              check(inside(box,xy) and u.WindowFromPoint(wt.POINT(*xy))==child,'child changed')
+
+          def resolve(s,label,dialog,required):
+              nodes=children_of(s)
+              remember(s,nodes)
+              audit.lookup='layout'
+              for i,item in enumerate(required):
+                  if item=='Completed: 1/1 items':
+                      if len(re.findall(r'\bCompleted\s*:',s.text))!=1 or not re.search(r'\bCompleted\s*:\s*1\s*/\s*1\s+items\b',s.text):return s.pending('completed')
+                  elif item=='Unresolved: 0':
+                      if len(re.findall(r'\bUnresolved\s*:',s.text))!=1 or not re.search(r'\bUnresolved\s*:\s*0\s+items\b',s.text):return s.pending('unresolved')
+                  elif norm(item) not in norm(s.text):return s.pending('required-'+str(i))
+              layout=Layout(s,nodes)
+              pin=layout.choose(label,dialog)
+              if pin:
+                  if 'Stopped (cache saved)' in required and not layout.stopped_status():return s.pending('progress')
+                  if label in ('File backup','Restore selected backup') or (label=='Yes' and hasattr(s,'restore')):
+                      restore_target(s,label,nodes)
+                  if layout.missing:unverified(s,'display '+' / '.join(layout.missing))
+                  s.bank=getattr(layout,'bank',None)
+                  return pin
+
+          def search(s,label,dialog,required):
+              def match():
+                  audit.current=False
+                  if s.view(dialog) is None:return
+                  return resolve(s,label,dialog,required) or s.pending('layout')
+              s.search_end=time.monotonic()+30
+              s.pin=wait('control '+label,match,30)
+              check(time.monotonic()<min(deadline,s.search_end),'time budget')
+              x,y=s.pin[-1]
+              return x-s.xy[0],y-s.xy[1]
+
+          def press_pin(s,label,dialog,required,stop=None):
+              pin,bank=s.pin,s.bank
+              if getattr(s,'logged',None) is not s.evidence:evidence(s,'before '+label)
+              dest=pin[-1]
+              h,caption,bounds=s.h,s.caption,s.bounds
+              def confirm():
+                  verify_child(s,pin)
+                  audit.step='confirm-ocr'
+                  audit.current=False
+                  s.scan(h,caption,bounds,stop.left if stop else None)
+                  again=resolve(s,label,dialog,required)
+                  check(again==pin and s.bank==bank,'child changed')
+                  if label in ('File backup','Restore selected backup') or (label=='Yes' and hasattr(s,'restore')):
+                      restore_target(s,label,children_of(s))
+                  audit.step='before-press'
+                  guard()
+                  check(not held() and cursor()==dest,'cursor changed')
+                  if s.method:s.method.verify(h)
+                  verify_window(s,h,caption,bounds,(h,))
+                  verify_child(s,pin)
+                  if stop:stop.left()
+                  else:check(time.monotonic()<min(deadline,s.search_end),'time budget')
+              verify_child(s,pin)
+              pointer(s,h,dest,confirm=confirm)
+              audit.current=False
+              if label=='Start translation' and not dialog:s.started_bank=s.bank
+
+          def remember(s,nodes,missing=None):
+              # Only the verified app window, never the desktop. Same PrintWindow frame as OCR.
+              if s.caption not in (main_title,'Normal translation \u2014 Method','Paradox Localization Translator'):return
+              if s.caption==main_title and s.h!=s.main:return
+              verify_window(s,s.h,s.caption,s.bounds,(s.h,))
+              image=frame.read_bytes()
+              check(image.startswith(b'\x89PNG\r\n\x1a\n') and
+                    int.from_bytes(image[16:20],'big')==s.bounds[2] and
+                    int.from_bytes(image[20:24],'big')==s.bounds[3],'frame mismatch')
+              # Child IDs are local to this snapshot, including invisible children.
+              index={h:i for i,h in enumerate(nodes,1)}
+              listing=[(index[h],index.get(parent,0),cls,box,visible,enabled)
+                       for h,(parent,cls,box,visible,enabled) in nodes.items()]
+              audit.current=True
+              audit.last=s
+              s.evidence=(image,dict(stage=last_stage,step=audit.step,bounds=s.bounds,words=None if missing else s.words,
+                                    missing=missing,columns=['id','parent','class','screen_xywh','visible','enabled'],children=listing))
+
+          def partial_frame(s,h,caption,bounds):
+              # Only the fresh, previously cleared SaveStop frame, never a prior dialog.
+              try:
+                  guard()
+                  if h!=s.main or caption!=main_title or kind(h)!='TkTopLevel':return
+                  verify_window(s,h,caption,bounds,(h,))
+                  s.h,s.caption,s.bounds=h,caption,bounds
+                  remember(s,children_of(s),'OCR failed')
+              except Exception:pass
+
+          def unverified(s,reason):
+              watch.incomplete=True
+              print('UNVERIFIED',last_stage,reason)
+              evidence(s,reason)
+
+          def finish_watch():
+              try:cleanup(watch.finish)
+              except Exception:
+                  stopped('watch.finish')
+                  raise
+
+          def stopped(reason='stop'):
+              if getattr(audit,'recorded',False):return
+              audit.recorded=True
+              evidence(getattr(audit,'screen',None),reason,True)
+
+          def evidence(s,reason='stop',failure=False):
+              try:
+                  current=bool(s and getattr(audit,'current',False) and getattr(s,'evidence',None))
+                  if not getattr(s,'evidence',None):s=getattr(audit,'last',None)
+                  if failure and reason=='watch.finish':current=False
+                  code=stop_code(sys.exc_info()[1]) if failure or reason=='stop' else None
+                  if not getattr(s,'evidence',None):
+                      print('DIAG unavailable',last_stage,reason,code,'no verified app frame',flush=True)
+                      return
+                  image,meta=s.evidence
+                  audit.serial=getattr(audit,'serial',0)+1
+                  key=mode if audit.serial==1 else mode+'-'+str(audit.serial)
+                  meta=dict(meta,at=last_stage,reason=reason,error=code,at_step=audit.step,
+                            frame='current' if current else 'previous',
+                            gap=None if current else (code or 'no verified frame at this step'),
+                            input=getattr(s,'input_record',None))
+                  print('FRAME',key,last_stage,reason,meta['frame'],meta['stage'],meta['missing'],code)
+                  for part,data in [('json',json.dumps(meta,ensure_ascii=True,separators=(',',':')).encode()),('png',image)]:
+                      value=base64.b64encode(data).decode()
+                      print('DIAG',key,part,len(data),hashlib.sha256(data).hexdigest())
+                      for i in range(0,len(value),3000):print('DATA',key,part,i//3000,value[i:i+3000])
+                  print('DIAG END',key,flush=True)
+                  s.logged=s.evidence
+              except Exception as exc:print('DIAG unavailable',last_stage,reason,type(exc).__name__,flush=True)
+          '@ | Set-Content layout.py -Encoding UTF8
 
       - name: Prepare queue controls
         shell: powershell
@@ -755,7 +1125,8 @@ jobs:
                       guard()
                       check(not held(),'button busy')
                       check(u.GetForegroundWindow()==h,'method lost foreground')
-                      self.asked=watch.incomplete=True
+                      self.asked=True
+                      unverified(self.s,'method foreground request')
                       self.action='requested' if u.SetForegroundWindow(win) else 'refused'
                       self.inspect(u.GetForegroundWindow())
                       self.log('request')
@@ -775,8 +1146,8 @@ jobs:
                   if label=='Save and stop':
                       SaveStop(s).press()
                   else:
-                      a,b=s.find(label,dialog,required)
-                      pointer(s,s.h,(s.xy[0]+a,s.xy[1]+b))
+                      s.find(label,dialog,required)
+                      press_pin(s,label,dialog,required)
                   if m:m.log('result')
                   time.sleep(.35)
               except Exception:
@@ -885,33 +1256,6 @@ jobs:
                   s.automatic=True
                   s.shot('resume')
 
-          def add_position(s,notes,hits):
-              # OCR boxes are window-relative. Match the actual menu button and guide siblings.
-              if len(hits)!=1 or len(notes)!=1:return None
-              w,a=hits[0],notes[0]
-              X,Y,W,H=s.bounds
-              def box(t):
-                  x,y=int(t['x']+t['w']/2),int(t['y']+t['h']/2)
-                  h=u.WindowFromPoint(wt.POINT(X+x,Y+y))
-                  if not h or h==s.h or u.GetAncestor(h,2)!=s.h or owner(h)!=s.pid or not u.IsWindowVisible(h):return
-                  l,b,width,height=rect(h)
-                  l-=X;b-=Y
-                  if not (0<=l<=t['x'] and t['x']+t['w']<=l+width<=W and
-                          0<=b<=t['y'] and t['y']+t['h']<=b+height<=H):return
-                  return h,l,b,width,height,x,y
-              btn,guide=box(w),box(a)
-              if not btn or not guide:return None
-              h,l,t,bw,bh,x,y=btn
-              g,r,v,gw,gh,_,_=guide
-              note('Add bounds',(l,t,bw,bh),(r,v,gw,gh))
-              parent=u.GetAncestor(h,1)
-              if not parent or g==h or parent!=u.GetAncestor(g,1) or not u.IsWindowEnabled(h):return None
-              if not (w['w']<bw<W*.22 and w['h']<bh<=6*w['h'] and 0<=r-l-bw<=4*w['h']):return None
-              # Center of the entire wrapped guide, not just the first OCR line.
-              if abs((t+bh/2)-(v+gh/2))>max(3,min(bh,gh)*.25) or abs(y-(t+bh/2))>bh*.3:return None
-              if u.GetForegroundWindow()!=s.h or rect(s.h)!=s.bounds:return None
-              return x,y
-
           def add_sample(s):
               # Required in its own fresh process; never substitutes for a drop.
               check(not queue_data(True) and not queue_data(False),'not empty')
@@ -933,18 +1277,20 @@ jobs:
                   label=c.create_unicode_buffer(100)
                   if not handle:return None
                   count=bind(u,'GetMenuItemCount',I,H)(handle)
-                  note('menu',count)
+                  input_record(s,win,'menu',count=count)
                   check(count==2,'not the Add menu')
                   # Tk owner-drawn entries can lack a string. Index 0 opens the YAML picker.
                   if menu_text(handle,0,label,len(label),0x400):check(norm(label.value)=='addyamlfiles','wrong menu')
                   return win,handle
+              s.input_end=time.monotonic()+5
               win,menu=wait('own Add YAML files menu',popup,5)
               x,y=s.anchor
               left,top,w,h=rect(win)
               check(left-10<=s.xy[0]+x<=left+w+10 and abs(top-s.xy[1]-y)<60,'unrelated menu')
               r=wt.RECT()
               check(bind(u,'GetMenuItemRect',I,H,H,I,P(wt.RECT))(None,menu,0,c.byref(r)),'menu rect')
-              def click(h,xy,front):
+              def click(h,xy,front,verify):
+                  bounds=rect(h)
                   guard()
                   check(not held() and owner(h)==s.pid and u.GetForegroundWindow() in front,'unexpected foreground')
                   check(u.SetCursorPos(*xy),'move')
@@ -952,32 +1298,20 @@ jobs:
                   guard()
                   check(not held() and cursor()==xy and u.GetForegroundWindow() in front and owner(h)==s.pid and
                         u.WindowFromPoint(wt.POINT(*xy))==h,'unexpected window')
+                  check(verify() and rect(h)==bounds and u.IsWindowVisible(h) and u.IsWindowEnabled(h),'child changed')
+                  guard()
+                  check(not held() and cursor()==xy and u.GetForegroundWindow() in front and owner(h)==s.pid and
+                        u.WindowFromPoint(wt.POINT(*xy))==h,'unexpected window')
+                  input_guard(s,front)
                   try:u.mouse_event(2,0,0,0,0);note('press',xy,xy);time.sleep(.07)
                   finally:u.mouse_event(4,0,0,0,0)
                   check(not held(),'button down')
-              click(win,((r.left+r.right)//2,(r.top+r.bottom)//2),(s.main,win))
-              class Info(c.Structure):
-                  _fields_=[('size',D),('flags',D),('active',H),('focus',H),('capture',H),('menu',H),('move',H),('caret',H),('rect',wt.RECT)]
-              gui=bind(u,'GetGUIThreadInfo',I,D,P(Info))
-              def picker():
-                  h=u.GetForegroundWindow()
-                  if not h or owner(h)!=s.pid or window_class(h)!='#32770' or title(h)!='Select YAML files to translate':return None
-                  info=Info();info.size=c.sizeof(info)
-                  if not gui(0,c.byref(info)) or info.active!=h:return None
-                  e=info.focus
-                  ok=u.GetDlgItem(h,1)
-                  focus=e and ok and u.GetAncestor(e,2)==h and window_class(e)=='Edit'
-                  note('picker focus',bool(focus))
-                  if focus and u.GetAncestor(ok,2)==h and window_class(ok)=='Button':
-                      return h,e,ok
-              h,e,ok=wait('own file picker',picker,10)
-              buf=c.create_unicode_buffer(str(source))
-              check(send(e,12,c.addressof(buf))==1,'picker entry')
-              value=c.create_unicode_buffer(512);length=c.c_size_t()
-              check(message(e,13,len(value),c.addressof(value),2,1500,c.byref(length)) and value.value==str(source),'wrong file')
-              check(picker()==(h,e,ok) and u.IsWindowEnabled(ok),'dialog changed')
-              x,y,w,height=rect(ok)
-              click(ok,(x+w//2,y+height//2),(h,))
+              def same_menu():
+                  box=wt.RECT()
+                  return (popup()==(win,menu) and u.GetMenuItemRect(None,menu,0,c.byref(box)) and
+                          bytes(box)==bytes(r) and not (bind(u,'GetMenuState',D,H,I,D)(menu,0,0x400)&3))
+              click(win,((r.left+r.right)//2,(r.top+r.bottom)//2),(s.main,win),same_menu)
+              choose_file(s,click,send,message,window_class)
               wait('Add workspace',lambda:len(queue_data(True))==1)
               queue(source,False)
               verify_row(s,'sample_l_english')
@@ -1047,7 +1381,7 @@ jobs:
                   try:
                       fence.open()
                       work.mkdir()
-                      for name in ('inspect_ui.py','checks.py','controls.py','watch.py','stub.py','ocr.ps1','drag.ps1'):
+                      for name in ('inspect_ui.py','checks.py','controls.py','layout.py','watch.py','stub.py','ocr.ps1','drag.ps1'):
                           shutil.copyfile(base/name,work/name)
                       # Give the driver 27s for teardown, then reserve 8s for the parent.
                       rc=sp.run([sys.executable,'-I','-u','inspect_ui.py',fence.name,str(end-35)],cwd=work,
@@ -1139,6 +1473,10 @@ jobs:
                       'method lost foreground':'method-front','ambiguous target':'ambiguous',
                       'missing target':'target-missing','child changed':'child-change','child disabled':'child-disabled',
                       'child hidden':'child-hidden','label changed':'label-change','child bounds':'child-bounds',
+                      'backup changed':'backup-change','backup not unique':'backup-count','prior backup':'backup-prior',
+                      'restore message unreadable':'restore-message','restore target mismatch':'restore-target',
+                      'dialog changed':'picker-change','wrong file':'picker-file','picker entry':'picker-entry',
+                      'UNVERIFIED incomplete observations':'incomplete',
                       'first stamp':'hold-stamp','hold expired':'hold-expired','hold reserve':'hold-reserve'}.get(exc.args[0],'other')
 
           def verify_window(s,h,caption,bounds,front):
@@ -1157,7 +1495,6 @@ jobs:
                   audit.step='stamp'
                   audit.lookup='exact-child'
                   self.s,self.h=s,s.main
-                  self.get=bind(u,'GetWindow',H,H,D)
                   try:start=read(root/'first')
                   except (ValueError,OSError):raise RuntimeError('first stamp') from None
                   check(type(start) is float and 0<=start<=time.monotonic(),'first stamp')
@@ -1178,69 +1515,26 @@ jobs:
                   verify_window(self.s,self.h,main_title,self.bounds,(self.h,))
                   self.left()
 
-              def child(self):
-                  h=self.button
-                  check(h and h!=self.h and u.GetAncestor(h,2)==self.h and owner(h)==self.s.pid,'child changed')
-                  check(not self.get(h,5),'child changed')  # GW_CHILD: reject a container at the hit point.
-                  check(u.IsWindowVisible(h),'child hidden')
-                  check(u.IsWindowEnabled(h),'child disabled')
-                  check(rect(h)==self.box,'child bounds')
-                  for xy in self.points:
-                      check(u.WindowFromPoint(wt.POINT(*xy))==h,'child changed')
-
-              def label(self):
-                  words=self.s.scan(self.h,main_title,self.bounds,self.left)
-                  self.left()
-                  span=locate(words,'Save and stop',span=True)
-                  check(span,'missing target')
-                  check(''.join(t['s'] for t in span).replace(' ','').lower()=='saveandstop','label changed')
-                  left,top,_,_=self.bounds
-                  return tuple((left+r['x'],top+r['y'],r['w'],r['h']) for r in span)
-
-              def pin(self):
-                  x,y,_,height=self.text_boxes[0]
-                  last,_,width,_=self.text_boxes[-1]
-                  self.dest=(int((x+last+width)/2),int(y+height/2))
-                  self.button=u.WindowFromPoint(wt.POINT(*self.dest))
-                  check(self.button and self.button!=self.h,'child changed')
-                  self.box=rect(self.button)
-                  self.points=[self.dest]+[(int(i+w/2),int(j+h/2)) for i,j,w,h in self.text_boxes]
-                  l,t,w,h=self.box
-                  X,Y,W,H=self.bounds
-                  check(X<=l<l+w<=X+W and Y<=t<t+h<=Y+H and w<=3*(last+width-x) and h<=5*height,'child bounds')
-                  check(all(l<=i<i+dw<=l+w and t<=j<j+dh<=t+h for i,j,dw,dh in self.text_boxes),'child bounds')
-
-              def verify(self):
-                  l,t,w,h=self.box
-                  x,y,_,_=self.bounds
-                  inside=[r for r in self.s.words if l<=x+r['x']+r['w']/2<l+w and t<=y+r['y']+r['h']/2<t+h]
-                  check(len(inside)==len(self.text_boxes),'label changed')
-                  self.child()
-                  self.window()
-
               def press(self):
                   audit.step='settle'
                   time.sleep(min(.65,self.left()))
                   self.left()
-                  audit.step='before-ocr'
                   check(self.h and kind(self.h)=='TkTopLevel','main changed')
                   self.bounds=rect(self.h)
+                  while True:
+                      audit.step='before-ocr'
+                      self.window()
+                      audit.current=False
+                      audit.step='ocr'
+                      self.s.scan(self.h,main_title,self.bounds,self.left)
+                      self.s.pin=resolve(self.s,'Save and stop',False,())
+                      self.left()
+                      if self.s.pin:break
+                      self.s.pending('layout')
+                      time.sleep(min(.18,self.left()))
                   self.window()
-                  audit.step='ocr'
-                  self.text_boxes=self.label()
-                  self.pin()
-                  self.verify()
                   self.left(.08)
-                  pointer(self.s,self.h,self.dest,confirm=self.confirm)
-
-              def confirm(self):
-                  self.child()
-                  self.window()
-                  audit.step='confirm-ocr'
-                  check(self.label()==self.text_boxes,'label changed')
-                  audit.step='before-press'
-                  check(cursor()==self.dest,'cursor changed')
-                  self.verify()
+                  press_pin(self.s,'Save and stop',False,(),self)
 
           def queue_data(work):
               p=cfg/'workspace_state.json' if work else session
@@ -1266,6 +1560,7 @@ jobs:
           def backup_check(out,old,new,prior):
               # New immutable file backup, referenced exactly as _read_backup expects.
               recent=generations()-prior
+              if not prior:check(len(recent)==1,'backup not unique')
               for f in recent:
                   m=f/'manifest.json'
                   if not m.is_file():continue
@@ -1292,8 +1587,31 @@ jobs:
                               ending=seq[idx][len(row):].encode('unicode_escape').decode()
                               lines.append(f'{sign} {idx+1}  {row}  [{ending}]')
                   check(int(d['count'])==count and diff.read_text(encoding='utf8').splitlines()==['utf-8-sig \u2192 utf-8-sig',*lines],'change record mismatch')
-                  return
+                  identity=f"{d['mod']} \u00b7 {d['created_at']} \u00b7 {count} changed lines \u00b7 {out.name}"
+                  return out,f,identity,hashlib.sha256(m.read_bytes()).digest(),d['digest'],d['after']
               raise RuntimeError('missing new backup')
+
+          def restore_target(s,label,nodes):
+              out,f,identity,manifest,old,new=s.restore
+              saved=f/'files'/out.name
+              m=f/'manifest.json'
+              check(generations()=={f} and not (f/'changes.pending').exists() and
+                    all(p.resolve()==p and p.is_file() for p in (m,out,saved,f/'changes.txt')) and
+                    hashlib.sha256(m.read_bytes()).digest()==manifest and hashlib.sha256(saved.read_bytes()).hexdigest()==old
+                    and hashlib.sha256(out.read_bytes()).hexdigest()==new,'backup changed')
+              if label!='Yes':return
+              # main.py 5935,5946-5947. Match the whole message, including separators and final path.
+              texts=[]
+              message=bind(u,'SendMessageTimeoutW',wt.LPARAM,H,D,wt.WPARAM,wt.LPARAM,D,D,P(c.c_size_t))
+              for h,(parent,cls,box,visible,_) in nodes.items():
+                  if parent!=s.h or cls!='Static' or not visible:continue
+                  if bind(u,'GetWindowLongW',c.c_long,H,I)(h,-16)&31==3:continue  # SS_ICON
+                  buf=c.create_unicode_buffer(4096);n=c.c_size_t()
+                  check(owner(h)==s.pid and u.GetAncestor(h,1)==s.h and
+                        message(h,13,len(buf),c.addressof(buf),2,1000,c.byref(n)) and n.value<len(buf)-1,'restore message unreadable')
+                  if buf.value:texts.append(buf.value.replace('\r\n','\n'))
+              question='Restore this file after backing up any different current contents?'
+              check(texts==[f'{question}\n{identity}\n{out}'],'restore target mismatch')
 
           def emit(key,data):
               # Only a new, bounded single-control bitmap. Drop all metadata.
@@ -1319,6 +1637,64 @@ jobs:
               print('PNG',key,hashlib.sha256(png).hexdigest())
               b=base64.b64encode(png).decode()
               for i in range(0,len(b),3000):print('IMAGE',key,i//3000,b[i:i+3000])
+
+          class InputInfo(c.Structure):
+              _fields_=[('size',D),('flags',D),('active',H),('focus',H),('capture',H),('menu',H),('move',H),('caret',H),('rect',wt.RECT)]
+
+          def input_guard(s,front):
+              guard()
+              check(not held() and s.proc.poll() is None and u.GetForegroundWindow() in front,'front changed')
+              check(time.monotonic()<min(deadline,s.input_end),'time budget')
+
+          def input_record(s,h,kind,**extra):
+              # No image, file names or control text from the shell picker or menu.
+              info=InputInfo();info.size=c.sizeof(info)
+              known=bind(u,'GetGUIThreadInfo',I,D,P(InputInfo))(0,c.byref(info))
+              from types import SimpleNamespace
+              nodes=children_of(SimpleNamespace(h=h,pid=s.pid))
+              ids={child:i for i,child in enumerate(nodes,1)}
+              control=bind(u,'GetDlgCtrlID',I,H)
+              controls={k:control(k) for k in nodes}
+              rows=[(ids[k],ids.get(v[0],0),controls[k],*v[1:]) for k,v in nodes.items()]
+              data=dict(stage=last_stage,kind=kind,active=bool(known and info.active==h),
+                        focus=ids.get(info.focus) if known else None,
+                        columns=['id','parent','control','class','screen_xywh','visible','enabled'],children=rows,**extra)
+              if data!=getattr(s,'input_record',None):
+                  s.input_record=data
+                  print('INPUT',json.dumps(data,ensure_ascii=True,separators=(',',':')),flush=True)
+              return nodes,controls,info.focus if data['active'] else None
+
+          def choose_file(s,click,send,message,window_class):
+              def picker():
+                  h=u.GetForegroundWindow()
+                  if not h or owner(h)!=s.pid or window_class(h)!='#32770' or title(h)!='Select YAML files to translate':return
+                  nodes,ids,focus=input_record(s,h,'picker')
+                  def filename(k):
+                      parent,cls,_,vis,enabled=nodes[k]
+                      if cls!='Edit' or not vis or not enabled:return
+                      if parent==h:return ids[k]==0x480 and u.GetDlgItem(h,0x480)==k
+                      # edt1, or the edit inside the unique cmb13 filename combo.
+                      while parent in nodes and nodes[parent][1] in ('ComboBox','ComboBoxEx32'):
+                          if ids[parent]==0x47c:return True
+                          parent=nodes[parent][0]
+                  e=single(k for k in nodes if filename(k))
+                  ok=u.GetDlgItem(h,1)
+                  if not s.active(h) or not e or focus!=e or ok not in nodes or ids[ok]!=1 or nodes[ok][1]!='Button':return
+                  if not all(s.active(k) and u.GetAncestor(k,2)==h for k in (e,ok)):return
+                  return h,e,ok,nodes[e],nodes[ok]
+              s.input_end=time.monotonic()+10
+              pin=wait('own file picker',picker,10)
+              h,e,ok,edit,button=pin
+              buf=c.create_unicode_buffer(str(source))
+              check(picker()==pin,'dialog changed')
+              input_guard(s,(h,))
+              check(send(e,12,c.addressof(buf))==1,'picker entry')
+              def same_file():
+                  value=c.create_unicode_buffer(1024);length=c.c_size_t()
+                  return (picker()==pin and message(e,13,len(value),c.addressof(value),2,1500,c.byref(length))
+                          and length.value<len(value)-1 and value.value==str(source) and picker()==pin)
+              check(same_file(),'wrong file')
+              click(ok,middle(button[2]),(h,),same_file)
           '@ | Set-Content checks.py -Encoding UTF8
 
       - name: Prepare watch and stub
@@ -1391,55 +1767,15 @@ jobs:
                   def beside(a,b):
                       x,y=center(a);r,t=center(b)
                       return abs(t-y)<=max(a['h'],b['h'])*.7 and x<r
-                  if label in ('Yes','OK') and dialog and s.kind=='#32770':
-                      u=d['u']
-                      h=u.GetDlgItem(s.h,6 if label=='Yes' else 1)
-                      if h and s.active(h) and norm(d['title'](h))==norm(label):
-                          x,y,w,hgt=d['rect'](h);a,b,W,H=s.bounds
-                          if a<=x<x+w<=a+W and b<=y<y+hgt<=b+H:return (x-a+w//2,y-b+hgt//2)
-                  if label=='Add' and not dialog:
-                      # Use the note beside the menu, never the intro, status or Add cache.
-                      notes=[a for a in words if norm(a['s'])=='selected' and any(
-                          norm(b['s'])=='files' and beside(a,b) and b['x']-a['x']<10*a['h'] for b in words)]
-                      hits=[w for w in words if norm(w['s'])=='add' and w['x']<s.bounds[2]*.22
-                            and any(0<a['x']-w['x']<12*w['h'] and
-                                    abs(center(a)[1]-center(w)[1])<=1.2*max(a['h'],w['h']) for a in notes)]
-                      try:d['note']('Add',words,notes,hits)
-                      except Exception:pass
-                      return d['add_position'](s,notes,hits)
                   if label=='Backups':
                       a,b=token('Diagnostics'),token('Settings')
                       if a and b and beside(a,b) and center(a)[1]<s.bounds[3]*.3:
                           left=a['x']+a['w'];gap=b['x']-left
                           if 40<gap<175:return (int(left+gap/2),center(a)[1])
-                  # The distinctive word must be on the right panel/row or in the validated mode dialog.
-                  if label in ('Translate everything from scratch','Translate differences only') and dialog:
-                      a,b=token('scratch'),token('differences')
-                      if a and b and beside(b,a):return center(a if 'scratch' in label else b)
-                  if label=='File backup':
-                      a=token('sample_l_japanese.yml') or token('sample_l_japanese')
-                      if a and token('Restore') and center(a)[1]>s.bounds[3]*.2:return center(a)
                   if label=='Mod / Item':
                       a,b=token('Mod'),token('Item')
                       if a and b and beside(a,b) and center(b)[0]-center(a)[0]<130:return center(a)
-                  parts={'Start translation':('Start','translation'),
-                         'Remove selected':('Remove','selected'),'Reload backups':('Reload','backups'),
-                         'Restore selected backup':('Restore','backup')}
-                  if label in parts:
-                      first,last=parts[label]
-                      a=token(first)
-                      if a:
-                          for b in words:
-                              if norm(b['s'])==norm(last) and beside(a,b) and b['x']-a['x']<195:return center(a)
-                          # Known neighboring commands identify this control even if its last word is unreadable.
-                          neighbor={'Start translation':'Cancel' if dialog else 'Pause',
-                                    'Remove selected':'Clear','Reload backups':'Restore','Restore selected backup':'Reload'}[label]
-                          b=token(neighbor)
-                          if b and beside(a,b):return center(a)
-                          if b and label=='Reload backups' and center(a)[1]>s.bounds[3]*.65 and center(a)[0]<s.bounds[2]*.45:return center(a)
-                          if b and label=='Restore selected backup' and center(a)[1]<s.bounds[3]*.55 and center(a)[0]>s.bounds[2]*.55:return center(a)
                   return None
-
 
               def inspect_start(self,proc,d,n,is_running):
                   try:
@@ -1511,7 +1847,7 @@ jobs:
                           d['wait']('removed',lambda:not d['queue_data'](True) and not d['queue_data'](False))
                           return
                   else:print('INCOMPLETE file Copy missing')
-                  self.incomplete=True
+                  d['unverified'](s,'file drop incomplete')
                   require(self.empty(s,d)==blank,'row changed')
                   d['guard']()
                   self.alive()
