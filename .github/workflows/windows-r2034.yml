@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'b63d46065c2d08452a0867d7bd2dba132d503a3f' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '018466a6a4a2d263ff86153237e82d18bf7325f8' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -314,11 +314,13 @@ jobs:
                       rows(1)
                       choice.progress('estimate')
                       s.shot('estimate')
+                      result=Completion(out)
                       s.button('Start translation',True)
-                      s.button('OK',True,['Completed: 1/1 items','Unresolved: 0'])
+                      result.confirm(s)
                       rows(2)
                       translated=out.read_bytes()
                       verify_output(translated)
+                      if result.source=='json':result.exact(translated)
                       print('VERIFIED output four rows')
                       check(not initial,'prior backup')
                       s.restore=backup_check(out,edited,translated,initial)
@@ -637,11 +639,15 @@ jobs:
                   check(not any(t in norm(self.text) for t in ('usersrunner','usersadmin','runneradmin','githubtoken','password','smartscreen','kaspersky','securitywarning','accessdenied')),'unexpected window')
                   return words
               def find(self,label,dialog=False,required=()):
-                  self.anchor=search(self,label,dialog,required)
+                  try:self.anchor=search(self,label,dialog,required)
+                  except Exception:
+                      restore_ocr(self,label)
+                      raise
                   return self.anchor
               def shot(self,key):
                   try:watch.crop(self,key,globals())
                   except Exception:
+                      if key=='restored':restore_ocr(self,'Reload backups')
                       print('UNVERIFIED no recognized crop',key)
                       unverified(self,'crop '+key)
               def button(self,label,dialog=False,required=()):
@@ -946,6 +952,102 @@ jobs:
               print('PICKER modal',w,height,'message',safe_excerpt(' '.join(v['s'] for v in words)))
               raise RuntimeError('unknown picker notice')
 
+          def restore_ocr(s,label):
+              if label not in ('Backups','File backup','Reload backups','Restore selected backup'):return
+              if getattr(s,'reported_control',None)==label:return
+              s.reported_control=label
+              words=getattr(s,'control_words',None) or []
+              text=' '.join(w['s'] for w in words)
+              print('RESTORE control OCR',label,json.dumps(mask_path(text),ensure_ascii=True))
+
+          def mask_path(text):
+              return re.split(r'(?i)(?:[a-z]\s*:\s*[\\/]|\\\\|unattended\s+run\s+report\s*:)',text,1)[0].strip()
+
+          def checked_json(path,previous=None):
+              def unique(pairs):
+                  obj=dict(pairs)
+                  check(len(obj)==len(pairs),'duplicate result field')
+                  return obj
+              check(path.resolve()==path and path.is_file(),'result path')
+              raw=path.read_bytes()
+              check(raw!=previous,'stale result')
+              return json.loads(raw.decode('utf-8-sig'),object_pairs_hook=unique)
+
+          class Completion:
+              # Snapshot immediately before resume. Never accept a prior interrupted run.
+              def __init__(self,out):
+                  self.source='none';self.state='unreadable';self.ocr='';self.pin=None
+                  self.out=out
+                  self.detail=out.parent.parent/'translation_error_report.json'
+                  self.logs=root/'data'/'\u30ed\u30b0'/'\u591c\u9593\u51e6\u7406'
+                  self.previous=None
+                  try:
+                      self.item=read(session)['queue'][0]['queue_item_id']
+                      self.prior=self.detail.read_bytes() if self.detail.exists() else None
+                      self.previous=self.reports()
+                  except (OSError,ValueError,KeyError,IndexError,TypeError):pass
+
+              def reports(self):
+                  return set(self.logs.glob('unattended_translation_*.json'))
+
+              def exact(self,raw):
+                  expected='l_japanese:\n'+''.join(f' item{i}: 0 "\u9280\u884c{i}"\n' for i in range(1,5))
+                  check(raw==expected.encode('utf-8-sig'),'translated bytes')
+
+              def saved(self):
+                  check(self.previous is not None,'no baseline')
+                  path,=self.reports()-self.previous
+                  q=checked_json(path)
+                  item,=q['items']
+                  check(q['app_version']=='0.13.16' and q['interrupted'] is False and self.item and
+                        item['item_id']==self.item and item['error_report']==str(self.detail),'wrong run')
+                  counts=[q[k] for k in ('completed_items','selected_total','unresolved_items')]
+                  check(all(type(n) is int and n>=0 for n in counts),'invalid counts')
+                  if counts[2]>0:return 'positive'
+                  check(counts==[1,1,0] and q['queue_errors']==[],'incomplete run')
+                  d=checked_json(self.detail,self.prior)
+                  check(d['interrupted'] is False and
+                        d['input']==str(folder_input) and d['output']==str(self.detail.parent),'wrong detail')
+                  fields=[d['summary'][k] for k in ('skipped_files','qa_errors','unresolved_llm_jobs')]
+                  check(all(type(n) is int and n>=0 for n in fields),'invalid detail')
+                  if fields[-1]>0:return 'positive'
+                  check(not any(fields) and d['file_errors']==[] and d['llm_failures']==[],'dirty detail')
+                  self.exact(self.out.read_bytes())
+                  return 'zero'
+
+              def verify(self,s,nodes):
+                  self.state='unreadable'
+                  try:body=native_message(s,nodes)
+                  except TimeoutError:body=[]
+                  self.source='native' if body else 'json'
+                  if body:
+                      # An actual message always takes precedence, including a contradiction.
+                      lines=body[0].splitlines()
+                      check(lines[:1]==['Selected translations completed.'] and len(lines)>=4
+                            and re.fullmatch(r'Recovered by retry: (0|[1-9][0-9]*) items',lines[2])
+                            and not re.search(r'(?i)(completed|unresolved)\s*:', '\n'.join(lines[4:])), 'completion message')
+                      if re.fullmatch(r'Unresolved: [1-9][0-9]* items',lines[3]):self.state='positive'
+                      elif lines[1]=='Completed: 1/1 items' and lines[3]=='Unresolved: 0 items':self.state='zero'
+                  else:
+                      check(sum(1 for parent,cls,_,visible,_ in nodes.values()
+                                if parent==s.h and cls=='Button' and visible)==1,'unexpected dialog')
+                      try:self.state=self.saved()
+                      except (OSError,ValueError,KeyError,TypeError):raise RuntimeError('result unavailable') from None
+                  check(self.state=='zero','completion count')
+                  proof=(s.h,self.source,body)
+                  if self.pin is None:self.pin=proof
+                  if self.pin!=proof:
+                      self.state='unreadable'
+                      raise RuntimeError('completion changed')
+
+              def confirm(self,s):
+                  s.completion=self
+                  try:s.button('OK',True)
+                  finally:
+                      del s.completion
+                      print('COMPLETION OCR only',json.dumps(self.ocr,ensure_ascii=True))
+                      print('COMPLETION source',self.source,'unresolved',self.state,flush=True)
+
           '@ | Set-Content extra.py -Encoding UTF8
           @'
           import re
@@ -1178,14 +1280,18 @@ jobs:
               def choose(self,label,dialog):
                   self.missing=[]
                   s=self.s
+                  s.control_words=[]
                   pt=None
+                  native=False
                   if dialog:
                       if label in ('Yes','OK'):
                           if s.kind!='#32770' or s.caption!='Paradox Localization Translator':return
                           target=u.GetDlgItem(s.h,6 if label=='Yes' else 1)
                           if target not in self.nodes or self.nodes[target][1]!='Button':return
+                          native=hasattr(s,'completion') or hasattr(s,'restore')
                           text=norm(title(target))
-                          if text:check(text==norm(label),'label changed')
+                          if native and not text:text=norm(native_text(s,target))
+                          if native or text:check(text==norm(label),'label changed')
                       else:
                           if s.kind!='TkTopLevel':return
                           if s.method:
@@ -1210,6 +1316,7 @@ jobs:
                       reload,tree,restore=group
                       if label=='File backup':
                           rows=self.words_in(tree)
+                          s.control_words=rows+self.words_in(restore)
                           # Select the unique file row. restore_target pins its only generation
                           # before selection and requires the complete native prompt before Yes.
                           kind=locate(rows,'File backup')
@@ -1220,6 +1327,7 @@ jobs:
                       else:target=reload if label=='Reload backups' else restore
                   elif label in ('Backups','Mod / Item'):
                       # Notebook tabs and Treeview headings are painted, not separate HWNDs.
+                      if label=='Backups':s.control_words=[w for w in s.words if w['y']<s.bounds[3]*.35]
                       xy=locate(s.words,label) or watch.position(s,label,False,globals())
                       if not xy:return
                       pt=self.absolute(xy)
@@ -1245,16 +1353,19 @@ jobs:
                   if pt is None:
                       if self.kids(target) or bind(u,'GetWindow',H,H,D)(target,5):return
                       pt=middle(box)
-                      words=[r for r in s.words if inside(box,self.absolute((r['x']+r['w']/2,r['y']+r['h']/2)))]
-                      # A recognized different command is a veto. Missing glyphs do not identify a button.
-                      text=norm(' '.join(r['s'] for r in words))
-                      commands=('Add','Select','Open','Save settings','Pause','Save and stop','Open output','Start translation',
-                                'Remove selected','Clear all','Change output','Reload backups','Restore selected backup',
-                                'Delete backup','View changes','Yes','No','OK','Cancel',
-                                'Translate everything from scratch','Translate differences only')
-                      check(not any(text==norm(cmd) and cmd!=label for cmd in commands),'label changed')
-                      self.display(target,label)
-                      audit.lookup='child+ocr' if text==norm(label) else 'child'
+                      if native:audit.lookup='native'
+                      else:
+                          words=self.words_in(target)
+                          s.control_words=words
+                          # A recognized different command is a veto. Missing glyphs do not identify a button.
+                          text=norm(' '.join(r['s'] for r in words))
+                          commands=('Add','Select','Open','Save settings','Pause','Save and stop','Open output','Start translation',
+                                    'Remove selected','Clear all','Change output','Reload backups','Restore selected backup',
+                                    'Delete backup','View changes','Yes','No','OK','Cancel',
+                                    'Translate everything from scratch','Translate differences only')
+                          check(not any(text==norm(cmd) and cmd!=label for cmd in commands),'label changed')
+                          self.display(target,label)
+                          audit.lookup='child+ocr' if text==norm(label) else 'child'
                   if not inside(box,pt) or not inside(s.bounds,pt):return
                   if self.hits(pt)!=target:
                       if s.method and audit.step!='after-confirm-ocr':s.method.covered(pt)
@@ -1277,22 +1388,23 @@ jobs:
               check(head.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack('>II',head[16:24])==tuple(s.bounds[2:]),'frame mismatch')
               audit.lookup='layout'
               for i,item in enumerate(required):
-                  if item=='Completed: 1/1 items':
-                      if len(re.findall(r'\bCompleted\s*:',s.text))!=1 or not re.search(r'\bCompleted\s*:\s*1\s*/\s*1\s+items\b',s.text):return s.pending('completed')
-                  elif item=='Unresolved: 0':
-                      if len(re.findall(r'\bUnresolved\s*:',s.text))!=1 or not re.search(r'\bUnresolved\s*:\s*0\s+items\b',s.text):return s.pending('unresolved')
-                  elif norm(item) not in norm(s.text):return s.pending('required-'+str(i))
+                  if norm(item) not in norm(s.text):return s.pending('required-'+str(i))
+              if label=='OK' and hasattr(s,'completion') and s.kind=='#32770' and not s.completion.ocr:
+                  s.completion.ocr=mask_path(s.text)
               layout=Layout(s,nodes)
               if not dialog and not room(layout,label,required):return s.pending('viewport')
               pin=layout.choose(label,dialog)
               if pin:
+                  if label=='OK' and hasattr(s,'completion'):s.completion.verify(s,nodes)
                   if dialog and label=='Start translation' and not verify_estimate(layout,pin):return s.pending('estimate')
                   if 'Stopped (cache saved)' in required and not layout.stopped_status():return s.pending('progress')
                   if label in ('File backup','Restore selected backup') or (label in ('Yes','OK') and hasattr(s,'restore')):
                       restore_target(s,label,nodes)
                   if not dialog and label=='Start translation' and not required:
                       layout.display(layout.bank[2],'Save and stop')
-                  if layout.missing:unverified(s,'display '+' / '.join(layout.missing))
+                  if layout.missing:
+                      restore_ocr(s,label)
+                      unverified(s,'display '+' / '.join(layout.missing))
                   s.bank=getattr(layout,'bank',None)
                   return pin
 
@@ -1514,6 +1626,7 @@ jobs:
                   time.sleep(.35)
                   return m
               except Exception:
+                  restore_ocr(s,label)
                   if m:
                       if audit.step!='method-request':
                           try:m.inspect(u.GetForegroundWindow())
@@ -1989,18 +2102,21 @@ jobs:
               question='Restore this file after backing up any different current contents?'
               check(native_message(s,nodes)==[f'{question}\n{identity}\n{out}'],'restore target mismatch')
 
-          def native_message(s,nodes):
-              # main.py 5946-5947, 14265-14270. Never print the message or path.
-              texts=[]
+          def native_text(s,h):
+              check(owner(h)==s.pid and u.GetAncestor(h,1)==s.h,'child changed')
               message=bind(u,'SendMessageTimeoutW',wt.LPARAM,H,D,wt.WPARAM,wt.LPARAM,D,D,P(c.c_size_t))
-              for h,(parent,cls,box,visible,_) in nodes.items():
-                  if parent!=s.h or cls!='Static' or not visible:continue
-                  if bind(u,'GetWindowLongW',c.c_long,H,I)(h,-16)&31==3:continue  # SS_ICON
-                  buf=c.create_unicode_buffer(4096);n=c.c_size_t()
-                  check(owner(h)==s.pid and u.GetAncestor(h,1)==s.h and
-                        message(h,13,len(buf),c.addressof(buf),2,1000,c.byref(n)) and n.value<len(buf)-1,'restore message unreadable')
-                  if buf.value:texts.append(buf.value.replace('\r\n','\n'))
-              return texts
+              buf=c.create_unicode_buffer(4096);n=c.c_size_t()
+              if not message(h,13,len(buf),c.addressof(buf),2,1000,c.byref(n)):
+                  raise TimeoutError('native text unavailable')
+              check(n.value<len(buf)-1,'native text truncated')
+              return buf.value.replace('\r\n','\n')
+
+          def native_message(s,nodes):
+              controls=[h for h,(parent,cls,box,visible,_) in nodes.items()
+                        if parent==s.h and cls=='Static' and visible
+                        and bind(u,'GetWindowLongW',c.c_long,H,I)(h,-16)&31!=3]  # skip SS_ICON
+              if hasattr(s,'completion'):check(len(controls)<=1,'ambiguous completion')
+              return [text for h in controls if (text:=native_text(s,h))]
 
           def emit(key,data):
               # Only a new, bounded single-control bitmap. Drop all metadata.
@@ -2186,6 +2302,9 @@ jobs:
                   words=[r for r in s.words if r['s']==label and abs(r['y']+r['h']/2-y)<=r['h']*.6 and r['x']<=x+5 and x-r['x']<=140]
                   if not words and label=='Mod':
                       words=[r for r in s.words if r['s'] in ('Mod/Item','Mod/','Mod / Item') and abs(r['y']+r['h']/2-y)<r['h'] and abs(r['x']-x)<140]
+                  if key=='restore' and len(words)!=1:
+                      print('CROP restore unavailable, native Yes checked')
+                      return
                   require(len(words)==1,'unknown crop')
                   w=words[0]
                   bounds=[int(w[k]) for k in ('x','y','w','h')]
