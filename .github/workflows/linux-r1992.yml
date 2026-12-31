@@ -7,18 +7,18 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '7a1689f5c99044b86239ce41aea9d3c584d725dc' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '20652a9b4b6abb2ce75906ef8de1a424fd0de365' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     steps:
       - name: Verify the exact completed build and download only its Linux artifact
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_ID: '52843169001'
+          BUILD_ID: '52971227414'
           BUILD_ATTEMPT: '1'
-          ARTIFACT_ID: '18277044931'
-          ZIP_SHA256: '7a3d6b85dfb0760f83d832dd9f520ffc7287650daf9b2e19ece41caf73a34b78'
-          ELF_SHA256: 'ba46a972c8b3feee4f70d455a7e61f43cab4bebb9b7b77427fd825a51888dc5d'
+          ARTIFACT_ID: '18332238773'
+          ZIP_SHA256: '93f3d482d2e9881ed93cfc9799c582486ad360c18cc4bb13f6e2cc26a7a2f7bc'
+          ELF_SHA256: 'b04cb1697f4bad33d02509bfa80b43e00a80e9780413e8849f60214e5fca4425'
         shell: bash
         run: |
           python3 -I - 2>/dev/null <<'PY'
@@ -26,7 +26,7 @@ jobs:
           from pathlib import Path
 
           REPO = 'BETA-15/paradox-localization-translator'
-          SHA = '5dcf04982286a2e80b332ce85cec102377c43f68'
+          SHA = '9e626dd39015016f41b2c39e3ea583b31cff1dba'
           NAME = 'ParadoxLocalizationTranslator'
           def need(test, field):
               if not test:
