@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'da49d9eedadc6279e44b2c429a7f76c4c85b1cd0' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'b63d46065c2d08452a0867d7bd2dba132d503a3f' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -50,18 +50,18 @@ jobs:
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_ID: '52843169001'
+          BUILD_ID: '52971227414'
           BUILD_ATTEMPT: '1'
-          ARTIFACT_ID: '18279326979'
-          ZIP_SHA256: '6e2182c85197d4cb12e53152b675d9ca16b1caaf93448720d3cd639c96e640e8'
-          EXE_SHA256: '29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd'
+          ARTIFACT_ID: '18331663494'
+          ZIP_SHA256: '2526f3cc7143856cd88e820c008e118fc98bffd790a9810f7666ebf0778e1559'
+          EXE_SHA256: 'd324673826da94a244fba2b9338c3fac135c20c28c6b64d3b5b4e763d6f577bf'
         run: |
           @'
           import hashlib, io, json, os, re, stat, subprocess, zipfile
           from pathlib import Path
 
           REPO = 'BETA-15/paradox-localization-translator'
-          SHA = '5dcf04982286a2e80b332ce85cec102377c43f68'
+          SHA = '9e626dd39015016f41b2c39e3ea583b31cff1dba'
           NAME = 'ParadoxLocalizationTranslator.exe'
           def need(test, field):
               if not test:
@@ -84,13 +84,13 @@ jobs:
               need((a['id'],a['name'],a['digest'],a['expired'],a['workflow_run']['id'],a['workflow_run']['head_sha']) ==
                    (aid,'ParadoxLocalizationTranslator-Windows','sha256:'+outer,False,run,SHA), 'artifact mismatch')
               blob = get(f'artifacts/{aid}/zip')
-              need(len(blob)==17219721 and hashlib.sha256(blob).hexdigest()==outer, 'zip mismatch')
+              need(len(blob)==17221214 and hashlib.sha256(blob).hexdigest()==outer, 'zip mismatch')
               with zipfile.ZipFile(io.BytesIO(blob)) as z:
                   need(z.namelist()==[NAME], 'members')
                   m = z.infolist()[0]
                   need(64 <= m.file_size <= 256*1024**2 and stat.S_IFMT(m.external_attr>>16) in (0,stat.S_IFREG), 'entry type/size')
                   data = z.read(m)
-              need(len(data)==17417821 and hashlib.sha256(data).hexdigest()==inner and data[:2]==b'MZ'
+              need(len(data)==17419031 and hashlib.sha256(data).hexdigest()==inner and data[:2]==b'MZ'
                    and data[int.from_bytes(data[60:64],'little'):][:6]==b'PE\0\0\x64\x86', 'EXE mismatch')
               dest.mkdir(mode=0o700)
               with (dest/NAME).open('xb') as f:
@@ -254,7 +254,7 @@ jobs:
           def phase(number):
               stage('verify endpoint, binary and prior state')
               endpoint()
-              check(hashlib.sha256(binary.read_bytes()).hexdigest()=='29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd','EXE changed')
+              check(hashlib.sha256(binary.read_bytes()).hexdigest()=='d324673826da94a244fba2b9338c3fac135c20c28c6b64d3b5b4e763d6f577bf','EXE changed')
               route=resume_route() if number==2 else None
               previous=read(state) if state.exists() else None
               check((number in (0,1) and previous is None) or (number==2 and previous and previous.get('active') is False),'prior state')
@@ -344,8 +344,7 @@ jobs:
                   note('stop')
                   raise
               finally:
-                  watch.report(number,'end')
-                  if report_errors(root/'data',str(number)+' end'):watch.incomplete=True
+                  watch.report(number,'end',report_errors)
                   if proc.poll() is None:
                       print('UNVERIFIED abnormal termination, private job will close')
 
@@ -971,7 +970,7 @@ jobs:
                   'thread exception','runtime marker start','runtime marker clean exit','save workspace',
                   'failed to save','failed to load','translation queue item','translation queue retry','queue report',
                   'translation status','save unattended run report','translation fatal error','error record',
-                  'save shared mod state cache','llm preflight connection check','gui log','file error','batch failed')
+                  'save shared mod state cache','llm preflight connection check','gui log','file error','batch failed','auto qa / repair')
               pattern=r'\b(?:'+'|'.join(map(re.escape,phrases))+r')\b'
               hits=re.findall(pattern,' '.join(text.lower().split()))
               return ' ... '.join(dict.fromkeys(hits))[:180] or '[redacted or unreadable]'
@@ -982,7 +981,7 @@ jobs:
               if not raw:return counts
               pieces=re.split(r'(?m)^={78}\n',raw.replace('\r\n','\n'))
               if pieces[0] or len(pieces)==1:
-                  counts[False,'unknown','unknown','unknown','unframed log: '+safe_excerpt(pieces[0])]+=1
+                  counts['unknown','unknown','unknown','unframed log: '+safe_excerpt(pieces[0])]+=1
               for block in pieces[1:]:
                   match=re.search(r'(?m)^exception: ([A-Za-z_]\w*): *(.*)$',block)
                   cls=match[1] if match else 'none'
@@ -1002,38 +1001,30 @@ jobs:
                       return fn+'@'+line
                   body='\n'.join(re.findall(r'(?m)^(?:context|detail|exception): (.*)$',block))
                   gui=bool(re.search(r'(?m)^context: GUI log\r?$',block))
-                  app=site(local) if local or not gui else '_append_log@14122'
-                  # R2098: recognize complete GUI log records only. Never discard exceptions or trailing text.
-                  qa=len(block.splitlines())==6 and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\ncontext: GUI log\n'
-                      r'app: Paradox Localization Translator 0\.13\.16\nplatform: [^\n]+\npython: [^\n]+\n'
-                      r'detail: *Auto QA / repair: error [0-9]+ / warning [0-9]+ / notice [0-9]+ / Repaired [0-9]+'
-                      r'(?: / Attempts [0-9]+)?\n',block)
-                  if qa:
-                      excerpt=block.split('detail:')[-1].strip()[:140]
-                  else:
-                      code=re.search(r'\[(?:WinError|Errno) [0-9]{1,6}\]',body)
-                      excerpt=(code[0]+' ' if code else '')+safe_excerpt(body)
-                  counts[bool(qa),cls,site(frames),app,excerpt]+=1
+                  app=site(local) if local or not gui else '_append_log'
+                  code=re.search(r'\[(?:WinError|Errno) [0-9]{1,6}\]',body)
+                  excerpt=(code[0]+' ' if code else '')+safe_excerpt(body)
+                  counts[cls,site(frames),app,excerpt]+=1
               return counts
 
           def report_errors(data,stage):
               folder=data/'\u30ed\u30b0'/'\u30a8\u30e9\u30fc'
               if not folder.is_dir() or folder.resolve()!=folder:raise RuntimeError('log directory')
               counts=Counter()
-              files=0
+              files=lines=markers=0
               for p in folder.iterdir():
                   if not p.match('errors_*.log'):continue
                   files+=1
                   if p.is_symlink() or not p.is_file() or p.resolve()!=p:raise RuntimeError('log path')
-                  counts.update(log_summary(p.read_bytes().decode('utf-8',errors='replace')))
-              known=sum(n for key,n in counts.items() if key[0])
-              other=sum(counts.values())-known
-              print('LOG',stage,'files',files,'known QA summaries',known,'other',other)
-              for (qa,kind,fn,app,body),n in counts.items():
-                  if qa:print('KNOWN QA logging issue',n,body)
-                  else:print('LOG exception',kind,'function',fn,'app',app,'count',n,'message',body)
-              if other:print('UNVERIFIED application log beyond QA summaries')
-              return other>0
+                  raw=p.read_bytes()
+                  lines+=len(raw.splitlines())
+                  markers+=raw.count(b'runtime marker start')
+                  counts.update(log_summary(raw.decode('utf-8',errors='replace')))
+              print('LOG',stage,'files',files,'lines',lines,'records',sum(counts.values()),'marker failures',markers)
+              for (kind,fn,app,body),n in counts.items():
+                  print('LOG exception',kind,'function',fn,'app',app,'count',n,'message',body)
+              if lines:print('FAIL nonempty errors_*.log')
+              return lines>0
           '@ | Set-Content diagnostics.py -Encoding UTF8
 
       - name: Prepare read-only window layout checks
@@ -1042,7 +1033,7 @@ jobs:
           $ErrorActionPreference='Stop'
           Set-Location C:\PLT-R2034
           @'
-          # 5dcf049: use parentage and geometry. No enumeration order or desktop coordinates.
+          # 9e626dd: use parentage and geometry. No enumeration order or desktop coordinates.
           def children_of(s):
               ids=[]
               @c.WINFUNCTYPE(I,H,wt.LPARAM)
@@ -2169,7 +2160,7 @@ jobs:
                   try:
                       self.alive()
                       d['wait']('current active marker',is_running,100)
-                  finally:self.report(n,'marker')
+                  finally:self.report(n,'marker',d['report_errors'])
 
               def line(self,p,seconds=10):
                   import queue
@@ -2245,7 +2236,7 @@ jobs:
               def count(self):
                   p=self.root/'requests.log'
                   return len(p.read_bytes().splitlines()) if p.exists() else 0
-              def report(self,n,when):
+              def report(self,n,when,report_errors):
                   data=self.root/'data'
                   errors=[]
                   def record(label,fn):
@@ -2262,14 +2253,11 @@ jobs:
                   marker=data/'\u8a2d\u5b9a'/'runtime_state.json'
                   record('marker file',marker.is_file)
                   record('active',lambda:json.loads(marker.read_text(encoding='utf-8-sig')).get('active') is True if marker.is_file() else 'missing')
-                  def err():
-                      logs=list((data/'\u30ed\u30b0'/'\u30a8\u30e9\u30fc').glob('errors_*.log'))
-                      return (len(logs),sum(p.read_bytes().count(b'runtime marker start') for p in logs))
-                  def marker_errors():
-                      files,count=err()
-                      if count:self.incomplete=True
-                      return files,count
-                  record('error logs and marker failures',marker_errors)
+                  def error_logs():
+                      bad=report_errors(data,str(n)+' '+when)
+                      if bad:self.incomplete=True
+                      return bad
+                  record('nonempty error logs',error_logs)
                   record('app requests',lambda:self.count()-self.requests)
                   record('app model lists',lambda:self.tags()-self.prior)
                   if errors:self.incomplete=True
@@ -2575,7 +2563,7 @@ jobs:
           $exe=(Resolve-Path .\ParadoxLocalizationTranslator.exe).Path
           $name='PLT-R2034'
           if($exe -ine 'C:\PLT-R2034\ParadoxLocalizationTranslator.exe' -or $env:HOST_CLASS -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true'){throw 'UNVERIFIED runner'}
-          if((Get-FileHash $exe -Algorithm SHA256).Hash -ne '29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd'){throw 'EXE changed'}
+          if((Get-FileHash $exe -Algorithm SHA256).Hash -ne 'd324673826da94a244fba2b9338c3fac135c20c28c6b64d3b5b4e763d6f577bf'){throw 'EXE changed'}
           $remote=@('0.0.0.1-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
           function Active-Profiles {
             $active=@(Get-NetConnectionProfile | ForEach-Object {
