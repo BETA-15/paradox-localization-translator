@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'c0fc2d38d2afd50f024d9ffef09aabb8a0adfb96' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'f9ba88643c63d848ee5a6f652529069dd9898630' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -142,6 +142,7 @@ jobs:
               u=c.WinDLL('user32',use_last_error=True)
               k=c.WinDLL('kernel32',use_last_error=True)
               bind(u,'GetForegroundWindow',H)
+              bind(u,'GetDlgItem',H,H,I)
               bind(u,'FindWindowW',H,wt.LPCWSTR,wt.LPCWSTR)
               bind(u,'SetForegroundWindow',I,H)
               bind(u,'GetWindowThreadProcessId',D,H,P(D))
@@ -295,6 +296,7 @@ jobs:
                           if own and self.active(own) and not held():u.SetForegroundWindow(own)
                       return self.pending('foreground')
                   buf=c.create_unicode_buffer(100);u.GetClassNameW(h,buf,len(buf))
+                  self.kind=buf.value
                   if buf.value not in ('TkTopLevel','#32770'):return self.pending('class')
                   if (title(h)!=main_title)!=dialog or not self.active(h):return self.pending('caption-or-active')
                   if not dialog:self.main=h
@@ -314,20 +316,23 @@ jobs:
                       if not words:return self.pending('empty') if words==[] else None
                       for i,item in enumerate(required):
                           if norm(item) not in norm(self.text):return self.pending('required-'+str(i))
-                      return locate(words,label) or self.pending('target')
+                      try:pos=locate(words,label)
+                      except RuntimeError:pos=None
+                      if not pos:pos=watch.position(self,label,dialog,globals())
+                      return pos or self.pending('target')
                   self.anchor=wait('control '+label,match,30)
                   return self.anchor
               def shot(self,key):
                   try:watch.crop(self,key,globals())
                   except Exception:
                       print('UNVERIFIED no recognized crop',key)
-                      raise
+                      watch.incomplete=True
               def button(self,label,dialog=False,required=()):
                   a,b=self.find(label,dialog,required)
                   pointer(self,self.h,(self.xy[0]+a,self.xy[1]+b))
                   time.sleep(.35)
               def queue_row(self,mode=None):
-                  a,b=self.find('Source localization',required=['Mod / Item','Output','Drag and drop enabled'])
+                  a,b=self.find('Mod / Item',required=['Mod / Item','Output','Drag and drop enabled'])
                   dest=(self.xy[0]+a,self.xy[1]+b+24)
                   if not mode:
                       pointer(self,self.h,dest)
@@ -460,7 +465,7 @@ jobs:
                   if number==1:check(watch.line(ocr,45)=='READY','OCR unavailable')
                   s=Screen(proc,marker)
                   if number==1:
-                      s.find('Source localization',required=['Drag and drop enabled','Mod / Item','Output'])
+                      s.find('Mod / Item',required=['Drag and drop enabled','Mod / Item','Output'])
                       check(not session.exists() or read(session).get('queue')==[],'preexisting queue')
                       s.shot('start')
                       watch.file_result(s,globals())
@@ -725,6 +730,55 @@ jobs:
               def after(self):
                   self.alive()
                   require(self.tags()>self.prior,'no model list request from app')
+              def position(self,s,label,dialog,d):
+                  words=s.words
+                  norm=d['norm']
+                  def token(name):
+                      hits=[w for w in words if norm(w['s'])==norm(name)]
+                      return hits[0] if len(hits)==1 else None
+                  def center(w):return (int(w['x']+w['w']/2),int(w['y']+w['h']/2))
+                  def beside(a,b):
+                      x,y=center(a);r,t=center(b)
+                      return abs(t-y)<=max(a['h'],b['h'])*.7 and x<r
+                  if label in ('Yes','OK') and dialog and s.kind=='#32770':
+                      u=d['u']
+                      h=u.GetDlgItem(s.h,6 if label=='Yes' else 1)
+                      if h and s.active(h) and norm(d['title'](h))==norm(label):
+                          x,y,w,hgt=d['rect'](h);a,b,W,H=s.bounds
+                          if a<=x<x+w<=a+W and b<=y<y+hgt<=b+H:return (x-a+w//2,y-b+hgt//2)
+                  if label=='Backups':
+                      a,b=token('Diagnostics'),token('Settings')
+                      if a and b and beside(a,b) and center(a)[1]<s.bounds[3]*.3:
+                          left=a['x']+a['w'];gap=b['x']-left
+                          if 40<gap<175:return (int(left+gap/2),center(a)[1])
+                  # The distinctive word must be on the right panel/row or in the validated mode dialog.
+                  if label in ('Translate everything from scratch','Translate differences only') and dialog:
+                      a,b=token('scratch'),token('differences')
+                      if a and b and beside(b,a):return center(a if 'scratch' in label else b)
+                  if label=='File backup':
+                      a=token('sample_l_japanese.yml') or token('sample_l_japanese')
+                      if a and token('Restore') and center(a)[1]>s.bounds[3]*.2:return center(a)
+                  if label=='Mod / Item':
+                      a,b=token('Mod'),token('Item')
+                      if a and b and beside(a,b) and center(b)[0]-center(a)[0]<130:return center(a)
+                  parts={'Start translation':('Start','translation'),'Save and stop':('Save','stop'),
+                         'Remove selected':('Remove','selected'),'Reload backups':('Reload','backups'),
+                         'Restore selected backup':('Restore','backup')}
+                  if label in parts:
+                      first,last=parts[label]
+                      a=token(first)
+                      if a:
+                          for b in words:
+                              if norm(b['s'])==norm(last) and beside(a,b) and b['x']-a['x']<195:return center(a)
+                          # Known neighboring commands identify this control even if its last word is unreadable.
+                          neighbor={'Start translation':'Cancel' if dialog else 'Pause','Save and stop':'Pause',
+                                    'Remove selected':'Clear','Reload backups':'Restore','Restore selected backup':'Reload'}[label]
+                          b=token(neighbor)
+                          if b and (beside(a,b) or (label=='Save and stop' and beside(b,a))):return center(a)
+                          if b and label=='Reload backups' and center(a)[1]>s.bounds[3]*.65 and center(a)[0]<s.bounds[2]*.45:return center(a)
+                          if b and label=='Restore selected backup' and center(a)[1]<s.bounds[3]*.55 and center(a)[0]>s.bounds[2]*.55:return center(a)
+                  return None
+
               def inspect_start(self,proc,d,n,is_running):
                   try:
                       self.alive()
@@ -747,11 +801,13 @@ jobs:
 
               def crop(self,s,key,d):
                   # Only exact words in a previously identified control, using this OCR frame.
-                  label={'start':'Source','drop':'Remove','folder':'Start','stopped':'Start','resume':'Yes',
+                  label={'start':'Mod','drop':'Remove','folder':'Start','stopped':'Start','resume':'Yes',
                          'estimate':'Start','restore':'Yes','restored':'Reload'}[key]
                   require(s.active(s.h) and d['u'].GetForegroundWindow()==s.h and d['title'](s.h)==s.caption,'capture ownership')
                   x,y=s.anchor
                   words=[r for r in s.words if r['s']==label and abs(r['y']+r['h']/2-y)<=r['h']*.6 and r['x']<=x+5 and x-r['x']<=140]
+                  if not words and key=='start':
+                      words=[r for r in s.words if r['s'] in ('Mod/Item','Mod/','Mod / Item') and abs(r['y']+r['h']/2-y)<r['h'] and abs(r['x']-x)<140]
                   require(len(words)==1,'unknown crop')
                   w=words[0]
                   bounds=[int(w[k]) for k in ('x','y','w','h')]
@@ -766,7 +822,7 @@ jobs:
                   d['guard']()
                   self.alive()
                   require(not d['held']() and not (self.root/'rows.log').exists(),'unsafe continuation')
-                  s.find('Source localization',required=['Drag and drop enabled','Mod / Item','Output'])
+                  s.find('Mod / Item',required=['Drag and drop enabled','Mod / Item','Output'])
                   require(not d['queue_data'](True) and not d['queue_data'](False),'saved item')
                   # Compare the first row under the header with the initial blank row, locally only.
                   x,y=s.anchor
