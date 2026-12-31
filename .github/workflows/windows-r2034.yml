@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'af4bae9d6bfff39986208ebac13cdb36dd8d1781' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '3542f11d8b742fdf51e83bdde2dda8e2b586db01' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -220,10 +220,10 @@ jobs:
               try:trace(*args)
               except Exception:pass
 
-          def pointer(app,target,dest,src=None,confirm=None):
+          def pointer(app,target,dest,src=None,confirm=None,slide=None):
               origin=src[0] if src else target
-              a=src[1] if src else dest
-              path=[(a[0]+(dest[0]-a[0])*i//48,a[1]+(dest[1]-a[1])*i//48) for i in range(49)] if src else [dest]
+              a=src[1] if src else slide or dest
+              path=[(a[0]+(dest[0]-a[0])*i//48,a[1]+(dest[1]-a[1])*i//48) for i in range(49)] if src or slide else [dest]
               def safe():
                   guard()
                   verify_window(app,target,app.caption,app.bounds,(origin,target))
@@ -257,12 +257,14 @@ jobs:
                   for xy in path[1:]:
                       safe()
                       check(held() and cursor()==last and point(xy) in (origin,target),'drag interrupted')
+                      if slide:verify_child(app,app.pin,xy)
                       check(u.SetCursorPos(*xy),'pointer move')
                       last=xy;time.sleep(.023)
                   if src:
                       time.sleep(.30)
                       verify_child(app,app.pin,dest)
                   safe()
+                  if slide:verify_child(app,app.pin,dest)
                   check(cursor()==dest and point(dest)==target and held(),'release target')
                   done=True
               finally:
@@ -714,9 +716,14 @@ jobs:
                   # view/delete strip. Never choose either button of the second strip.
                   def choices():
                       for right,items in self.groups.items():
-                          if len(items)!=4:continue
-                          action,files,table,detail=items
-                          if [len(self.kids(p)) for p in items]!=[2,3,3,1]:continue
+                          if len(items) not in (3,4):continue
+                          action,files,table=items[:3]
+                          if [len(self.kids(p)) for p in items[:3]]!=[2,3,3]:continue
+                          # main.py 5644: packed last. Even when clipped it must exist with one child.
+                          rest=[h for h in self.nodes if self.parent(h)==right and h not in items[:3]]
+                          if len(rest)!=1 or sum(self.parent(h)==rest[0] for h in self.nodes)!=1:continue
+                          if len(items)==4 and len(self.kids(items[3]))!=1:continue
+                          if len(items)==3 and (self.nodes[rest[0]][3] or self.bottom(right)-self.bottom(table)>20):continue
                           if not self.bottom(action)<=self.y(files)<self.bottom(files)<=self.y(table):continue
                           label,restore=sorted(self.kids(action),key=self.x)
                           if self.right(label)+8!=self.x(restore) or self.kids(restore):continue
@@ -844,7 +851,7 @@ jobs:
               check(rect(child)==box,'child bounds')
               check(inside(box,xy) and u.WindowFromPoint(wt.POINT(*xy))==child,'child changed')
 
-          def resolve(s,label,dialog,required):
+          def resolve(s,label,dialog,required,prepare=False):
               nodes=children_of(s)
               remember(s,nodes)
               audit.lookup='layout'
@@ -855,11 +862,14 @@ jobs:
                       if len(re.findall(r'\bUnresolved\s*:',s.text))!=1 or not re.search(r'\bUnresolved\s*:\s*0\s+items\b',s.text):return s.pending('unresolved')
                   elif norm(item) not in norm(s.text):return s.pending('required-'+str(i))
               layout=Layout(s,nodes)
+              if not dialog and not in_view(layout,label,required,prepare):return s.pending('viewport')
               pin=layout.choose(label,dialog)
               if pin:
                   if 'Stopped (cache saved)' in required and not layout.stopped_status():return s.pending('progress')
                   if label in ('File backup','Restore selected backup') or (label=='Yes' and hasattr(s,'restore')):
                       restore_target(s,label,nodes)
+                  if not dialog and label=='Start translation' and not required:
+                      layout.display(layout.bank[2],'Save and stop')
                   if layout.missing:unverified(s,'display '+' / '.join(layout.missing))
                   s.bank=getattr(layout,'bank',None)
                   return pin
@@ -868,7 +878,8 @@ jobs:
               def match():
                   audit.current=False
                   if s.view(dialog) is None:return
-                  return resolve(s,label,dialog,required) or s.pending('layout')
+                  return resolve(s,label,dialog,required,True) or s.pending('layout')
+              s.scroll_state=None
               s.search_end=time.monotonic()+30
               s.pin=wait('control '+label,match,30)
               check(time.monotonic()<min(deadline,s.search_end),'time budget')
@@ -970,6 +981,31 @@ jobs:
                   print('DIAG END',key,flush=True)
                   s.logged=s.evidence
               except Exception as exc:print('DIAG unavailable',last_stage,reason,type(exc).__name__,flush=True)
+
+          def scroll_once(l,rail,identity,offset,end,start=None):
+              s=l.s
+              count=s.scroll_state[2] if s.scroll_state else 0
+              check(count<6 and audit.accepted is None and s.main==s.h and s.caption==main_title,'scroll changed')
+              check(not l.kids(rail) and l.nodes[rail][1]=='TkChild','scroll changed')
+              pin=(rail,l.parent(rail),l.box(rail),start or end)
+              def confirm():
+                  guard()
+                  check(not held() and cursor()==pin[-1],'cursor changed')
+                  check(all(inside(s.bounds,pt) for pt in (pin[-1],end)),'bounds')
+                  fresh=children_of(s)
+                  check(all(fresh.get(k)==l.nodes[k] for k in (rail,l.parent(rail),identity[2],identity[3])),'scroll changed')
+                  verify_window(s,s.main,main_title,s.bounds,(s.main,))
+                  verify_child(s,pin)
+                  verify_child(s,pin,end)
+                  guard()
+                  check(not held() and cursor()==pin[-1] and u.GetForegroundWindow()==s.main,'cursor changed')
+                  check(time.monotonic()+2<min(s.search_end,deadline),'time budget')
+              if not count:evidence(s,'before scroll')
+              print('SCROLL',last_stage,count+1,'bar',l.box(rail),'offset',offset,flush=True)
+              s.pin=pin
+              pointer(s,s.main,end,confirm=confirm,slide=start)
+              s.scroll_state=identity,offset,count+1,rail,l.nodes[rail]
+              return False  # wait() obtains fresh OCR, descendants and actual motion.
           '@ | Set-Content layout.py -Encoding UTF8
 
       - name: Prepare queue controls
@@ -1286,7 +1322,14 @@ jobs:
               win,menu=wait('own Add YAML files menu',popup,5)
               x,y=s.anchor
               left,top,w,h=rect(win)
-              check(left-10<=s.xy[0]+x<=left+w+10 and abs(top-s.xy[1]-y)<60,'unrelated menu')
+              # A menu opened above Add can be taller than the distance to the screen edge.
+              def attached():
+                  if abs(top-s.xy[1]-y)<60:return True
+                  child,parent,box,pt=s.pin
+                  return (pt==(s.xy[0]+x,s.xy[1]+y) and abs(top+h-box[1])<=2 and
+                          u.GetAncestor(child,2)==s.main and u.GetAncestor(child,1)==parent and
+                          owner(child)==s.pid and rect(child)==box and u.IsWindowVisible(child) and u.IsWindowEnabled(child))
+              check(left-10<=s.xy[0]+x<=left+w+10 and attached(),'unrelated menu')
               r=wt.RECT()
               check(bind(u,'GetMenuItemRect',I,H,H,I,P(wt.RECT))(None,menu,0,c.byref(r)),'menu rect')
               def click(h,xy,front,verify):
@@ -1308,7 +1351,7 @@ jobs:
                   check(not held(),'button down')
               def same_menu():
                   box=wt.RECT()
-                  return (popup()==(win,menu) and u.GetMenuItemRect(None,menu,0,c.byref(box)) and
+                  return (popup()==(win,menu) and attached() and u.GetMenuItemRect(None,menu,0,c.byref(box)) and
                           bytes(box)==bytes(r) and not (bind(u,'GetMenuState',D,H,I,D)(menu,0,0x400)&3))
               click(win,((r.left+r.right)//2,(r.top+r.bottom)//2),(s.main,win),same_menu)
               choose_file(s,click,send,message,window_class)
@@ -1319,6 +1362,35 @@ jobs:
               s.button('Remove selected')
               wait('removed Add',lambda:not queue_data(True) and not queue_data(False))
               print('VERIFIED INPUT add')
+
+          def history_view(l,prepare):
+              s=l.s
+              group=l.backup()
+              if not group:return False
+              _,tree,restore=group
+              rows=l.words_in(tree)
+              kind=locate(rows,'File backup',True)
+              if not kind:return False
+              # First two columns >=255, state starts at >=410, ends at >=740.
+              # Only pan a clipped state column while the type still has room on the left.
+              left=int(kind[0]['x']+s.xy[0]-l.x(tree))
+              table=l.parent(tree)
+              identity=(s.h,s.bounds,tree,table,restore)
+              if getattr(s,'scroll_state',None):
+                  prior,offset,count,rail,node=s.scroll_state
+                  check(prior==identity and l.nodes.get(rail)==node,'scroll changed')
+                  check(left<offset,'scroll stalled')
+              if locate(rows,s.restore[0].name,True):return True
+              if not prepare or left<135 or l.box(tree)[2]-left>=485:return False
+              bars=[h for h in l.kids(table) if l.y(h)==l.bottom(tree) and
+                    l.x(h)==l.x(tree) and l.right(h)==l.right(tree)]
+              if len(bars)!=1:return False
+              rail=bars[0]
+              x,y,w,height=l.box(rail)
+              if not 8<=height<=32 or w<400:return False
+              # Move within the horizontal thumb, never a row, a header or the delete strip.
+              start=(x+w//3,y+height//2)
+              return scroll_once(l,rail,identity,left,(start[0]+w//14,start[1]),start)
           '@ | Set-Content controls.py -Encoding UTF8
           @'
           from pathlib import Path
@@ -1477,6 +1549,7 @@ jobs:
                       'restore message unreadable':'restore-message','restore target mismatch':'restore-target',
                       'dialog changed':'picker-change','wrong file':'picker-file','picker entry':'picker-entry',
                       'UNVERIFIED incomplete observations':'incomplete',
+                      'scroll changed':'scroll-change','scroll stalled':'scroll-stalled','viewport changed':'viewport-change',
                       'first stamp':'hold-stamp','hold expired':'hold-expired','hold reserve':'hold-reserve'}.get(exc.args[0],'other')
 
           def verify_window(s,h,caption,bounds,front):
@@ -1695,6 +1768,65 @@ jobs:
                           and length.value<len(value)-1 and value.value==str(source) and picker()==pin)
               check(same_file(),'wrong file')
               click(ok,middle(button[2]),(h,),same_file)
+
+          # One policy: only move a proved scrollbar, then remeasure before any action.
+          def enclosed(l,h,view,pad=0):
+              return (l.x(view)<=l.x(h)<l.right(h)<=l.right(view) and
+                      l.y(view)<=l.y(h)<l.bottom(h)<=l.bottom(view)-pad)
+
+          def exposed(l,h):
+              x,y,w,height=l.box(h)
+              return all(inside(l.s.bounds,p) and l.hits(p)==h for p in
+                         ((x+1,y+1),middle(l.box(h)),(x+w-2,y+height-2)))
+
+          def in_view(l,label,required,prepare):
+              s=l.s
+              if label=='File backup':return history_view(l,prepare)
+              if label not in ('Start translation','Save and stop','Add'):return True
+              if label=='Add':
+                  target=l.add()
+                  if not target:return False
+                  body=l.parent(l.parent(l.parent(target)))
+                  targets=(target,)
+                  pad=0
+              else:
+                  if not l.action(label):return False
+                  actions=l.parent(l.bank[0])
+                  body=l.parent(actions)
+                  items=l.kids(body)
+                  tail=items[items.index(actions)+1:]
+                  if len(tail)!=3:return False
+                  status,bar,log=tail
+                  if l.kids(status) or l.kids(bar) or not l.kids(log):return False
+                  if not l.bottom(actions)<=l.y(status)<l.bottom(status)<=l.y(bar)<l.bottom(bar)<=l.y(log):return False
+                  targets=(*l.bank,status)
+                  # Observed top growth 30 px. Leave another 30 px for wrapping.
+                  pad=60 if label=='Start translation' and not required else 0
+              view=l.parent(body)
+              if not view or l.kids(view)!=[body] or l.x(body)!=l.x(view) or l.right(body)!=l.right(view):return False
+              identity=(s.h,s.bounds,view,body,targets)
+              if label!='Add' and getattr(s,'view_id',identity)!=identity:raise RuntimeError('viewport changed')
+              if getattr(s,'scroll_state',None):
+                  prior,offset,count,rail,node=s.scroll_state
+                  check(prior==identity and l.nodes.get(rail)==node,'scroll changed')
+                  check(l.y(body)-l.y(view)<offset,'scroll stalled')
+              gap=l.bottom(view)-max(l.bottom(h) for h in targets)
+              if gap<pad:
+                  if not prepare or label=='Save and stop' or audit.accepted is not None:return False
+                  # A sibling of the canvas, never the inner Treeview's vertical bar.
+                  bars=[h for h in l.kids(l.parent(view)) if h!=view]
+                  if len(bars)!=1:return False
+                  rail=bars[0]
+                  x,y,w,height=l.box(rail)
+                  if not (x==l.right(view) and y==l.y(view) and height==l.box(view)[3] and 8<=w<=32 and height>4*w):return False
+                  if l.bottom(body)<=l.bottom(view):return False
+                  return scroll_once(l,rail,identity,l.y(body)-l.y(view),(x+w//2,y+height-w//2))
+              if not all(enclosed(l,h,view,pad) and exposed(l,h) for h in targets):return False
+              s.scroll_state=None
+              if label!='Add':
+                  s.view_id=identity
+                  print('VIEW',label,'viewport',l.box(view),'save',l.box(l.bank[2]),'progress',l.box(status),'gap',gap)
+              return True
           '@ | Set-Content checks.py -Encoding UTF8
 
       - name: Prepare watch and stub
