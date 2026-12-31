@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '018466a6a4a2d263ff86153237e82d18bf7325f8' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '343de46d9533e55ef5fef28176f1961147ce51a3' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -341,7 +341,10 @@ jobs:
                       s.find('Reload backups')
                       s.shot('restored')
                   stage('normal close '+str(number))
-                  close_and_verify(proc,marker,s.close,number)
+                  try:close_and_verify(proc,marker,s.close,number)
+                  except Exception:
+                      if number==2:dialog_stop(s,'close')
+                      raise
               except Exception:
                   note('stop')
                   raise
@@ -639,8 +642,12 @@ jobs:
                   check(not any(t in norm(self.text) for t in ('usersrunner','usersadmin','runneradmin','githubtoken','password','smartscreen','kaspersky','securitywarning','accessdenied')),'unexpected window')
                   return words
               def find(self,label,dialog=False,required=()):
+                  if label in ('OK','Yes'):
+                      self.dialog_reported=False
+                      self.ok_choice=None
                   try:self.anchor=search(self,label,dialog,required)
                   except Exception:
+                      dialog_stop(self,label)
                       restore_ocr(self,label)
                       raise
                   return self.anchor
@@ -973,6 +980,57 @@ jobs:
               check(raw!=previous,'stale result')
               return json.loads(raw.decode('utf-8-sig'),object_pairs_hook=unique)
 
+          def visible_buttons(nodes):
+              return [h for h,(_,cls,_,visible,_) in nodes.items() if cls=='Button' and visible]
+
+          def button_name(s,h):
+              return title(h) or native_text(s,h)
+
+          def ok_button(s,nodes):
+              # A disabled second visible button still rules out a single-button notice.
+              if kind(s.h)!='#32770' or owner(s.h)!=s.pid or title(s.h)!='Paradox Localization Translator':return
+              visible=visible_buttons(nodes)
+              if len(visible)!=1:return
+              h=visible[0]
+              parent,_,_,_,enabled=nodes[h]
+              if parent!=s.h or not enabled:return
+              number=bind(u,'GetDlgCtrlID',I,H)(h)
+              if number in (1,2) and button_name(s,h)=='OK':return h,number
+
+          def dialog_stop(s,label):
+              if label not in ('Yes','OK','close') or getattr(s,'dialog_reported',False):return
+              s.dialog_reported=True
+              from types import SimpleNamespace
+              chosen=getattr(s,'ok_choice',None) if label=='OK' else None
+              data=dict(standard=False,tk=False,pid=False,title=False,active=False,visible=-1,enabled=-1,
+                        static=-1,buttons=[],complete=False,chosenId=chosen[1] if chosen else -1)
+              try:
+                  h=u.GetForegroundWindow()
+                  cls=kind(h)
+                  data.update(standard=cls=='#32770',tk=cls=='TkTopLevel',pid=bool(h and owner(h)==s.pid))
+                  if data['pid']:
+                      data.update(title=title(h)==(main_title if label=='close' else 'Paradox Localization Translator'),
+                                  active=bool(u.IsWindowVisible(h) and u.IsWindowEnabled(h)))
+                      view=SimpleNamespace(h=h,pid=s.pid)
+                      nodes=children_of(view)
+                      visible=visible_buttons(nodes)
+                      data.update(visible=len(visible),enabled=sum(nodes[b][4] for b in visible),
+                                  static=sum(p==h and cls=='Static' and v for p,cls,_,v,_ in nodes.values()))
+                      for b in visible:
+                          parent,_,box,_,enabled=nodes[b]
+                          row=dict(id=bind(u,'GetDlgCtrlID',I,H)(b),direct=parent==h,enabled=enabled,
+                                   chosen=bool(chosen and b==chosen[0]),
+                                   child=bool(bind(u,'GetWindow',H,H,D)(b,5)),
+                                   point=u.WindowFromPoint(wt.POINT(*middle(box)))==b,read=False,name=False)
+                          data['buttons'].append(row)
+                          if data['standard'] and parent==h:
+                              try:text=button_name(view,b)
+                              except (RuntimeError,TimeoutError,OSError):continue
+                              row.update(read=bool(text),name=(norm(text)=='yes' if label=='Yes' else text=='OK'))
+                      data['complete']=True
+              except Exception:pass
+              print('DIALOG STOP',label,json.dumps(data,separators=(',',':')),flush=True)
+
           class Completion:
               # Snapshot immediately before resume. Never accept a prior interrupted run.
               def __init__(self,out):
@@ -1029,8 +1087,7 @@ jobs:
                       if re.fullmatch(r'Unresolved: [1-9][0-9]* items',lines[3]):self.state='positive'
                       elif lines[1]=='Completed: 1/1 items' and lines[3]=='Unresolved: 0 items':self.state='zero'
                   else:
-                      check(sum(1 for parent,cls,_,visible,_ in nodes.values()
-                                if parent==s.h and cls=='Button' and visible)==1,'unexpected dialog')
+                      check(s.ok_choice and ok_button(s,nodes)==s.ok_choice,'unexpected dialog')
                       try:self.state=self.saved()
                       except (OSError,ValueError,KeyError,TypeError):raise RuntimeError('result unavailable') from None
                   check(self.state=='zero','completion count')
@@ -1286,12 +1343,18 @@ jobs:
                   if dialog:
                       if label in ('Yes','OK'):
                           if s.kind!='#32770' or s.caption!='Paradox Localization Translator':return
-                          target=u.GetDlgItem(s.h,6 if label=='Yes' else 1)
-                          if target not in self.nodes or self.nodes[target][1]!='Button':return
-                          native=hasattr(s,'completion') or hasattr(s,'restore')
-                          text=norm(title(target))
-                          if native and not text:text=norm(native_text(s,target))
-                          if native or text:check(text==norm(label),'label changed')
+                          if label=='OK':
+                              choice=ok_button(s,self.nodes)
+                              if not choice:return
+                              target=choice[0]
+                              native=True
+                          else:
+                              target=u.GetDlgItem(s.h,6)
+                              if target not in self.nodes or self.nodes[target][1]!='Button':return
+                              native=hasattr(s,'restore')
+                              text=norm(title(target))
+                              if native and not text:text=norm(native_text(s,target))
+                              if native or text:check(text==norm(label),'label changed')
                       else:
                           if s.kind!='TkTopLevel':return
                           if s.method:
@@ -1370,6 +1433,9 @@ jobs:
                   if self.hits(pt)!=target:
                       if s.method and audit.step!='after-confirm-ocr':s.method.covered(pt)
                       return
+                  if label=='OK':
+                      check(s.ok_choice is None or choice==s.ok_choice,'child changed')
+                      s.ok_choice=choice
                   return (target,parent,box,pt)
 
           def verify_child(s,pin,pt=None):
@@ -1430,6 +1496,8 @@ jobs:
                   check(again==pin and s.bank==bank,'child changed')
                   if label in ('File backup','Restore selected backup') or (label in ('Yes','OK') and hasattr(s,'restore')):
                       restore_target(s,label,children_of(s))
+                  if label=='OK':
+                      check(ok_button(s,children_of(s))==s.ok_choice,'child changed')
                   audit.step='before-press'
                   guard()
                   check(not held() and cursor()==dest,'cursor changed')
@@ -1443,6 +1511,7 @@ jobs:
                   else:check(time.monotonic()<min(deadline,s.search_end),'time budget')
               verify_child(s,pin)
               pressed_ns=pointer(s,h,dest,confirm=confirm)
+              if label=='OK':print('DIALOG OK id',s.ok_choice[1],'restore',hasattr(s,'restore'),flush=True)
               if label=='Start translation' and dialog:audit.resume_ns=pressed_ns
               if label=='Start translation' and not dialog:s.started_bank=s.bank
 
@@ -1626,6 +1695,7 @@ jobs:
                   time.sleep(.35)
                   return m
               except Exception:
+                  dialog_stop(s,label)
                   restore_ocr(s,label)
                   if m:
                       if audit.step!='method-request':
