@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '8c00d64f056f97fbf07d9b68e05097191bf6292d' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == 'cac4d305c6f74a67bd3b1f52dc613fe258198ab2' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     steps:
@@ -89,7 +89,13 @@ jobs:
               if {![winfo ismapped $w]} continue
               set k [winfo class $w]
               if {$k eq "Treeview" && [join [$w cget -columns]] eq "mod input output status"} {set t $w}
-              if {$k eq "TMenubutton" && [$w cget -text] eq "Add"} {set a $w}
+              if {![winfo viewable $w]} continue
+              if {$k eq "TMenubutton"} {
+                  set menu [$w cget -menu]
+                  if {![catch {$menu entrycget 0 -command} cmd]} {
+                      if {[regexp {^[0-9]+add_files$} $cmd]} {set a $w}
+                  } elseif {[$w cget -text] eq "Add"} {set a $w}
+              }
               set b [bind $w <<Drop>>]
               if {[regexp {^([0-9]+on_drop_paths) } $b -> c] && [lindex $b 8] eq "%D" && [lindex $b 13] eq "%T"} {
                   lappend hooks $c; lappend ::qa_sites $w
@@ -99,6 +105,14 @@ jobs:
           """
           WATCH = r"""
           set ::qa_events {}
+          set ::qa_xd [dict create Enter 0 Position 0 Drop 0]
+          proc ::qa_hop {key args} {dict incr ::qa_xd $key}
+          foreach key {Enter Position Drop} {
+              foreach prefix {::tkdnd::xdnd ::xdnd} {
+                  set h ${prefix}::HandleXdnd$key
+                  if {[llength [info commands $h]]} {trace add execution $h enter [list ::qa_hop $key]}
+              }
+          }
           set ::qa_t $t; set ::qa_a $a
           set ::qa_expected [encoding convertfrom utf-8 [binary format H* EXPECTED]]
           proc ::qa_view {} {
@@ -164,6 +178,10 @@ jobs:
               state=inspect(s,'return [::qa_view]')
               check(re.fullmatch(r'\d+ [01] [01]',state),'view')
               print('AFTER rows add-disabled tree-disabled',state)
+              try:
+                  hops=inspect(s,'return [dict values $::qa_xd]')
+                  if re.fullmatch(r'\d+ \d+ \d+',hops):print('XDND enter position drop',hops)
+              except Exception:pass
               pending=int(inspect(s,'return [llength $::qa_pending]'))
               events=inspect(s,'return [join $::qa_events ";"]').split(';')
               print('RECEIVER unfinished',pending,'completed',sum(bool(e) for e in events))
@@ -209,7 +227,8 @@ jobs:
               robot('click',x,y)
               menu=wait('Add menu',lambda:inspect(s,SCAN+r"""
           set m [$a cget -menu]
-          if {![winfo ismapped $m] || [$m entrycget INDEX -label] ne "LABEL"} {return ""}
+          if {![winfo ismapped $m]} {return ""}
+          if {[$m entrycget INDEX -label] ne "LABEL" && ![regexp [lindex {{^[0-9]+add_files$} {^[0-9]+add_folder$}} INDEX] [$m entrycget INDEX -command]]} {return ""}
           return [list [expr {[winfo rootx $m]+20}] [expr {[winfo rooty $m]+[$m yposition INDEX]+([$m yposition 1]-[$m yposition 0])/2}]]
           """.replace("INDEX",pos).replace("LABEL",label)))
               robot('click',*menu.split())
@@ -645,7 +664,7 @@ jobs:
           while {[llength $todo]} {
               set w [lindex $todo 0]
               set todo [concat [lrange $todo 1 end] [winfo children $w]]
-              if {![winfo ismapped $w]} continue
+              if {![winfo viewable $w]} continue
               set top [winfo toplevel $w]
               set kind [winfo class $w]
               set x [winfo rootx $w]
@@ -657,9 +676,9 @@ jobs:
               }
               if {$kind eq "TNotebook"} {
                   foreach t [$w tabs] {
-                      if {[$w tab $t -text] ne "Backups"} continue
+                      if {[$w tab $t -text] ne "Backups" && !([llength [$w tabs]]==13 && [$w index $t]==10 && [$w tab 9 -text] eq "Diagnostics" && [$w tab 11 -text] eq "Settings")} continue
                       for {set i 2} {$i<$width} {incr i 3} {
-                          if {[$w identify tab $i 10] eq [$w index $t]} {
+                          if {![catch {$w index @$i,10} idx] && $idx eq [$w index $t]} {
                               lappend lines [join [list Tab $top [expr {$x+$i}] $y 10 20 Backups] "\t"]
                               break
                           }
@@ -679,6 +698,20 @@ jobs:
                   if {$kind in {TButton Button}} {
                       if {[$w cget -state] eq "disabled"} continue
                       set kind Button
+                      set labels {remove_queue {Remove selected} start_queue {Start translation} save_and_stop {Save and stop} _refresh_backup_restore_entries {Reload backups} _restore_selected_backup {Restore selected backup}}
+                      if {$top eq "." && [regexp {^[0-9]+([a-z_]+)$} [$w cget -command] -> id] && [dict exists $labels $id]} {
+                          set label [dict get $labels $id]
+                      } elseif {$top ne "."} {
+                          set peers [winfo children [winfo parent $w]]
+                          set i [lsearch -exact $peers $w]
+                          if {[winfo name $w] in {yes ok} && [winfo class $top] eq "Dialog"} {
+                              set label [string totitle [winfo name $w]]
+                          } elseif {[llength $peers]==3 && $i in {0 1} && ![catch {[lindex $peers 2] cget -text} last] && $last eq "Cancel" && [[lindex $peers [expr {1-$i}]] cget -text] eq [lindex {{Translate differences only} {Translate everything from scratch}} [expr {1-$i}]]} {
+                              set label [lindex {{Translate differences only} {Translate everything from scratch}} $i]
+                          } elseif {[llength $peers]==2 && $i==0 && ![catch {[lindex $peers 1] cget -text} last] && $last eq "Cancel" && $label eq ""} {
+                              set label {Start translation}
+                          }
+                      }
                   } else {set kind Text}
                   set label [string map [list "\t" " " "\r" " " "\n" " "] $label]
                   lappend lines [join [list $kind $top $x $y $width $height $label] "\t"]
@@ -720,7 +753,14 @@ jobs:
                       return hits[0] if hits else None
                   return wait(kind+' '+text,match)
               def hit(self,kind,text,dialog=False):
-                  row=self.find(kind,text,dialog)
+                  if kind=='Row':
+                      def single():
+                          rows=[r for r in self.view() if r[0]=='Row' and r[1]=='.' and r[6].startswith(text[1:].split(':')[0]+':')]
+                          hits=[r for r in rows if re.search(text,r[6],re.I)]
+                          if len(hits)==1:return hits[0]
+                          if len(rows)==1 and ('mod input' in text or 'sample_l_japanese' in rows[0][6]):return rows[0]
+                      row=wait('single verified row',single)
+                  else:row=self.find(kind,text,dialog)
                   x,y,w,h=map(int,row[2:6])
                   check(w>=10 and h>=10 and 0<=x+w//2<1920 and 0<=y+h//2<1200,'control not visible')
                   stage('click '+kind+' '+text)
@@ -1027,18 +1067,21 @@ jobs:
           class Pointer {
               static final int LEFT = InputEvent.BUTTON1_DOWN_MASK;
           static Point item(java.awt.image.BufferedImage before, java.awt.image.BufferedImage after) throws Exception {
-                  int first=-1,last=-1;
+                  int first=-1,last=-1,left=before.getWidth();
                   for(int y=0;y<before.getHeight();y++){
                       int changed=0;
                       for(int x=0;x<before.getWidth();x++)
                           if(before.getRGB(x,y)!=after.getRGB(x,y)) changed++;
                       if(changed>=30) {
                           if(first<0)first=y;
+                          int i=0;
+                          while(i<left && before.getRGB(i,y)==after.getRGB(i,y)) i++;
+                          left=i;
                           last=y;
                       }
                   }
                   if(first<0 || last-first<6 || last-first>55)throw new IOException("selection");
-                  return new Point(25,(first+last)/2);
+                  return new Point(left+14,(first+last)/2);
               }
               static void chord(Robot r,int code){
                   r.keyPress(KeyEvent.VK_CONTROL);
@@ -1049,7 +1092,7 @@ jobs:
               static Point select(Robot r,String path)throws Exception {
                   chord(r,KeyEvent.VK_2);
                   r.keyPress(KeyEvent.VK_ESCAPE);r.keyRelease(KeyEvent.VK_ESCAPE);r.delay(300);
-                  Rectangle area=new Rectangle(1770,110,570,350);
+                  Rectangle area=new Rectangle(1620,110,720,350);
                   var before=r.createScreenCapture(area);
                   chord(r,KeyEvent.VK_A);
                   var after=r.createScreenCapture(area);
@@ -1085,9 +1128,8 @@ jobs:
                   Point source=select(r,args[3]);
                   try {
                       int sx=source.x, sy=source.y;
-                      r.keyPress(KeyEvent.VK_CONTROL);
                       r.delay(350); r.mouseMove(sx,sy); r.delay(120); r.mousePress(LEFT);
-                      for(int k=1;k<=90;k++) { r.mouseMove(sx+(x-sx)*k/90,sy+(y-sy)*k/90); r.delay(19); }
+                      for(int k=1;k<=90;k++) { if(k==6)r.keyPress(KeyEvent.VK_CONTROL); r.mouseMove(sx+(x-sx)*k/90,sy+(y-sy)*k/90); r.delay(19); }
                       r.delay(350);
                   } finally { r.mouseRelease(LEFT); r.keyRelease(KeyEvent.VK_CONTROL); r.delay(500); }
               }
