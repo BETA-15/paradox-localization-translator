@@ -1,0 +1,846 @@
+name: Inspect Windows v0.13.16 (R2034)
+'on':
+  push:
+    branches: ['check/windows-r2034']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inspect:
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Require an interactive hosted Windows session or stop unverified
+        shell: powershell
+        env:
+          HOST_CLASS: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:HOST_CLASS -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {throw 'UNVERIFIED hosted Windows only'}
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Desk {
+           [DllImport("user32.dll")] static extern IntPtr OpenInputDesktop(uint flags,bool inherit,uint access);
+           [DllImport("user32.dll")] static extern bool CloseDesktop(IntPtr h);
+           [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool GetUserObjectInformation(IntPtr h,int n,System.Text.StringBuilder b,int l,out int need);
+           [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+           public static bool Ready(){
+             var h=OpenInputDesktop(0,false,1); if(h==IntPtr.Zero)return false;
+             try{int n;var name=new System.Text.StringBuilder(256);return GetUserObjectInformation(h,2,name,512,out n)&&name.ToString()=="Default";}
+             finally{CloseDesktop(h);}
+           }
+          }
+          '@
+          if (![Environment]::UserInteractive -or (Get-Process -Id $PID).SessionId -eq 0 -or ![Desk]::Ready()) {throw 'UNVERIFIED no interactive desktop'}
+          $probe=[Windows.Forms.Form]::new()
+          try{
+            $probe.Text='R2034 synthetic desktop check'
+            $probe.Show()
+            $probe.Activate()
+            [Windows.Forms.Application]::DoEvents()
+            if([Desk]::GetForegroundWindow() -ne $probe.Handle){throw 'UNVERIFIED no foreground'}
+          }finally{$probe.Dispose()}
+          if(!(Get-Command python.exe -ErrorAction SilentlyContinue)){throw 'UNVERIFIED Python unavailable'}
+          if(Test-Path C:\PLT-R2034){throw 'UNVERIFIED occupied path'}
+          Write-Output 'PASS interactive hosted Windows desktop'
+      - name: Retrieve the pinned Windows executable only
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_ID: '52843169001'
+          BUILD_ATTEMPT: '1'
+          ARTIFACT_ID: '18279326979'
+          ZIP_SHA256: '6e2182c85197d4cb12e53152b675d9ca16b1caaf93448720d3cd639c96e640e8'
+          EXE_SHA256: '29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd'
+        run: |
+          @'
+          import hashlib, io, json, os, re, stat, subprocess, zipfile
+          from pathlib import Path
+
+          REPO = 'BETA-15/paradox-localization-translator'
+          SHA = '5dcf04982286a2e80b332ce85cec102377c43f68'
+          NAME = 'ParadoxLocalizationTranslator.exe'
+          def need(test, field):
+              if not test:
+                  raise SystemExit('STOP: ' + field)
+
+          def api(path):
+              need(os.getenv('GH_TOKEN'),'read token unavailable')
+              return subprocess.check_output(['gh','api','repos/'+REPO+'/actions/'+path], timeout=90)
+
+          def fetch(env, get, dest):
+              run, attempt, aid = (int(env[k]) for k in ('BUILD_ID','BUILD_ATTEMPT','ARTIFACT_ID'))
+              outer, inner = env['ZIP_SHA256'], env['EXE_SHA256']
+              need(min(run, attempt, aid)>0 and all(re.fullmatch('[a-f0-9]{64}', h) for h in (outer,inner)), 'missing pins')
+              for suffix in ('', f'/attempts/{attempt}'):
+                  r = json.loads(get(f'runs/{run}'+suffix))
+                  need((r['id'],r['run_attempt'],r['status'],r['conclusion'],r['head_sha'],r['head_branch'],
+                        r['event'],r['path'],r['repository']['full_name']) ==
+                       (run,attempt,'completed','success',SHA,'main','workflow_dispatch','.github/workflows/build.yml',REPO), 'build mismatch')
+              a = json.loads(get(f'artifacts/{aid}'))
+              need((a['id'],a['name'],a['digest'],a['expired'],a['workflow_run']['id'],a['workflow_run']['head_sha']) ==
+                   (aid,'ParadoxLocalizationTranslator-Windows','sha256:'+outer,False,run,SHA), 'artifact mismatch')
+              blob = get(f'artifacts/{aid}/zip')
+              need(len(blob)==17219721 and hashlib.sha256(blob).hexdigest()==outer, 'zip mismatch')
+              with zipfile.ZipFile(io.BytesIO(blob)) as z:
+                  need(z.namelist()==[NAME], 'members')
+                  m = z.infolist()[0]
+                  need(64 <= m.file_size <= 256*1024**2 and stat.S_IFMT(m.external_attr>>16) in (0,stat.S_IFREG), 'entry type/size')
+                  data = z.read(m)
+              need(len(data)==17417821 and hashlib.sha256(data).hexdigest()==inner and data[:2]==b'MZ'
+                   and data[int.from_bytes(data[60:64],'little'):][:6]==b'PE\0\0\x64\x86', 'EXE mismatch')
+              dest.mkdir(mode=0o700)
+              with (dest/NAME).open('xb') as f:
+                  f.write(data)
+
+              print('Verified build, attempt, artifact, ZIP, EXE, bytes:', SHA, run, attempt, aid, outer, inner, len(data))
+
+          if __name__ == '__main__':
+              fetch(os.environ, api, Path(r'C:\PLT-R2034'))
+          '@ | python.exe -I -
+          if($LASTEXITCODE -ne 0){throw 'Artifact verification failed'}
+      - name: Prepare the isolated Windows inspection driver
+        shell: powershell
+        env:
+          HOST_CLASS: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-Location C:\PLT-R2034
+          @'
+          from ctypes import wintypes as wt
+          import subprocess as sp, os, json, re, sys, time, hashlib, base64, ctypes as c
+          from pathlib import Path
+
+          here=Path.cwd()
+          root=here/'trial'
+          cfg=root/'data'/'設定'
+          source=root/'sample_l_english.yml'
+          folder_input=root/'demo'/'localization'
+          session=cfg/'session.json'
+          state=cfg/'runtime_state.json'
+          binary=here/'ParadoxLocalizationTranslator.exe'
+          last_stage='hosted Windows'
+          frame=here/'frame.png'
+          H=wt.HANDLE
+          I=wt.INT
+          D=wt.DWORD
+          P=c.POINTER
+          class Entry(c.Structure):
+              _fields_=[('size',D),('usage',D),('pid',D),('heap',c.c_size_t),('mod',D),('threads',D),('parent',D),('pri',wt.LONG),('flags',D),('name',wt.WCHAR*260)]
+
+          def bind(lib,name,result,*args):
+              f=getattr(lib,name)
+              f.argtypes=args; f.restype=result
+              return f
+
+          def setup():
+              global u,k,job
+              u=c.WinDLL('user32',use_last_error=True)
+              k=c.WinDLL('kernel32',use_last_error=True)
+              bind(u,'GetForegroundWindow',H)
+              bind(u,'GetWindowThreadProcessId',D,H,P(D))
+              bind(u,'GetWindowTextW',I,H,wt.LPWSTR,I)
+              bind(u,'GetClassNameW',I,H,wt.LPWSTR,I)
+              bind(u,'GetWindowRect',I,H,P(wt.RECT))
+              bind(u,'WindowFromPoint',H,wt.POINT)
+              bind(u,'GetAncestor',H,H,D)
+              bind(u,'GetCursorPos',I,P(wt.POINT))
+              bind(u,'SetCursorPos',I,I,I)
+              bind(u,'GetAsyncKeyState',c.c_short,I)
+              bind(u,'mouse_event',None,D,D,D,D,c.c_size_t)
+              bind(u,'PostMessageW',I,H,D,wt.WPARAM,wt.LPARAM)
+              bind(u,'IsWindowEnabled',I,H)
+              bind(u,'IsWindowVisible',I,H)
+              check(bind(u,'SetThreadDpiAwarenessContext',H,H)(-4),'DPI')
+              bind(k,'CreateToolhelp32Snapshot',H,D,D)
+              bind(k,'Process32FirstW',I,H,P(Entry))
+              bind(k,'Process32NextW',I,H,P(Entry))
+              bind(k,'CloseHandle',I,H)
+              bind(k,'OpenProcess',H,D,I,D)
+              bind(k,'QueryFullProcessImageNameW',I,H,D,wt.LPWSTR,P(D))
+              # The driver owns a private job before any process under test is started.
+              check(c.sizeof(H)==8,'x64 required')
+              job=bind(k,'CreateJobObjectW',H,H,wt.LPCWSTR)(None,None)
+              limits=c.create_string_buffer(144)
+              D.from_buffer(limits,16).value=0x2000
+              check(job and bind(k,'SetInformationJobObject',I,H,I,H,D)(job,9,limits,144),'kill-on-close')
+              check(bind(k,'AssignProcessToJobObject',I,H,H)(job,-1),'job assignment')
+
+          def app_child(proc,pid):
+              snap=k.CreateToolhelp32Snapshot(2,0)
+              check(snap and snap!=H(-1).value,'snapshot')
+              item=Entry();item.size=c.sizeof(item)
+              try:
+                  ok=k.Process32FirstW(snap,c.byref(item))
+                  while ok and item.pid!=pid:ok=k.Process32NextW(snap,c.byref(item))
+                  if not ok or item.parent!=proc.pid:return False
+              finally:k.CloseHandle(snap)
+              handle=k.OpenProcess(0x1000,False,pid)
+              if not handle:return False
+              try:
+                  buf=c.create_unicode_buffer(32768);size=D(len(buf))
+                  return bool(k.QueryFullProcessImageNameW(handle,0,buf,c.byref(size))) and Path(buf.value)==binary
+              finally:k.CloseHandle(handle)
+
+          def owner(h):
+              ident=D()
+              check(h and u.GetWindowThreadProcessId(h,c.byref(ident)),'no owner')
+              return ident.value
+
+          def title(h):
+              buf=c.create_unicode_buffer(512);u.GetWindowTextW(h,buf,len(buf));return buf.value
+          def rect(h):
+              r=wt.RECT()
+              check(u.GetWindowRect(h,c.byref(r)),'bounds')
+              return r.left,r.top,r.right-r.left,r.bottom-r.top
+
+          def cursor():
+              p=wt.POINT()
+              check(u.GetCursorPos(c.byref(p)),'cursor')
+              return p.x,p.y
+
+          def held():
+              return bool(u.GetAsyncKeyState(1)&0x8000)
+
+          def point(xy):
+              return u.GetAncestor(u.WindowFromPoint(wt.POINT(*xy)),2)
+
+          def guard():
+              check(not any((root/name).exists() for name in ('STOP','BLOCKED')) and not (here/'cancel').exists(),'stop requested')
+              check(not any(u.GetAsyncKeyState(v)&0x8000 for v in (2,4,16,17,18,27,91,92)),'foreign input')
+
+          def pointer(app,target,dest,src=None):
+              origin=src[0] if src else target
+              a=src[1] if src else dest
+              path=[(a[0]+(dest[0]-a[0])*i//48,a[1]+(dest[1]-a[1])*i//48) for i in range(49)] if src else [dest]
+              def safe():
+                  guard()
+                  check(app.active(target) and title(target)==app.caption and rect(target)==app.bounds and u.GetForegroundWindow() in (origin,target),'focus or ownership')
+                  if src:check(owner(origin)==src[2].pid and src[2].poll() is None,'source')
+              safe()
+              check(u.GetForegroundWindow()==origin and not held() and point(dest)==target and point(a)==origin,'input busy')
+              check(all(point(p) in (target,origin) for p in path),'outside drag path')
+              check(u.SetCursorPos(*a),'move')
+              time.sleep(.08)
+              safe()
+              check(cursor()==a and point(a)==origin and not held(),'press')
+              done=False
+              try:
+                  u.mouse_event(2,0,0,0,0)
+                  time.sleep(.16 if src else .06)
+                  last=a
+                  for xy in path[1:]:
+                      safe()
+                      check(held() and cursor()==last and point(xy) in (origin,target),'drag interrupted')
+                      check(u.SetCursorPos(*xy),'pointer move')
+                      last=xy;time.sleep(.023)
+                  if src:time.sleep(.30)
+                  safe()
+                  check(cursor()==dest and point(dest)==target and held(),'release target')
+                  done=True
+              finally:
+                  try:
+                      if not done and src:
+                          (here/'cancel').touch()
+                  finally:
+                      u.mouse_event(4,0,0,0,0)
+                      time.sleep(.08)
+                      check(not held(),'mouse still down')
+
+          def norm(s):
+              return re.sub('[^a-z0-9]','',s.lower())
+
+          def locate(words,label):
+              token=norm(label)
+              found=[]
+              for i,word in enumerate(words):
+                  if not norm(word['s']):continue
+                  combined=''
+                  right=word['x']
+                  for last in words[i:]:
+                      if abs(last['y']-word['y'])>max(word['h'],last['h'])*.75:break
+                      if last['x']-right>2.5*word['h']:break
+                      right=last['x']+last['w']
+                      combined+=norm(last['s'])
+                      if combined==token and last['x']+last['w']>=word['x']:
+                          found.append((int((word['x']+last['x']+last['w'])/2),int(word['y']+word['h']/2)))
+                          break
+                      if not token.startswith(combined):break
+              check(len(found)<=1,'ambiguous target')
+              return found[0] if found else None
+
+          def helper(name,*args,**kw):
+              return sp.Popen(['powershell.exe','-NoProfile','-NonInteractive','-STA','-File',str(here/name),*map(str,args)],env=env,stderr=sp.DEVNULL,creationflags=sp.CREATE_NO_WINDOW,**kw)
+
+          main_title='Paradox Localization Translator 0.13.16'
+          class Screen:
+              def __init__(self,proc,marker):
+                  self.proc=proc;self.pid=marker['pid'];self.h=None;self.main=None
+              def active(self,h):
+                  return self.proc.poll() is None and owner(h)==self.pid and u.IsWindowVisible(h) and u.IsWindowEnabled(h)
+              def view(self,dialog):
+                  guard()
+                  h=u.GetForegroundWindow()
+                  if not h or owner(h)!=self.pid:return None
+                  buf=c.create_unicode_buffer(100);u.GetClassNameW(h,buf,len(buf))
+                  if buf.value not in ('TkTopLevel','#32770'):return None
+                  if (title(h)!=main_title)!=dialog or not self.active(h):return None
+                  if not dialog:self.main=h
+                  x,y,w,hgt=rect(h)
+                  check(0<w<=4096 and 0<hgt<=2400,'window dimensions')
+                  ocr.stdin.write(f'{h} {self.pid} {w} {hgt}\n');ocr.stdin.flush()
+                  words=json.loads(ocr.stdout.readline())
+                  check(self.active(h) and u.GetForegroundWindow()==h and rect(h)==(x,y,w,hgt),'window changed')
+                  self.h=h;self.xy=(x,y);self.bounds=(x,y,w,hgt);self.caption=title(h)
+                  self.text=' '.join(t['s'] for t in words)
+                  check(not any(t in norm(self.text) for t in ('usersrunner','usersadmin','runneradmin','githubtoken','password','smartscreen','kaspersky','securitywarning','accessdenied')),'unexpected window')
+                  return words or None
+              def find(self,label,dialog=False,required=()):
+                  def match():
+                      words=self.view(dialog)
+                      if not words or not all(norm(s) in norm(self.text) for s in required):return None
+                      return locate(words,label)
+                  return wait('control '+label,match,18)
+              def shot(self,key):
+                  check(self.active(self.h) and u.GetForegroundWindow()==self.h,'capture ownership')
+                  check(frame.stat().st_size>600 and frame.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'),'PNG')
+                  emit(key,frame)
+              def button(self,label,dialog=False,required=()):
+                  a,b=self.find(label,dialog,required)
+                  pointer(self,self.h,(self.xy[0]+a,self.xy[1]+b))
+                  time.sleep(.35)
+              def queue_row(self,mode=None):
+                  a,b=self.find('Source localization',required=['Mod / Item','Output','Drag and drop enabled'])
+                  dest=(self.xy[0]+a,self.xy[1]+b+24)
+                  if not mode:
+                      pointer(self,self.h,dest)
+                      time.sleep(.3)
+                      return
+                  left=max(10,dest[0]-230);top=max(10,dest[1]-145)
+                  p=helper('drag.ps1',mode,left,top,stdout=sp.DEVNULL)
+                  try:
+                      def ready():
+                          h=u.GetForegroundWindow()
+                          return h if h and owner(h)==p.pid and title(h)=='R2034-'+mode else None
+                      src=wait('own drag source',ready,8)
+                      x,y,w,h=rect(src)
+                      pointer(self,self.h,dest,(src,(x+w//2,y+h*2//3),p))
+                      check(p.wait(timeout=8)==0 and (here/(mode+'.effect')).read_text()=='Copy','OLE copy')
+                  finally:
+                      if p.poll() is None:p.terminate();p.wait(5)
+              def close(self):
+                  check(self.main and self.active(self.main) and u.GetForegroundWindow()==self.main and title(self.main)==main_title,'close target')
+                  check(u.PostMessageW(self.main,16,0,0),'normal close')
+
+          def endpoint():
+              prefs=read(cfg/'app_preferences.json')
+              port=int((root/'port').read_text())
+              for name in ('translation_llm','monitor_llm'):
+                  llm=prefs[name]
+                  check(llm['url']==f'http://127.0.0.1:{port}' and llm['provider']=='Ollama' and llm['model']=='test-model-01' and not llm.get('api_key'),'wrong endpoint')
+              return port
+
+          def stage(name):
+              global last_stage
+              last_stage=name
+              print('STAGE',name,flush=True)
+
+          def emit(key,p):
+              data=p.read_bytes()
+              print('PNG',key,hashlib.sha256(data).hexdigest())
+              encoded=base64.b64encode(data).decode()
+              for i in range(0,len(encoded),3000):
+                  print('IMAGE',key,i//3000,encoded[i:i+3000])
+
+          def check(ok, msg):
+              if not ok: raise RuntimeError(msg)
+
+          def wait(label, test, seconds=25):
+              stage(label)
+              end = time.monotonic()+seconds
+              while time.monotonic()<end:
+                  check(not (root/'BLOCKED').exists(), 'unexpected stub request')
+                  result=test()
+                  if result: return result
+                  time.sleep(.18)
+              raise TimeoutError('UNVERIFIED: '+label)
+
+          def read(path):
+              return json.loads(path.read_text(encoding="utf-8-sig"))
+
+          def rows(stage):
+              check(not (root/'BLOCKED').exists(),'unexpected stub request')
+              lines = (root/'rows.log').read_text().splitlines()
+              expected = ['0|||Bank 1 1|||Bank 2','0|||Bank 3 1|||Bank 4'][:stage]
+              check(lines==expected,'wrong rows or repeats')
+              print('Observed synthetic batches:', lines)
+
+          def queue(expected):
+              data = read(session)['queue']
+              check(len(data)==1 and Path(data[0]['input'])==expected and data[0]['target_lang']=='japanese','queue mismatch')
+              out = Path(data[0]['output']).resolve()
+              check(out.is_relative_to(root/'data'/'翻訳結果'), 'unsafe output')
+              return out/'japanese'/'sample_l_japanese.yml'
+
+          def verify_output(payload):
+              lines=payload.decode('utf-8-sig').splitlines()
+              body=[s.strip() for s in lines[1:] if s.strip()]
+              check(lines[0].strip()=='l_japanese:' and len(body)==4 and all(
+                    re.fullmatch(rf'item{i}:\s*0\s*"銀行{i}"',line) for i,line in enumerate(body,1)), 'wrong output')
+
+          def backups(output):
+              for m in (root/'data'/'バックアップ').rglob('manifest.json'):
+                  d=read(m)
+                  if d.get('kind')=='translation_file' and Path(d['files'][0]['original'])==output:
+                      data=(m.parent/'files'/output.name).read_bytes()
+                      check(hashlib.sha256(data).hexdigest()==d['digest'],'backup mismatch')
+                      yield data
+
+          from datetime import datetime
+
+          def now():
+              return datetime.now().isoformat(timespec='seconds')
+
+          def started(proc,before,previous):
+              marker=read(state)
+              pid=marker.get('pid')
+              check(marker!=previous and marker.get('active') is True and 'clean_exit_at' not in marker and
+                    marker.get('app_version')=='0.13.16','missing or stale running marker')
+              check(type(pid) is int and pid>0 and pid!=proc.pid and proc.poll() is None and
+                    app_child(proc,pid),'not the launched application child')
+              when=marker.get('started_at','')
+              check(valid_time(when,before,now()),'wrong start time')
+              print('RUN',pid,marker['app_version'],when)
+              return marker
+
+          def valid_time(value,lo,hi):
+              try:
+                  return datetime.fromisoformat(value).isoformat(timespec='seconds')==value and lo<=value<=hi
+              except (TypeError,ValueError):
+                  return False
+
+          def close_and_verify(proc,marker,close,number):
+              check(read(state)==marker and proc.poll() is None and app_child(proc,marker['pid']),'active marker changed')
+              closing=now()
+              close()
+              rc=proc.wait(timeout=20)
+              after=now()
+              rows(number)
+              end=read(state)
+              check(rc==0 and end.get('active') is False and 'started_at' not in end and
+                    type(end.get('pid')) is int and end['pid']==marker['pid'] and
+                    end.get('app_version')==marker['app_version'] and
+                    valid_time(end.get('clean_exit_at'),max(closing,marker['started_at']),after),'unclean or stale exit')
+              print('Clean exit',number,marker['pid'],end['app_version'],end['clean_exit_at'])
+
+          def finish_stub(mock):
+              if root.exists(): (root/'STOP').touch()
+              rc=mock.wait(timeout=15)
+              rows(2)
+              check(rc==0,'mock exit')
+
+
+          def phase(number):
+              stage('verify endpoint, binary and prior state')
+              endpoint()
+              check(hashlib.sha256(binary.read_bytes()).hexdigest()=='29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd','EXE changed')
+              previous=read(state) if state.exists() else None
+              check((number==1 and previous is None) or (number==2 and previous and previous.get('active') is False),'prior state')
+              watch.before(endpoint())
+              before=now()
+              proc=sp.Popen([str(binary)],env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+              try:
+                  def is_running():
+                      check(proc.poll() is None,'early exit')
+                      return state.is_file() and read(state).get('active') is True
+                  wait('current active marker',is_running,30)
+                  marker=started(proc,before,previous)
+                  s=Screen(proc,marker)
+                  if number==1:
+                      s.find('Source localization',required=['Drag and drop enabled'])
+                      check(not session.exists() or read(session).get('queue')==[],'preexisting queue')
+                      s.shot('start')
+                      s.queue_row('file')
+                      wait('file queue',session.is_file)
+                      queue(source)
+                      s.queue_row()
+                      s.find('Remove selected')
+                      s.shot('drop')
+                      s.button('Remove selected')
+                      wait('removed',lambda:not session.exists() or read(session).get('queue')==[])
+                      demo=folder_input/'english'/source.name
+                      demo.parent.mkdir(parents=True)
+                      demo.write_bytes(source.read_bytes())
+                      s.queue_row('folder')
+                      wait('folder queue',lambda:session.is_file() and len(read(session).get('queue',[]))==1)
+                      queue(folder_input)
+                      s.queue_row()
+                      s.find('Start translation')
+                      s.shot('folder')
+                      check(not (root/'rows.log').exists(),'premature submission')
+                      s.button('Start translation')
+                      s.button('Translate everything from scratch',True,required=['Translate differences only'])
+                      wait('first two rows',(root/'first').is_file)
+                      s.button('Save and stop')
+                      s.find('Start translation',required=['Stopped (cache saved)'])
+                      rows(1)
+                      s.shot('stopped')
+                  else:
+                      expect=['Unfinished work remains','Restore and resume']
+                      s.find('Yes',True,expect)
+                      s.shot('resume')
+                      s.button('Yes',True,expect)
+                      s.queue_row()
+                      out=queue(folder_input)
+                      edited=('l_japanese:\n'+''.join(f' item{i}:0 "手直し{i}"\n' for i in range(1,5))).encode('utf-8-sig')
+                      out.parent.mkdir(parents=True,exist_ok=True)
+                      with out.open('xb') as f:f.write(edited)
+                      s.button('Start translation')
+                      s.button('Translate differences only',True,required=['Translate everything from scratch'])
+                      estimate=['test-model-01 will receive 2 rows in total','up to 2 per batch']
+                      s.find('Start translation',True,estimate)
+                      rows(1)
+                      s.shot('estimate')
+                      s.button('Start translation',True,estimate)
+                      s.button('OK',True,['Completed: 1/1 items','Unresolved: 0'])
+                      rows(2)
+                      translated=out.read_bytes()
+                      verify_output(translated)
+                      check(edited in list(backups(out)),'manual edit backup')
+                      s.button('Backups')
+                      s.button('Reload backups')
+                      s.button('File backup',required=['Restore selected backup'])
+                      s.button('Restore selected backup')
+                      expect=['Restore this file after backing up','sample_l_japanese']
+                      s.find('Yes',True,expect)
+                      s.shot('restore')
+                      s.button('Yes',True,expect)
+                      s.button('OK',True,['Restored','sample_l_japanese'])
+                      check(out.read_bytes()==edited and translated in list(backups(out)),'restore byte mismatch')
+                      print('Restored and backed up:',hashlib.sha256(edited).hexdigest(),hashlib.sha256(translated).hexdigest())
+                      rows(2)
+                      s.find('Reload backups')
+                      s.shot('restored')
+                  stage('normal close '+str(number))
+                  close_and_verify(proc,marker,s.close,number)
+              finally:
+                  if proc.poll() is None:
+                      print('UNVERIFIED abnormal termination, private job will close')
+
+          def cleanup(fn,*args):
+              first=sys.exc_info()[0]
+              try:fn(*args)
+              except Exception as e:
+                  if first is None:raise
+                  print('Secondary cleanup issue',type(e).__name__)
+
+          def close_ocr():
+              ocr.stdin.close()
+              check(ocr.wait(timeout=10)==0,'OCR exit')
+
+          def main():
+              global env,ocr,watch
+              import runpy
+              check(os.name=='nt' and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('HOST_CLASS')=='github-hosted' and
+                    here==Path(r'C:\PLT-R2034') and 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'host')
+              setup()
+              env={k:os.environ[k] for k in ('SystemRoot','WINDIR','ComSpec','SystemDrive','OS','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS') if k in os.environ}
+              env['PATH']=os.environ['SystemRoot']+r'\System32;'+os.environ['SystemRoot']+r'\System32\WindowsPowerShell\v1.0'
+              for k in ('USERPROFILE','APPDATA','LOCALAPPDATA','TEMP','TMP','HOME'):
+                  (here/k).mkdir()
+                  env[k]=str(here/k)
+              env['PARADOX_TRANSLATOR_DATA_ROOT']=str(root/'data')
+              stage('English OCR preflight')
+              ocr=helper('ocr.ps1',stdin=sp.PIPE,stdout=sp.PIPE,text=True,encoding='utf-8')
+              try:
+                  check(ocr.stdout.readline().strip()=='READY','OCR unavailable')
+                  stage('local Python stub')
+                  mock=sp.Popen([sys.executable,'-I','stub.py',str(root)],env=env,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+                  try:
+                      wait('stub',(root/'port').is_file,10)
+                      port=endpoint()
+                      print('Test endpoint: 127.0.0.1',port)
+                      env.update(HTTP_PROXY=f'http://127.0.0.1:{port}',HTTPS_PROXY=f'http://127.0.0.1:{port}',NO_PROXY='127.0.0.1,::1')
+                      watch=runpy.run_path('watch.py')['Watch'](root,mock,port)
+                      watch.alive()
+                      watch.thread.start()
+                      try:
+                          for number in (1,2):
+                              watch.alive()
+                              phase(number)
+                              rows(number)
+                              watch.after()
+                      finally:
+                          cleanup(watch.finish)
+                  finally:
+                      cleanup(finish_stub,mock)
+                  print('Model list requests',len((root/'tags.log').read_text().splitlines()))
+              finally:
+                  cleanup(close_ocr)
+              print('PASS automated gates only, check eight screenshots separately')
+
+          if __name__=='__main__':
+              try:main()
+              except Exception as exc:
+                  print('UNVERIFIED / FAIL',last_stage,type(exc).__name__,getattr(exc,'winerror',None))
+                  if type(exc)==RuntimeError:print(str(exc)[:105])
+                  sys.exit(1)
+          '@ | Set-Content inspect_ui.py -Encoding UTF8
+
+      - name: Enforce effective outbound block and test Windows
+        shell: powershell
+        env:
+          HOST_CLASS: ${{ runner.environment }}
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-Location C:\PLT-R2034
+          @'
+          from http.client import HTTPConnection,HTTPException
+          import json,threading
+
+          def require(ok,why):
+              if not ok:raise RuntimeError('UNVERIFIED '+why)
+
+          class Watch:
+              def __init__(self,root,mock,port):
+                  self.root,self.mock,self.port=root,mock,port
+                  self.token=(root/'proof').read_text()
+                  self.stop=threading.Event()
+                  self.failed=threading.Event()
+                  self.thread=threading.Thread(target=self.monitor,daemon=True)
+              def alive(self):
+                  require(not self.failed.is_set() and self.mock.poll() is None,'stub unavailable')
+              def probe(self):
+                  self.alive()
+                  h=HTTPConnection('127.0.0.1',self.port,timeout=2)
+                  try:
+                      h.request('GET','/api/tags',headers={'X-Check':'1','Connection':'close'})
+                      with h.getresponse() as r:
+                          require(r.status==200 and r.getheader('X-Proof')==self.token,'stub status or identity')
+                          require(r.getheader('Transfer-Encoding') is None,'stub framing')
+                          # This HTTP/1.0 stub closes after one reply. Read through EOF, not just the
+                          # announced length, so an undeclared suffix also fails. Cap at limit + 1.
+                          body=r.fp.read(4097)
+                          require(0<len(body)<=4096 and r.getheader('Content-Length')==str(len(body)),'stub length')
+                          expected={'models':[{'name':'test-model-01'}]}
+                          require(json.loads(body)==expected and body==json.dumps(expected).encode(),'stub body')
+                  except (HTTPException,OSError,ValueError) as e:raise RuntimeError('UNVERIFIED stub response') from e
+                  finally:h.close()
+                  self.alive()
+              def monitor(self):
+                  try:
+                      while not self.stop.wait(1):self.probe()
+                  except Exception:
+                      self.failed.set()
+                      (self.root/'BLOCKED').touch()
+              def tags(self):
+                  p=self.root/'tags.log'
+                  return len(p.read_text().splitlines()) if p.exists() else 0
+              def before(self,port):
+                  require(port==self.port,'stub port changed')
+                  self.prior=self.tags()
+                  self.probe()
+              def after(self):
+                  self.alive()
+                  require(self.tags()>self.prior,'no model list request from app')
+              def finish(self):
+                  self.stop.set()
+                  self.thread.join(5)
+                  self.alive()
+                  require(not self.thread.is_alive(),'probe timeout')
+          '@ | Set-Content watch.py -Encoding UTF8
+          @'
+          # Use an empty test directory. Keep all traffic on IPv4 loopback.
+          import json, re, time, sys
+          from pathlib import Path
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from socketserver import ThreadingMixIn
+          import os,threading
+          # Allow probes during the first batch delay. Keep POST handling serial.
+          class Server(ThreadingMixIn,HTTPServer):
+           daemon_threads=False
+           block_on_close=True
+          lock=threading.Lock()
+          proof=os.urandom(16).hex()
+          root=Path(sys.argv[1]).resolve()
+          root.mkdir(exist_ok=False)
+          config=root/'data'/'設定'
+          config.mkdir(parents=True)
+          (root/'sample_l_english.yml').write_text('l_english:\n'+''.join(f' item{i}:0 "Bank {i}"\n' for i in range(1,5)), encoding='utf-8-sig')
+          model='test-model-01'
+          class Handler(BaseHTTPRequestHandler):
+           def log_message(self,*args): pass
+           def respond(self,d,probe=False):
+            b=json.dumps(d).encode()
+            self.send_response(200)
+            if probe:self.send_header('X-Proof',proof)
+            self.send_header('Content-Type','application/json')
+            self.send_header('Content-Length',str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+           def do_GET(self):
+            if self.path=='/api/tags':
+             if self.headers.get('X-Check')=='1':
+              return self.respond({'models':[{'name':model}]},True)
+             with (root/'tags.log').open('a') as f:print('tags',file=f)
+             self.respond({'models':[{'name':model}]})
+            else:
+             (root/'BLOCKED').touch()
+             self.send_error(404)
+           def do_POST(self):
+            with lock:self.post()
+           def post(self):
+            try:
+             size=int(self.headers.get('Content-Length',0))
+             if not 0<size<128000: raise ValueError
+             d=json.loads(self.rfile.read(size))
+             if d.get('model')!=model: raise ValueError
+             if self.path=='/api/show': return self.respond({'capabilities':['completion']})
+             if self.path!='/api/chat': raise ValueError
+             rows=d['messages'][-1]['content'].splitlines()
+             if rows==['0|||Hello']: result='0|||こんにちは'
+             elif rows and all(re.fullmatch(r'[0-9]+\|\|\|Bank [1-4]',line) for line in rows):
+              result='\n'.join(line.replace('Bank ','銀行') for line in rows)
+              with (root/'rows.log').open('a') as f:print(*rows,file=f,flush=True)
+              if not (root/'first').exists():
+               (root/'first').touch()
+               time.sleep(10)
+             else: raise ValueError
+             return self.respond({'message':{'role':'assistant','content':result},'done':True})
+            except Exception:
+             (root/'BLOCKED').touch()
+             self.send_error(400)
+          (root/'proof').write_text(proof)
+          with Server(('127.0.0.1',0),Handler) as srv:
+           port=srv.server_port
+           opts={'provider':'Ollama','url':'http://127.0.0.1:'+str(port),'model':model,'batch':2,'workers':1}
+           (config/'app_preferences.json').write_text(json.dumps({'ui_language':'english','window_close':{'action':'quit'},'translation_llm':opts,'monitor_llm':opts,'target_lang':'japanese'}),encoding='utf-8')
+           (root/'port').write_text(str(port))
+           srv.timeout=1
+           end=time.monotonic()+840
+           while time.monotonic()<end and not (root/'STOP').exists():srv.handle_request()
+          '@ | Set-Content stub.py -Encoding UTF8
+          @'
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Capture {
+           [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr target,uint flags);
+           [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+           [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+           [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpi);
+          }
+          "@
+          if([Capture]::SetThreadDpiAwarenessContext([IntPtr](-4)) -eq [IntPtr]::Zero){throw 'DPI'}
+          $ErrorActionPreference='Stop'
+          Add-Type -AssemblyName System.Runtime.WindowsRuntime
+          [void][Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+          [void][Windows.Globalization.Language,Windows.Foundation,ContentType=WindowsRuntime]
+          [void][Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+          [void][Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics.Imaging,ContentType=WindowsRuntime]
+          [void][Windows.Storage.Streams.IRandomAccessStream,Windows.Storage.Streams,ContentType=WindowsRuntime]
+          $method=[System.WindowsRuntimeSystemExtensions].GetMethods()|Where-Object {$_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetGenericArguments().Count -eq 1 -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -like 'IAsyncOperation*'}|Select-Object -First 1
+          function Wait-Result($operation,[Type]$type){
+            $task=$method.MakeGenericMethod($type).Invoke($null,@($operation))
+            if(!$task.Wait(6000)){throw 'OCR timeout'}
+            return $task.Result
+          }
+          $engine=[Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage([Windows.Globalization.Language]::new('en-US'))
+          if(!$engine){throw 'English OCR unavailable'}
+          [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+          [Console]::WriteLine('READY')
+          while($line=[Console]::ReadLine()){
+            $a=$line.Split(' ')
+            $win=[IntPtr]([long]$a[0])
+            [uint32]$owner=0
+            if([Capture]::GetForegroundWindow() -ne $win -or ![Capture]::GetWindowThreadProcessId($win,[ref]$owner) -or $owner -ne [int]$a[1]){throw 'ownership'}
+            $image=[Drawing.Bitmap]::new([int]$a[2],[int]$a[3],[Drawing.Imaging.PixelFormat]::Format32bppRgb)
+            try{
+              $graphics=[Drawing.Graphics]::FromImage($image)
+              try{
+                $hdc=$graphics.GetHdc()
+                try{if(![Capture]::PrintWindow($win,$hdc,2)){throw 'capture'}}
+                finally{$graphics.ReleaseHdc($hdc)}
+              }finally{$graphics.Dispose()}
+              $image.Save("$PSScriptRoot\frame.png",[Drawing.Imaging.ImageFormat]::Png)
+            }finally{$image.Dispose()}
+            $file=Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync("$PSScriptRoot\frame.png")) ([Windows.Storage.StorageFile])
+            $stream=Wait-Result ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+            try{
+              $decoder=Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+              $bmp=Wait-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+              try{
+                $result=Wait-Result ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+                $lines=@(foreach($line in $result.Lines){foreach($word in $line.Words){
+                  $r=$word.BoundingRect
+                  [pscustomobject]@{s=$word.Text;x=$r.X;y=$r.Y;w=$r.Width;h=$r.Height}
+                }})
+              }finally{$bmp.Dispose()}
+            }finally{$stream.Dispose()}
+            [Console]::WriteLine((ConvertTo-Json -InputObject $lines -Compress))
+          }
+          '@ | Set-Content ocr.ps1 -Encoding UTF8
+          @'
+          param([ValidateSet('file','folder')][string]$Kind,[int]$Left,[int]$Top)
+          $ErrorActionPreference='Stop'
+          Add-Type -AssemblyName System.Windows.Forms
+          $src=if($Kind -eq 'file'){"$PSScriptRoot\trial\sample_l_english.yml"}else{"$PSScriptRoot\trial\demo\localization"}
+          if(!(Test-Path -LiteralPath $src)){throw 'input'}
+          $f=[Windows.Forms.Form]::new()
+          $f.Text="R2034-$Kind"
+          $f.StartPosition='Manual'
+          $f.Location=[Drawing.Point]::new($Left,$Top)
+          $f.ClientSize=[Drawing.Size]::new(160,60)
+          $f.BackColor=[Drawing.Color]::LightBlue
+          $f.Add_Shown({$f.Activate()})
+          $f.Add_MouseDown({
+            param($sender,$e)
+            if($e.Button -ne [Windows.Forms.MouseButtons]::Left){return}
+            $data=[Windows.Forms.DataObject]::new()
+            $data.SetData([Windows.Forms.DataFormats]::FileDrop,[string[]]@($src))
+            $effect=$sender.DoDragDrop($data,[Windows.Forms.DragDropEffects]::Copy)
+            [IO.File]::WriteAllText("$PSScriptRoot\$Kind.effect",$effect.ToString())
+            $sender.Close()
+          })
+          $f.Add_QueryContinueDrag({
+            param($sender,$e)
+            if($e.EscapePressed -or (Test-Path "$PSScriptRoot\cancel")){$e.Action=[Windows.Forms.DragAction]::Cancel}
+          })
+          $timer=[Windows.Forms.Timer]::new()
+          $timer.Interval=15000
+          $timer.Add_Tick({$f.Close()})
+          $timer.Start()
+          try{[Windows.Forms.Application]::Run($f)}finally{$timer.Dispose();$f.Dispose()}
+          '@ | Set-Content drag.ps1 -Encoding UTF8
+          $ErrorActionPreference='Stop'
+          $exe=(Resolve-Path .\ParadoxLocalizationTranslator.exe).Path
+          $name='PLT-R2034'
+          if($exe -ine 'C:\PLT-R2034\ParadoxLocalizationTranslator.exe' -or $env:HOST_CLASS -ne 'github-hosted' -or $env:GITHUB_ACTIONS -ne 'true'){throw 'UNVERIFIED runner'}
+          if((Get-FileHash $exe -Algorithm SHA256).Hash -ne '29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd'){throw 'EXE changed'}
+          $remote=@('0.0.0.1-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
+          function Assert-Policy {
+            if((Get-Service MpsSvc).Status -ne 'Running'){throw 'UNVERIFIED firewall service'}
+            $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore)
+            if($profiles.Count -ne 3 -or @($profiles|Where-Object {[string]$_.Enabled -ne 'True' -or @($_.DisabledInterfaceAliases|Where-Object {$_ -and $_ -ne 'NotConfigured'}).Count -or [string]$_.AllowLocalFirewallRules -eq 'False'}).Count){throw 'UNVERIFIED profiles'}
+            $rules=@(Get-NetFirewallRule -Name $name -PolicyStore ActiveStore)
+            if($rules.Count -ne 1){throw 'UNVERIFIED effective rule'}
+            $r=$rules[0]
+            $enforced=@($r.EnforcementStatus)
+            if($enforced.Count -ne 1 -or [string]$enforced[0] -notin 'Full','1'){throw 'UNVERIFIED rule not fully enforced'}
+            if($r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Action -ne 'Block' -or $r.Profile -ne 'Any' -or $r.PrimaryStatus -ne 'OK'){throw 'UNVERIFIED block'}
+            if(($r|Get-NetFirewallApplicationFilter).Program -ine $exe -or ($r|Get-NetFirewallPortFilter).Protocol -ne 'Any' -or ($r|Get-NetFirewallInterfaceFilter).InterfaceAlias -ne 'Any'){throw 'UNVERIFIED scope'}
+            $got=@(($r|Get-NetFirewallAddressFilter).RemoteAddress)
+            if($got.Count -ne $remote.Count -or (Compare-Object $remote $got)){throw 'UNVERIFIED ranges'}
+            Write-Output 'PASS effective outbound EXE block on all profiles, IPv4 and IPv6'
+          }
+          if(Get-NetFirewallRule -Name $name -PolicyStore ActiveStore -ErrorAction SilentlyContinue){throw 'UNVERIFIED existing rule'}
+          New-NetFirewallRule -Name $name -DisplayName $name -Direction Outbound -Action Block -Program $exe -RemoteAddress $remote -Enabled True -Profile Any -Protocol Any | Out-Null
+          Assert-Policy
+          python.exe -I -u inspect_ui.py
+          if($LASTEXITCODE -ne 0){throw 'UNVERIFIED or failed. Review the last stage.'}
+          Assert-Policy
+          Write-Output 'AUTOMATED ONLY. Human screenshot review pending. Leave the block until VM disposal.'
