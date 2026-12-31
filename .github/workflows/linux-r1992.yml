@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == 'cac4d305c6f74a67bd3b1f52dc613fe258198ab2' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '7a1689f5c99044b86239ce41aea9d3c584d725dc' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     steps:
@@ -313,6 +313,67 @@ jobs:
                   if bool(faces)!=(mode!='plain'):print('UNVERIFIED font comparison')
               except Exception as e:print('UNVERIFIED font check',type(e).__name__)
 
+
+          def verify_fallback(before):
+              # The visible row can predate Yes. Check the files before any subsequent save.
+              def committed():
+                  a=read(session)
+                  b=read(cfg/'resume_state.json')
+                  ws=read(cfg/'workspace_state.json')
+                  stamp=a.get('saved_at_ns')
+                  if not (type(stamp) is int and stamp>before['saved_at_ns']
+                          and type(b.get('saved_at_ns')) is int and b['saved_at_ns']==stamp
+                          and type(ws.get('saved_at_ns')) is int and ws['saved_at_ns']>before['saved_at_ns']):
+                      return False
+                  if any(x.get('active') is not False or x.get('restore_on_launch') is not False for x in (a,b)):
+                      return False
+                  pending=ws.get('pending_resume')
+                  if pending and (not isinstance(pending,dict) or pending.get('restore_on_launch')):
+                      return False
+                  def same(items):
+                      return len(items)==1 and all(items[0].get(k)==before['queue'][0][k]
+                                                   for k in ('input','target_lang','output','cache'))
+                  return (a['queue']==b['queue'] and same(a['queue']) and same(ws['normal_translation']['queue']))
+              wait('verify fallback saved and no repeat prompt',committed,5)
+
+          def resume_screen(s,route):
+              if route=='prompt':
+                  s.find('Text','Unfinished work remains.*Restore and resume',True)
+                  s.shot('resume')
+                  before=read(session)
+                  s.button('Yes',True)
+                  verify_fallback(before)
+              else:
+                  check(route=='automatic','unknown restore')
+              s.find('Tree','^mod input output status:1$')
+              s.find('Row',r'^mod input output status:.*demo/localization')
+              check(inspect(s,'return [expr {[grab current] eq "" && [lindex [wm stackorder .] end] eq "."}]')=='1','unexpected modal')
+              queue(folder_input)
+              rows(1)
+              if route=='automatic':s.shot('automatic')
+              s.hit('Row',r'^mod input output status:.*demo/localization')
+
+          def resume_route():
+              # INV-54. Decide before restart, before a periodic save can reorder records.
+              ws=read(cfg/'workspace_state.json')
+              saved=read(session)
+              other=read(cfg/'resume_state.json')
+              def stamp(x):
+                  n=x.get('saved_at_ns')
+                  check(type(n) is int and n>0 and x.get('app_version')=='0.13.16','invalid save')
+                  return n
+              check(not ws.get('pending_resume'),'unexpected pending session')
+              check(stamp(saved)==stamp(other) and saved['queue']==other['queue'],'fallback copies differ')
+              for obj in (saved,other):
+                  check(obj.get('restore_on_launch') is True or obj.get('active') is True,'inactive fallback')
+              queue(folder_input)
+              job,=saved['queue']
+              cache=Path(job['cache'])
+              check(cache.resolve().is_relative_to((root/'data').resolve()) and cache.is_file(),'no trial cache')
+              check(job['cache']==queue_data(True)[0]['cache'],'different cache')
+              route='automatic' if stamp(ws)>stamp(saved) else 'prompt'
+              print('RESTORE expected',route)
+              return route
 
           def queue_data(work):
               p=cfg/'workspace_state.json' if work else session
@@ -771,7 +832,7 @@ jobs:
               def shot(self,key):
                   # One visible fixed control on the known screen, never the full desktop.
                   label={'start':'Add','drop':'Remove selected','added':'Remove selected','folder':'Start translation',
-                         'stopped':'Start translation','resume':'Yes','estimate':'Start translation','restore':'Yes',
+                         'stopped':'Start translation','resume':'Yes','automatic':'Start translation','estimate':'Start translation','restore':'Yes',
                          'restored':'Reload backups','plain':'Japanese（l_japanese）','withfont':'Japanese（l_japanese）'}[key]
                   dialog=key in ('resume','estimate','restore')
                   prompt={'resume':'*Unfinished work remains*','estimate':'*test-model-01 will receive 2 rows in total*',
@@ -802,7 +863,7 @@ jobs:
                       p=here/(key+'.png')
                       robot('shot',x,y,w,h,p)
                       check(region()==box,'changed')
-                      emit(key,p.read_bytes())
+                      emit('resume' if key=='automatic' else key,p.read_bytes())
                   except Exception:
                       print('UNVERIFIED no recognized crop',key)
                       if key not in ('plain','withfont'):(here/'image-incomplete').touch()
@@ -867,6 +928,7 @@ jobs:
               return int(status['PPid'])==proc.pid and (folder/'exe').samefile(binary)
 
           def phase(number):
+              route=resume_route() if number==2 else None
               stage('non-root identity and endpoint')
               identity()
               endpoint()
@@ -940,10 +1002,7 @@ jobs:
                       rows(1)
                       s.shot('stopped')
                   else:
-                      s.find('Text','Unfinished work remains',True)
-                      s.shot('resume')
-                      s.button('Yes',True)
-                      s.hit('Row',r'^mod input output status:.*localization')
+                      resume_screen(s,route)
                       out=queue(folder_input)
                       # Seed one synthetic pre-existing translation only in this test's empty output directory.
                       edited=('l_japanese:\n'+''.join(f' item{i}:0 "手直し{i}"\n' for i in range(1,5))).encode('utf-8-sig')
