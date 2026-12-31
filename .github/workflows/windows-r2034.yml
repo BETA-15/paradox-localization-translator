@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '7018385b74dc5b51377a4c0c04b2abd7f49d526e' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'da49d9eedadc6279e44b2c429a7f76c4c85b1cd0' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -310,12 +310,11 @@ jobs:
                       initial=generations()
                       s.button('Start translation')
                       choice=s.button('Translate differences only',True)
-                      estimate=['Restored']
-                      s.find('Start translation',True,estimate)
+                      s.find('Start translation',True)
                       rows(1)
                       choice.progress('estimate')
                       s.shot('estimate')
-                      s.button('Start translation',True,estimate)
+                      s.button('Start translation',True)
                       s.button('OK',True,['Completed: 1/1 items','Unresolved: 0'])
                       rows(2)
                       translated=out.read_bytes()
@@ -328,11 +327,11 @@ jobs:
                       s.button('Reload backups')
                       s.button('File backup')
                       s.button('Restore selected backup')
-                      expect=['Restore this file after backing up','sample_l_japanese']
-                      s.find('Yes',True,expect)
+                      # Read both native messages in full, including the exact target path.
+                      s.find('Yes',True)
                       s.shot('restore')
-                      s.button('Yes',True,expect)
-                      s.button('OK',True,['Restored','sample_l_japanese'])
+                      s.button('Yes',True)
+                      s.button('OK',True)
                       check(out.read_bytes()==edited,'restore byte mismatch')
                       backup_check(out,translated,edited,prior)
                       print('Restored and backed up:',hashlib.sha256(edited).hexdigest(),hashlib.sha256(translated).hexdigest())
@@ -553,6 +552,7 @@ jobs:
               if confirm:confirm()
               try:
                   u.mouse_event(2,0,0,0,0)
+                  pressed_ns=time.monotonic_ns()
                   audit.step='release'
                   note('press',a,dest)
                   time.sleep(.16 if src else .06)
@@ -579,6 +579,7 @@ jobs:
                       note('release',done)
                       time.sleep(.08)
                       check(not held(),'mouse still down')
+              return pressed_ns
 
           def norm(s):
               return re.sub('[^a-z0-9]','',s.lower())
@@ -696,10 +697,19 @@ jobs:
               if stage==0:
                   check(not (root/'rows.log').exists(),'unexpected translation')
                   return
-              lines = (root/'rows.log').read_text().splitlines()
-              expected = ['0|||Bank 1 1|||Bank 2','0|||Bank 3 1|||Bank 4'][:stage]
-              check(lines==expected,'wrong rows or repeats')
-              print('Verified batches',len(lines))
+              requests=[json.loads(line) for line in (root/'rows.log').read_text(encoding='ascii').splitlines()]
+              expected=[['0|||Bank 1','1|||Bank 2'],['0|||Bank 3','1|||Bank 4']][:stage]
+              check([batch for stamp,name,batch in requests]==expected,'wrong rows or repeats')
+              check(all(name=='test-model-01' for stamp,name,batch in requests),'wrong request model')
+              if stage==2:
+                  start=getattr(audit,'resume_ns',None)
+                  first,second=(r[0] for r in requests)
+                  check(all(type(t) is int for t in (first,start,second)) and
+                        0<first<start<second<=time.monotonic_ns(),'missing or early resume request')
+                  if not getattr(audit,'model_reported',False):
+                      print('VERIFIED resumed /api/chat Bank 3-4 model',requests[1][1])
+                      audit.model_reported=True
+              print('Verified batches',len(requests))
 
           def verify_output(payload):
               check(payload.startswith(b'\xef\xbb\xbf'),'BOM missing')
@@ -853,10 +863,11 @@ jobs:
                   print('ESTIMATE regions unavailable, model total batch unread')
                   return False
               body,boxes=found
-              # u1.resume_send, stub model, 4 - 2 remaining, batch=2. No digit or spelling substitutions.
+              # u1.resume_send: 4 - 2 remaining, batch=2. The actual model is checked in rows().
               for scale in (4,3,5):
                   matches=[]
                   for i,box in enumerate(boxes):
+                      if i==0 and hasattr(s,'estimate_model'):continue
                       guard()
                       verify_window(s,s.h,s.caption,s.bounds,(s.h,))
                       left=min(s.search_end,deadline)-time.monotonic()
@@ -864,13 +875,19 @@ jobs:
                       ocr.stdin.write('zoom '+' '.join(map(str,(*box,scale)))+'\n')
                       ocr.stdin.flush()
                       words=json.loads(watch.line(ocr,min(6,left)))
-                      text=''.join(''.join(w['s'].split()) for w in words)
-                      matches.append((text=='test-model-01',text.lower() in ('willreceive2rowsintotal,','willreceive2rowsintotal'),
-                                      text.lower() in ('upto2perbatch.','upto2perbatch'))[i])
+                      if i==0:
+                          verify_window(s,s.h,s.caption,s.bounds,(s.h,))
+                          check(children_of(s).get(body)==l.nodes[body],'child changed')
+                          s.estimate_model=' '.join(w['s'] for w in words)
+                          print('ESTIMATE model OCR only',json.dumps(s.estimate_model,ensure_ascii=True))
+                          continue
+                      text=''.join(''.join(w['s'].split()) for w in words).lower()
+                      matches.append(text in (('willreceive2rowsintotal,','willreceive2rowsintotal'),
+                                              ('upto2perbatch.','upto2perbatch'))[i-1])
                   verify_window(s,s.h,s.caption,s.bounds,(s.h,))
                   check(children_of(s).get(body)==l.nodes[body],'child changed')
-                  print('ESTIMATE',scale,'regions',boxes,'model',matches[0],'total',matches[1],'batch',matches[2])
-                  if all(matches):return True
+                  print('ESTIMATE',scale,'regions',boxes,'total',matches[0],'batch',matches[1])
+                  if matches==[True,True]:return True
               return False
 
           def check_point(s,xy,top):
@@ -1202,14 +1219,12 @@ jobs:
                       reload,tree,restore=group
                       if label=='File backup':
                           rows=self.words_in(tree)
-                          span=locate(rows,s.restore[0].name,True)
+                          # Select the unique file row. restore_target pins its only generation
+                          # before selection and requires the complete native prompt before Yes.
                           kind=locate(rows,'File backup')
-                          if not span or not kind:return
-                          if ''.join(''.join(w['s'] for w in span).split())!=s.restore[0].name:return
-                          file=locate(rows,s.restore[0].name)
-                          if abs(file[1]-kind[1])>10 or file[0]<=kind[0]:return
+                          if not kind:return
                           self.display(restore,'Restore selected backup')
-                          pt=self.absolute(file)
+                          pt=self.absolute(kind)
                           target=tree
                       else:target=reload if label=='Reload backups' else restore
                   elif label in ('Backups','Mod / Item'):
@@ -1282,7 +1297,7 @@ jobs:
               if pin:
                   if dialog and label=='Start translation' and not verify_estimate(layout,pin):return s.pending('estimate')
                   if 'Stopped (cache saved)' in required and not layout.stopped_status():return s.pending('progress')
-                  if label in ('File backup','Restore selected backup') or (label=='Yes' and hasattr(s,'restore')):
+                  if label in ('File backup','Restore selected backup') or (label in ('Yes','OK') and hasattr(s,'restore')):
                       restore_target(s,label,nodes)
                   if not dialog and label=='Start translation' and not required:
                       layout.display(layout.bank[2],'Save and stop')
@@ -1310,7 +1325,7 @@ jobs:
                   s.scan(h,caption,bounds,stop.left if stop else None)
                   again=resolve(s,label,dialog,required)
                   check(again==pin and s.bank==bank,'child changed')
-                  if label in ('File backup','Restore selected backup') or (label=='Yes' and hasattr(s,'restore')):
+                  if label in ('File backup','Restore selected backup') or (label in ('Yes','OK') and hasattr(s,'restore')):
                       restore_target(s,label,children_of(s))
                   audit.step='before-press'
                   guard()
@@ -1324,7 +1339,8 @@ jobs:
                   if stop:stop.left()
                   else:check(time.monotonic()<min(deadline,s.search_end),'time budget')
               verify_child(s,pin)
-              pointer(s,h,dest,confirm=confirm)
+              pressed_ns=pointer(s,h,dest,confirm=confirm)
+              if label=='Start translation' and dialog:audit.resume_ns=pressed_ns
               if label=='Start translation' and not dialog:s.started_bank=s.bank
 
           def unverified(s,reason):
@@ -1969,6 +1985,9 @@ jobs:
 
           def restore_target(s,label,nodes):
               out,f,identity,manifest,old,new=s.restore
+              if label=='OK':
+                  check(native_message(s,nodes)==[f'Restored {out}'],'restore result mismatch')
+                  return
               saved=f/'files'/out.name
               m=f/'manifest.json'
               check(generations()=={f} and not (f/'changes.pending').exists() and
@@ -1976,7 +1995,11 @@ jobs:
                     hashlib.sha256(m.read_bytes()).digest()==manifest and hashlib.sha256(saved.read_bytes()).hexdigest()==old
                     and hashlib.sha256(out.read_bytes()).hexdigest()==new,'backup changed')
               if label!='Yes':return
-              # main.py 5935,5946-5947. Match the whole message, including separators and final path.
+              question='Restore this file after backing up any different current contents?'
+              check(native_message(s,nodes)==[f'{question}\n{identity}\n{out}'],'restore target mismatch')
+
+          def native_message(s,nodes):
+              # main.py 5946-5947, 14265-14270. Never print the message or path.
               texts=[]
               message=bind(u,'SendMessageTimeoutW',wt.LPARAM,H,D,wt.WPARAM,wt.LPARAM,D,D,P(c.c_size_t))
               for h,(parent,cls,box,visible,_) in nodes.items():
@@ -1986,8 +2009,7 @@ jobs:
                   check(owner(h)==s.pid and u.GetAncestor(h,1)==s.h and
                         message(h,13,len(buf),c.addressof(buf),2,1000,c.byref(n)) and n.value<len(buf)-1,'restore message unreadable')
                   if buf.value:texts.append(buf.value.replace('\r\n','\n'))
-              question='Restore this file after backing up any different current contents?'
-              check(texts==[f'{question}\n{identity}\n{out}'],'restore target mismatch')
+              return texts
 
           def emit(key,data):
               # Only a new, bounded single-control bitmap. Drop all metadata.
@@ -2286,7 +2308,7 @@ jobs:
           def classify(path,b):
            import hashlib
            d=json.loads(b,object_pairs_hook=unique)
-           if path=='/api/show' and d=={'model':model}:return 'show',[]
+           if path=='/api/show' and d=={'model':model}:return 'show',[],None
            if path!='/api/chat' or d.get('model')!=model or set(d)!={'model','messages','stream','think','options'}:raise ValueError
            if d['stream'] is not False or d['think'] is not False:raise ValueError
            sysmsg,user=d['messages']
@@ -2294,10 +2316,10 @@ jobs:
            text=user['content']
            if text=='0|||Hello':
             if sysmsg['content']!='Translate each line. Reply only with N|||translation.' or d['options']!={'temperature':0,'num_ctx':8192,'num_predict':64}:raise ValueError
-            return 'hello',[text]
+            return 'hello',[text],None
            if hashlib.sha256(sysmsg['content'].encode()).hexdigest()!='c113848e88c03804acd7a0393817e2ece26d495024937f8ac05ffcc55840f611':raise ValueError
            if d['options']!={'temperature':0.2,'num_ctx':8192} or text not in ('0|||Bank 1\n1|||Bank 2','0|||Bank 3\n1|||Bank 4'):raise ValueError
-           return 'bank',text.split('\n')
+           return 'bank',text.split('\n'),d['model']
 
           class Handler(BaseHTTPRequestHandler):
            def log_message(self,*args): pass
@@ -2332,23 +2354,25 @@ jobs:
              (root/'BLOCKED').touch()
              self.send_error(404)
            def do_POST(self):
+            received=time.monotonic_ns()
             self.count()
-            with lock:self.post()
-           def post(self):
+            with lock:self.post(received)
+           def post(self,received):
             try:
              size=int(self.headers.get('Content-Length',0))
              if not 0<size<128000: raise ValueError
              if self.headers.get('Transfer-Encoding') or len(self.headers.get_all('Content-Length'))!=1:raise ValueError
              body=self.rfile.read(size)
              if len(body)!=size:raise ValueError
-             kind,rows=classify(self.path,body)
+             kind,rows,actual_model=classify(self.path,body)
              if kind=='show':return self.respond({'capabilities':['completion']})
              if kind=='hello':
               with (root/'hello.log').open('ab') as f:f.write(b'1\n')
               result='0|||\u3053\u3093\u306b\u3061\u306f'
              elif kind=='bank':
               result='\n'.join(line.replace('Bank ','\u9280\u884c') for line in rows)
-              with (root/'rows.log').open('a') as f:print(*rows,file=f,flush=True)
+              with (root/'rows.log').open('a',encoding='ascii') as f:
+               print(json.dumps([received,actual_model,rows]),file=f,flush=True)
               if not (root/'first').exists():
                stamp=root/'first.tmp'
                stamp.write_text(repr(time.monotonic()),encoding='ascii')
