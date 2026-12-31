@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '5a7b128728d681d0732e7865a1bfa0ae24e25a59' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '528de8f252374255c56ef52191b927641db31a50' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -220,25 +220,33 @@ jobs:
               try:trace(*args)
               except Exception:pass
 
-          def pointer(app,target,dest,src=None):
+          def pointer(app,target,dest,src=None,confirm=None):
               origin=src[0] if src else target
               a=src[1] if src else dest
               path=[(a[0]+(dest[0]-a[0])*i//48,a[1]+(dest[1]-a[1])*i//48) for i in range(49)] if src else [dest]
               def safe():
                   guard()
-                  check(app.active(target) and title(target)==app.caption and rect(target)==app.bounds and u.GetForegroundWindow() in (origin,target),'focus or ownership')
+                  verify_window(app,target,app.caption,app.bounds,(origin,target))
                   if src:check(owner(origin)==src[2].pid and src[2].poll() is None,'source')
+              audit.step='before-move'
               safe()
-              check(u.GetForegroundWindow() in (origin,target) and not held() and point(dest)==target and point(a)==origin,'input busy')
+              check(u.GetForegroundWindow() in (origin,target),'front changed')
+              check(not held(),'button busy')
+              check(point(dest)==target and point(a)==origin,'point changed')
               check(all(point(p) in (target,origin) for p in path),'outside drag path')
               check(u.SetCursorPos(*a),'move')
               time.sleep(.08)
+              audit.step='after-move'
               safe()
-              check(cursor()==a and point(a)==origin and not held(),'press')
+              check(cursor()==a,'cursor changed')
+              check(point(a)==origin,'point changed')
+              check(not held(),'button busy')
               done=False
               if app.method:app.method.verify(target)
+              if confirm:confirm()
               try:
                   u.mouse_event(2,0,0,0,0)
+                  audit.step='release'
                   note('press',a,dest)
                   time.sleep(.16 if src else .06)
                   if src:check(u.GetForegroundWindow()==origin,'source activation')
@@ -266,25 +274,6 @@ jobs:
           def norm(s):
               return re.sub('[^a-z0-9]','',s.lower())
 
-          def locate(words,label):
-              token=norm(label)
-              found=[]
-              for i,word in enumerate(words):
-                  if not norm(word['s']):continue
-                  combined=''
-                  right=word['x']
-                  for last in words[i:]:
-                      if abs(last['y']-word['y'])>max(word['h'],last['h'])*.75:break
-                      if last['x']-right>2.5*word['h']:break
-                      right=last['x']+last['w']
-                      combined+=norm(last['s'])
-                      if combined==token and last['x']+last['w']>=word['x']:
-                          found.append((int((word['x']+last['x']+last['w'])/2),int(word['y']+word['h']/2)))
-                          break
-                      if not token.startswith(combined):break
-              check(len(found)<=1,'ambiguous target')
-              return found[0] if found else None
-
           def helper(name,*args,**kw):
               return sp.Popen(['powershell.exe','-NoProfile','-NonInteractive','-STA','-File',str(here/name),*map(str,args)],env=env,stderr=sp.DEVNULL,creationflags=sp.CREATE_NO_WINDOW,**kw)
 
@@ -298,6 +287,7 @@ jobs:
               def pending(self,key):
                   if self.reason!=key:print('SCREEN',key);self.reason=key
               def view(self,dialog):
+                  audit.step='before-ocr'
                   guard()
                   h=u.GetForegroundWindow()
                   if self.method and not self.method.select(h):return
@@ -309,28 +299,38 @@ jobs:
                   buf=c.create_unicode_buffer(100);u.GetClassNameW(h,buf,len(buf))
                   self.kind=buf.value
                   if buf.value not in ('TkTopLevel','#32770'):return self.pending('class')
-                  if (title(h)!=main_title)!=dialog or not self.active(h):return self.pending('caption-or-active')
-                  if not dialog:self.main=h
-                  x,y,w,hgt=rect(h)
+                  caption=title(h)
+                  if (caption!=main_title)!=dialog or not self.active(h):return self.pending('caption-or-active')
+                  if not dialog:
+                      if self.main is None:self.main=h
+                      check(h==self.main,'main changed')
+                  return self.scan(h,caption,rect(h))
+              def scan(self,h,caption,bounds,limit=None):
+                  x,y,w,hgt=bounds
                   check(0<w<=4096 and 0<hgt<=2400,'window dimensions')
                   if self.method:self.method.verify(h)
                   ocr.stdin.write(f'{h} {self.pid} {w} {hgt}\n');ocr.stdin.flush()
-                  words=json.loads(watch.line(ocr))
+                  if not limit:audit.step='ocr'
+                  words=json.loads(watch.line(ocr,limit() if limit else 10))
                   self.words=words
-                  check(self.active(h) and u.GetForegroundWindow()==h and rect(h)==(x,y,w,hgt),'window changed')
-                  self.h=h;self.xy=(x,y);self.bounds=(x,y,w,hgt);self.caption=title(h)
+                  audit.step='after-confirm-ocr' if audit.step=='confirm-ocr' else 'after-ocr'
+                  verify_window(self,h,caption,bounds,(h,))
+                  self.h=h;self.xy=(x,y);self.bounds=bounds;self.caption=caption
                   self.text=' '.join(t['s'] for t in words)
                   check(not any(t in norm(self.text) for t in ('usersrunner','usersadmin','runneradmin','githubtoken','password','smartscreen','kaspersky','securitywarning','accessdenied')),'unexpected window')
                   return words
               def find(self,label,dialog=False,required=()):
                   def match():
+                      audit.lookup='ocr'
                       words=self.view(dialog)
                       if not words:return self.pending('empty') if words==[] else None
                       for i,item in enumerate(required):
                           if norm(item) not in norm(self.text):return self.pending('required-'+str(i))
                       try:pos=None if label=='Add' and not dialog else locate(words,label)
                       except RuntimeError:pos=None
-                      if not pos:pos=watch.position(self,label,dialog,globals())
+                      if not pos:
+                          audit.lookup='alternate'
+                          pos=watch.position(self,label,dialog,globals())
                       return pos or self.pending('target')
                   self.anchor=wait('control '+label,match,30)
                   return self.anchor
@@ -364,6 +364,7 @@ jobs:
 
           def stage(name):
               global last_stage
+              audit.reset()
               last_stage=name
               print('STAGE',name,'remaining',max(0,int(deadline-time.monotonic())),flush=True)
 
@@ -619,6 +620,7 @@ jobs:
                   if reported:return
                   reported=True
                   print('STOP STAGE',last_stage)
+                  audit.report(sys.exc_info()[1])
                   for event in events:print('TRACE',*event)
                   windows()
               else:
@@ -667,6 +669,21 @@ jobs:
               try:inventory()
               except Exception:pass
 
+          def buttons(w):
+              ids=[]
+              @c.WINFUNCTYPE(I,H,wt.LPARAM)
+              def visit(h,_):
+                  ids.append(h)
+                  return 1
+              bind(u,'EnumChildWindows',I,H,type(visit),wt.LPARAM)(w,visit,0)
+              rows={}
+              for h in ids:
+                  if u.IsWindowVisible(h) and u.IsWindowEnabled(h):
+                      x,y,i,j=rect(h)
+                      if i>0 and j>0:rows.setdefault((u.GetAncestor(h,1),y,j),[]).append((x,y,i,j))
+              row,=[sorted(r) for r in rows.values() if len(r)==3]
+              return row
+
           class Method:
               def __init__(self,s,name):
                   self.s,self.name=s,name
@@ -704,18 +721,41 @@ jobs:
                   print('METHOD',self.name,stage,self.data,'action='+self.action,
                         'natural='+('UNVERIFIED' if self.asked or self.action!='natural' else 'observed'),flush=True)
 
+              seen=None
+              def observe(self,w,h):
+                  now=time.monotonic()
+                  if not self.seen:self.seen=w,now
+                  check(self.seen[0]==w,'method changed')
+                  age=now-self.seen[1]
+                  def top(x):
+                      return {w:'method',self.s.main:'main'}.get(x,'other' if x else 'unknown')
+                  diff=full='unknown'
+                  try:
+                      a,b,z=buttons(w)
+                      if a[0]+a[2]<=b[0] and b[0]+b[2]<=z[0]:
+                          diff,full=[top(point((x+i//2,y+j//2))) for x,y,i,j in (a,b)]
+                  except Exception:pass
+                  print('OBSERVE',self.name,round(age,2),'front='+top(h),'full='+full,'diff='+diff,flush=True)
+                  return age<3
+
               def select(self,h):
+                  audit.step='method-observe'
                   win=self.inspect(h)
+                  if win and not self.win and self.observe(win,h):return False
                   if self.win:
                       check(win==self.win,'method changed')
                       if h==self.s.main and self.action in ('requested','refused'):return False
                       check(h==win,'method lost foreground')
                   elif not win:return False
                   elif h==self.s.main:
-                      if held() or u.GetForegroundWindow()!=h:return False
-                      self.win=win
-                      self.asked=watch.incomplete=True
                       self.log('before')
+                      audit.step='method-request'
+                      self.win=win
+                      check(self.inspect(h)==win,'method changed')
+                      guard()
+                      check(not held(),'button busy')
+                      check(u.GetForegroundWindow()==h,'method lost foreground')
+                      self.asked=watch.incomplete=True
                       self.action='requested' if u.SetForegroundWindow(win) else 'refused'
                       self.inspect(u.GetForegroundWindow())
                       self.log('request')
@@ -725,20 +765,25 @@ jobs:
                   return True
 
               def verify(self,h):
-                  check(h and h==self.win==self.inspect(h) and u.GetForegroundWindow()==h,'method identity')
+                  check(h and h==self.win==self.inspect(h),'method changed')
+                  check(u.GetForegroundWindow()==h,'method lost foreground')
 
           def press_control(s,label,dialog,required):
               name={'Translate everything from scratch':'full','Translate differences only':'diff'}.get(label)
               m=s.method=Method(s,name) if dialog and name else None
               try:
-                  a,b=s.find(label,dialog,required)
-                  pointer(s,s.h,(s.xy[0]+a,s.xy[1]+b))
+                  if label=='Save and stop':
+                      SaveStop(s).press()
+                  else:
+                      a,b=s.find(label,dialog,required)
+                      pointer(s,s.h,(s.xy[0]+a,s.xy[1]+b))
                   if m:m.log('result')
                   time.sleep(.35)
               except Exception:
                   if m:
-                      try:m.inspect(u.GetForegroundWindow())
-                      except Exception:pass
+                      if audit.step!='method-request':
+                          try:m.inspect(u.GetForegroundWindow())
+                          except Exception:pass
                       m.log('stop')
                   raise
               finally:s.method=None
@@ -1039,6 +1084,164 @@ jobs:
           $ErrorActionPreference='Stop'
           Set-Location C:\PLT-R2034
           @'
+          def locate(words,label,span=False):
+              token=norm(label)
+              found=[]
+              for i,word in enumerate(words):
+                  if not norm(word['s']):continue
+                  combined=''
+                  right=word['x']
+                  for j,last in enumerate(words[i:],i):
+                      if abs(last['y']-word['y'])>max(word['h'],last['h'])*.75:break
+                      if last['x']-right>2.5*word['h']:break
+                      right=last['x']+last['w']
+                      combined+=norm(last['s'])
+                      if combined==token and last['x']+last['w']>=word['x']:
+                          found.append(words[i:j+1] if span else (int((word['x']+last['x']+last['w'])/2),int(word['y']+word['h']/2)))
+                          break
+                      if not token.startswith(combined):break
+              check(len(found)<=1,'ambiguous target')
+              return found[0] if found else None
+
+          HOLD=10
+          PRESS_LIMIT=HOLD-1
+
+          class Audit:
+              def reset(self):
+                  self.step=self.lookup='none'
+                  self.accepted=None
+              def report(self,exc):
+                  elapsed=time.monotonic()-self.accepted if self.accepted is not None else None
+                  code=stop_code(exc)
+                  timing='none' if elapsed is None else 'expired' if elapsed>=HOLD else (
+                      'reserve' if elapsed>=PRESS_LIMIT or code=='hold-reserve' else 'open')
+                  print('STOP CHECK',code,'step='+self.step,'lookup='+self.lookup,
+                        'elapsed_ms='+('-' if elapsed is None else str(int(elapsed*1000))),'hold='+timing,flush=True)
+
+          audit=Audit()
+          audit.reset()
+
+          def stop_code(exc):
+              if type(exc) is TimeoutError:
+                  if exc.args==('OCR timeout',):return 'ocr-timeout'
+                  if len(exc.args)==1 and type(exc.args[0]) is str and exc.args[0].startswith('UNVERIFIED: '):return 'search-timeout'
+                  return 'other'
+              if type(exc) is not RuntimeError or len(exc.args)!=1 or type(exc.args[0]) is not str:return 'other'
+              return {'main changed':'main-change','no owner':'owner-read','unexpected window':'screen-guard',
+                      'process ended':'process-end','owner changed':'owner-change','title changed':'title-change',
+                      'hidden':'hidden','disabled':'disabled','front changed':'front-change','bounds changed':'bounds-change',
+                      'button busy':'button-busy','point changed':'point-change','cursor changed':'cursor-change',
+                      'stop requested':'stop-marker','unexpected stub request':'stub-block','foreign input':'input',
+                      'window dimensions':'size','bounds':'geometry','outside drag path':'path-check',
+                      'move':'cursor-move','cursor':'cursor-read','UNVERIFIED OCR ended':'ocr-end',
+                      'time budget':'budget','release target':'release','mouse still down':'still-down',
+                      'method enumeration':'method-enum','method changed':'method-change',
+                      'method lost foreground':'method-front','ambiguous target':'ambiguous',
+                      'missing target':'target-missing','child changed':'child-change','child disabled':'child-disabled',
+                      'child hidden':'child-hidden','label changed':'label-change','child bounds':'child-bounds',
+                      'first stamp':'hold-stamp','hold expired':'hold-expired','hold reserve':'hold-reserve'}.get(exc.args[0],'other')
+
+          def verify_window(s,h,caption,bounds,front):
+              check(s.proc.poll() is None,'process ended')
+              check(owner(h)==s.pid,'owner changed')
+              check(title(h)==caption,'title changed')
+              check(u.IsWindowVisible(h),'hidden')
+              check(u.IsWindowEnabled(h),'disabled')
+              check(rect(h)==bounds,'bounds changed')
+              check(u.GetForegroundWindow() in front,'front changed')
+
+          class SaveStop:
+              # One target, one deadline, one press. Never reacquire a different window or button.
+              def __init__(self,s):
+                  stage('control Save and stop')
+                  audit.step='stamp'
+                  audit.lookup='exact-child'
+                  self.s,self.h=s,s.main
+                  self.get=bind(u,'GetWindow',H,H,D)
+                  try:start=read(root/'first')
+                  except (ValueError,OSError):raise RuntimeError('first stamp') from None
+                  check(type(start) is float and 0<=start<=time.monotonic(),'first stamp')
+                  audit.accepted=self.start=start
+
+              def left(self,needed=0):
+                  now=time.monotonic()
+                  # Leave one second for release (.06 s), dispatch and application handling.
+                  check(now<self.start+HOLD,'hold expired')
+                  check(now+needed<self.start+PRESS_LIMIT,'hold reserve')
+                  check(now+needed<deadline,'time budget')
+                  return min(deadline,self.start+PRESS_LIMIT)-now
+
+              def window(self):
+                  guard()
+                  check(not held(),'button busy')
+                  check(self.h==self.s.main and kind(self.h)=='TkTopLevel','main changed')
+                  verify_window(self.s,self.h,main_title,self.bounds,(self.h,))
+                  self.left()
+
+              def child(self):
+                  h=self.button
+                  check(h and h!=self.h and u.GetAncestor(h,2)==self.h and owner(h)==self.s.pid,'child changed')
+                  check(not self.get(h,5),'child changed')  # GW_CHILD: reject a container at the hit point.
+                  check(u.IsWindowVisible(h),'child hidden')
+                  check(u.IsWindowEnabled(h),'child disabled')
+                  check(rect(h)==self.box,'child bounds')
+                  for xy in self.points:
+                      check(u.WindowFromPoint(wt.POINT(*xy))==h,'child changed')
+
+              def label(self):
+                  words=self.s.scan(self.h,main_title,self.bounds,self.left)
+                  self.left()
+                  span=locate(words,'Save and stop',span=True)
+                  check(span,'missing target')
+                  check(''.join(t['s'] for t in span).replace(' ','').lower()=='saveandstop','label changed')
+                  left,top,_,_=self.bounds
+                  return tuple((left+r['x'],top+r['y'],r['w'],r['h']) for r in span)
+
+              def pin(self):
+                  x,y,_,height=self.text_boxes[0]
+                  last,_,width,_=self.text_boxes[-1]
+                  self.dest=(int((x+last+width)/2),int(y+height/2))
+                  self.button=u.WindowFromPoint(wt.POINT(*self.dest))
+                  check(self.button and self.button!=self.h,'child changed')
+                  self.box=rect(self.button)
+                  self.points=[self.dest]+[(int(i+w/2),int(j+h/2)) for i,j,w,h in self.text_boxes]
+                  l,t,w,h=self.box
+                  X,Y,W,H=self.bounds
+                  check(X<=l<l+w<=X+W and Y<=t<t+h<=Y+H and w<=3*(last+width-x) and h<=5*height,'child bounds')
+                  check(all(l<=i<i+dw<=l+w and t<=j<j+dh<=t+h for i,j,dw,dh in self.text_boxes),'child bounds')
+
+              def verify(self):
+                  l,t,w,h=self.box
+                  x,y,_,_=self.bounds
+                  inside=[r for r in self.s.words if l<=x+r['x']+r['w']/2<l+w and t<=y+r['y']+r['h']/2<t+h]
+                  check(len(inside)==len(self.text_boxes),'label changed')
+                  self.child()
+                  self.window()
+
+              def press(self):
+                  audit.step='settle'
+                  time.sleep(min(.65,self.left()))
+                  self.left()
+                  audit.step='before-ocr'
+                  check(self.h and kind(self.h)=='TkTopLevel','main changed')
+                  self.bounds=rect(self.h)
+                  self.window()
+                  audit.step='ocr'
+                  self.text_boxes=self.label()
+                  self.pin()
+                  self.verify()
+                  self.left(.08)
+                  pointer(self.s,self.h,self.dest,confirm=self.confirm)
+
+              def confirm(self):
+                  self.child()
+                  self.window()
+                  audit.step='confirm-ocr'
+                  check(self.label()==self.text_boxes,'label changed')
+                  audit.step='before-press'
+                  check(cursor()==self.dest,'cursor changed')
+                  self.verify()
+
           def queue_data(work):
               p=cfg/'workspace_state.json' if work else session
               if not p.exists():return []
@@ -1117,6 +1320,12 @@ jobs:
               b=base64.b64encode(png).decode()
               for i in range(0,len(b),3000):print('IMAGE',key,i//3000,b[i:i+3000])
           '@ | Set-Content checks.py -Encoding UTF8
+
+      - name: Prepare watch and stub
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-Location C:\PLT-R2034
           @'
           from http.client import HTTPConnection,HTTPException
           import json,threading
@@ -1213,7 +1422,7 @@ jobs:
                   if label=='Mod / Item':
                       a,b=token('Mod'),token('Item')
                       if a and b and beside(a,b) and center(b)[0]-center(a)[0]<130:return center(a)
-                  parts={'Start translation':('Start','translation'),'Save and stop':('Save','stop'),
+                  parts={'Start translation':('Start','translation'),
                          'Remove selected':('Remove','selected'),'Reload backups':('Reload','backups'),
                          'Restore selected backup':('Restore','backup')}
                   if label in parts:
@@ -1223,10 +1432,10 @@ jobs:
                           for b in words:
                               if norm(b['s'])==norm(last) and beside(a,b) and b['x']-a['x']<195:return center(a)
                           # Known neighboring commands identify this control even if its last word is unreadable.
-                          neighbor={'Start translation':'Cancel' if dialog else 'Pause','Save and stop':'Pause',
+                          neighbor={'Start translation':'Cancel' if dialog else 'Pause',
                                     'Remove selected':'Clear','Reload backups':'Restore','Restore selected backup':'Reload'}[label]
                           b=token(neighbor)
-                          if b and (beside(a,b) or (label=='Save and stop' and beside(b,a))):return center(a)
+                          if b and beside(a,b):return center(a)
                           if b and label=='Reload backups' and center(a)[1]>s.bounds[3]*.65 and center(a)[0]<s.bounds[2]*.45:return center(a)
                           if b and label=='Restore selected backup' and center(a)[1]<s.bounds[3]*.55 and center(a)[0]>s.bounds[2]*.55:return center(a)
                   return None
@@ -1439,7 +1648,9 @@ jobs:
               result='\n'.join(line.replace('Bank ','\u9280\u884c') for line in rows)
               with (root/'rows.log').open('a') as f:print(*rows,file=f,flush=True)
               if not (root/'first').exists():
-               (root/'first').touch()
+               stamp=root/'first.tmp'
+               stamp.write_text(repr(time.monotonic()),encoding='ascii')
+               stamp.replace(root/'first')
                time.sleep(10)
              else: raise ValueError
              return self.respond({'message':{'role':'assistant','content':result},'done':True})
