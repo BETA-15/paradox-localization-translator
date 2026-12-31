@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '833c811479f655c439b112498791d862a0dc1a32' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'c0fc2d38d2afd50f024d9ffef09aabb8a0adfb96' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -142,6 +142,8 @@ jobs:
               u=c.WinDLL('user32',use_last_error=True)
               k=c.WinDLL('kernel32',use_last_error=True)
               bind(u,'GetForegroundWindow',H)
+              bind(u,'FindWindowW',H,wt.LPCWSTR,wt.LPCWSTR)
+              bind(u,'SetForegroundWindow',I,H)
               bind(u,'GetWindowThreadProcessId',D,H,P(D))
               bind(u,'GetWindowTextW',I,H,wt.LPWSTR,I)
               bind(u,'GetClassNameW',I,H,wt.LPWSTR,I)
@@ -279,16 +281,22 @@ jobs:
           main_title='Paradox Localization Translator 0.13.16'
           class Screen:
               def __init__(self,proc,marker):
-                  self.proc=proc;self.pid=marker['pid'];self.h=None;self.main=None
+                  self.proc=proc;self.pid=marker['pid'];self.h=None;self.main=None;self.reason=None
               def active(self,h):
                   return self.proc.poll() is None and owner(h)==self.pid and u.IsWindowVisible(h) and u.IsWindowEnabled(h)
+              def pending(self,key):
+                  if self.reason!=key:print('SCREEN',key);self.reason=key
               def view(self,dialog):
                   guard()
                   h=u.GetForegroundWindow()
-                  if not h or owner(h)!=self.pid:return None
+                  if not h or owner(h)!=self.pid:
+                      if not dialog and not self.main:
+                          own=u.FindWindowW('TkTopLevel',main_title)
+                          if own and self.active(own) and not held():u.SetForegroundWindow(own)
+                      return self.pending('foreground')
                   buf=c.create_unicode_buffer(100);u.GetClassNameW(h,buf,len(buf))
-                  if buf.value not in ('TkTopLevel','#32770'):return None
-                  if (title(h)!=main_title)!=dialog or not self.active(h):return None
+                  if buf.value not in ('TkTopLevel','#32770'):return self.pending('class')
+                  if (title(h)!=main_title)!=dialog or not self.active(h):return self.pending('caption-or-active')
                   if not dialog:self.main=h
                   x,y,w,hgt=rect(h)
                   check(0<w<=4096 and 0<hgt<=2400,'window dimensions')
@@ -299,12 +307,14 @@ jobs:
                   self.h=h;self.xy=(x,y);self.bounds=(x,y,w,hgt);self.caption=title(h)
                   self.text=' '.join(t['s'] for t in words)
                   check(not any(t in norm(self.text) for t in ('usersrunner','usersadmin','runneradmin','githubtoken','password','smartscreen','kaspersky','securitywarning','accessdenied')),'unexpected window')
-                  return words or None
+                  return words
               def find(self,label,dialog=False,required=()):
                   def match():
                       words=self.view(dialog)
-                      if not words or not all(norm(s) in norm(self.text) for s in required):return None
-                      return locate(words,label)
+                      if not words:return self.pending('empty') if words==[] else None
+                      for i,item in enumerate(required):
+                          if norm(item) not in norm(self.text):return self.pending('required-'+str(i))
+                      return locate(words,label) or self.pending('target')
                   self.anchor=wait('control '+label,match,30)
                   return self.anchor
               def shot(self,key):
@@ -1007,7 +1017,18 @@ jobs:
               }finally{$graphics.Dispose()}
               $image.Save("$PSScriptRoot\frame.png",[Drawing.Imaging.ImageFormat]::Png)
             }finally{$image.Dispose()}
-            $file=Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync("$PSScriptRoot\frame.png")) ([Windows.Storage.StorageFile])
+            $scale=1
+            $name='frame.png'
+            if([int]$a[2] -le 2000 -and [int]$a[3] -le 1600){
+              $scale=2
+              $name='scaled.png'
+              $source=[Drawing.Bitmap]::new("$PSScriptRoot\frame.png")
+              try{
+                $large=[Drawing.Bitmap]::new($source,($source.Width*2),($source.Height*2))
+                try{$large.Save("$PSScriptRoot\$name",[Drawing.Imaging.ImageFormat]::Png)}finally{$large.Dispose()}
+              }finally{$source.Dispose()}
+            }
+            $file=Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync("$PSScriptRoot\$name")) ([Windows.Storage.StorageFile])
             $stream=Wait-Result ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
             try{
               $decoder=Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
@@ -1016,7 +1037,7 @@ jobs:
                 $result=Wait-Result ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
                 $lines=@(foreach($line in $result.Lines){foreach($word in $line.Words){
                   $r=$word.BoundingRect
-                  [pscustomobject]@{s=$word.Text;x=$r.X;y=$r.Y;w=$r.Width;h=$r.Height}
+                  [pscustomobject]@{s=$word.Text;x=($r.X/$scale);y=($r.Y/$scale);w=($r.Width/$scale);h=($r.Height/$scale)}
                 }})
               }finally{$bmp.Dispose()}
             }finally{$stream.Dispose()}
@@ -1117,6 +1138,7 @@ jobs:
           Assert-Policy
           try{
             python.exe -I -u inspect_ui.py 2>$null
-            if($LASTEXITCODE -ne 0){throw 'UNVERIFIED or failed. Review the last stage.'}
+            $rc=$LASTEXITCODE
           }finally{Assert-Policy}
+          if($rc -ne 0){Write-Output 'UNVERIFIED or failed. Review the last stage.';exit 1}
           Write-Output 'AUTOMATED ONLY. Human screenshot review pending. Leave the block until VM disposal.'
