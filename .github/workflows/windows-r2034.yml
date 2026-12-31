@@ -1,4 +1,4 @@
-name: Observe Windows geometry only (R2034)
+name: Inspect Windows v0.13.16 (R2034)
 'on':
   push:
     branches: ['check/windows-r2034']
@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '48aafa7910d798f84b3e57c8a9928c3cbcd6e51b' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '7018385b74dc5b51377a4c0c04b2abd7f49d526e' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -45,7 +45,7 @@ jobs:
           }finally{$probe.Dispose()}
           if(!(Get-Command python.exe -ErrorAction SilentlyContinue)){throw 'UNVERIFIED Python unavailable'}
           if(Test-Path C:\PLT-R2034){throw 'UNVERIFIED occupied path'}
-          Write-Output 'Ready interactive hosted Windows desktop'
+          Write-Output 'PASS interactive hosted Windows desktop'
       - name: Retrieve the pinned Windows executable only
         shell: powershell
         env:
@@ -113,9 +113,7 @@ jobs:
           from ctypes import wintypes as wt
 
           def choose_mode(modes,current):
-              w,h=current
-              choices=[m for m in modes if m[0]>=w and m[1]>=h and m[0]<=4096 and m[1]<=2400]
-              return min([current,*choices],key=lambda m:((m[0]-1920)**2+(m[1]-1080)**2,-m[0]))
+              return (1920,1080) if (1920,1080) in modes else current
 
           def contain(box,work):
               x,y,w,h=box
@@ -218,6 +216,7 @@ jobs:
                   self.measure('before')
                   self.select()
                   self.measure('resized')
+                  if self.size()!=(1920,1080):raise RuntimeError('UNVERIFIED display mode')
                   found=[]
                   @c.WINFUNCTYPE(wt.BOOL,wt.HWND,wt.LPARAM)
                   def visit(h,_):
@@ -253,7 +252,6 @@ jobs:
           '@ | Set-Content desktop.py -Encoding UTF8
           @'
           def phase(number):
-              audit.phase=number
               stage('verify endpoint, binary and prior state')
               endpoint()
               check(hashlib.sha256(binary.read_bytes()).hexdigest()=='29e1a61c7afdfc5492ae33e1ca872ea007169bc9a48788ac9387b9252363d2cd','EXE changed')
@@ -274,26 +272,13 @@ jobs:
                   if number!=2:check(watch.line(ocr,45)=='READY','OCR unavailable')
                   s=Screen(proc,marker)
                   audit.screen=s
-                  s.restoring=s.history=False
-                  s.completed=number==0
-                  record(s,"launch")
                   if number!=2:
-                      if mode=='history':s.find('Mod / Item')
-                      else:s.find('Mod / Item',required=['Drag and drop enabled','Mod / Item','Output'])
+                      s.find('Mod / Item',required=['Drag and drop enabled','Mod / Item','Output'])
                       check(not session.exists() or read(session).get('queue')==[],'preexisting queue')
                   if number==0:
-                      if mode=='history':
-                          check(not queue_data(True) and not queue_data(False) and not generations(),'history not empty')
-                      elif mode=='file':watch.file_result(s,globals())
+                      if mode=='file':watch.file_result(s,globals())
                       else:add_sample(s)
                       rows(0)
-                      if not queue_data(True) and not queue_data(False):
-                          def empty_history():
-                              s.button('Backups')
-                              s.history=True
-                              s.find('Reload backups')
-                              (here/'empty-seen').touch()
-                          optional(s,'empty-history',empty_history)
                   elif number==1:
                       s.shot('start')
                       demo=folder_input/'english'/source.name
@@ -307,10 +292,12 @@ jobs:
                       s.shot('folder')
                       check(not (root/'rows.log').exists(),'premature submission')
                       s.button('Start translation')
-                      s.button('Translate everything from scratch',True)
+                      choice=s.button('Translate everything from scratch',True)
                       wait('first two rows',(root/'first').is_file)
+                      rows(1)
+                      choice.progress('first-batch')
                       s.button('Save and stop')
-                      optional(s,'stopped-display',lambda:s.find('Start translation',required=['Stopped (cache saved)']))
+                      s.find('Start translation',required=['Stopped (cache saved)'])
                       rows(1)
                       s.shot('stopped')
                   else:
@@ -322,27 +309,44 @@ jobs:
                       with out.open('xb') as f:f.write(edited)
                       initial=generations()
                       s.button('Start translation')
-                      s.button('Translate differences only',True)
-                      estimate=['test-model-01 will receive 2 rows in total','up to 2 per batch']
+                      choice=s.button('Translate differences only',True)
+                      estimate=['Restored']
                       s.find('Start translation',True,estimate)
                       rows(1)
+                      choice.progress('estimate')
                       s.shot('estimate')
                       s.button('Start translation',True,estimate)
-                      s.button('OK',True,['Completed','Unresolved'])
+                      s.button('OK',True,['Completed: 1/1 items','Unresolved: 0'])
                       rows(2)
-                      s.completed=True
-                      observe_history(s,out,edited,initial)
-                  if number==2 or mode=='history' or s.history:history_idle(s)
+                      translated=out.read_bytes()
+                      verify_output(translated)
+                      print('VERIFIED output four rows')
+                      check(not initial,'prior backup')
+                      s.restore=backup_check(out,edited,translated,initial)
+                      prior=generations()
+                      s.button('Backups')
+                      s.button('Reload backups')
+                      s.button('File backup')
+                      s.button('Restore selected backup')
+                      expect=['Restore this file after backing up','sample_l_japanese']
+                      s.find('Yes',True,expect)
+                      s.shot('restore')
+                      s.button('Yes',True,expect)
+                      s.button('OK',True,['Restored','sample_l_japanese'])
+                      check(out.read_bytes()==edited,'restore byte mismatch')
+                      backup_check(out,translated,edited,prior)
+                      print('Restored and backed up:',hashlib.sha256(edited).hexdigest(),hashlib.sha256(translated).hexdigest())
+                      rows(2)
+                      s.find('Reload backups')
+                      s.shot('restored')
                   stage('normal close '+str(number))
-                  record(s,'closing')
                   close_and_verify(proc,marker,s.close,number)
-                  record(s,'closed')
               except Exception:
                   note('stop')
-                  if 's' in locals():record(s,'interrupted')
                   raise
               finally:
                   watch.report(number,'end')
+                  if report_errors(root/'data',str(number)+' end'):watch.incomplete=True
                   if proc.poll() is None:
                       print('UNVERIFIED abnormal termination, private job will close')
 
@@ -355,7 +359,6 @@ jobs:
                         u.GetForegroundWindow()==h,'main changed')
                   return rect(h)
               before=verified()
-              record(s,'before-fit')
               area=unobstructed(s,desk.work())
               goal=contain(before,area)
               if goal!=before:
@@ -370,8 +373,8 @@ jobs:
               area=unobstructed(s,desk.work())
               print('CLEAR within available area',contain(after,area)==after)
               print('MAIN',before,after,'inside-work',contain(after,desk.work())==after)
+              check(desk.size()==(1920,1080) and contain(after,area)==after,'main outside work')
               desk.measure('ready',h)
-              record(s,'after-fit')
 
           def safe_class(name):
               return name if name in ('TkChild','TkTopLevel','Button','Edit','ComboBox','ComboBoxEx32',
@@ -402,390 +405,6 @@ jobs:
               print('OVERLAYS',count,'room',area)
               return area
           '@ | Set-Content flow.py -Encoding UTF8
-
-      - name: Prepare observation only
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          Set-Location C:\PLT-R2034
-          @'
-          # Public output is constructed from constants, booleans and geometry only.
-          import zlib
-          lexicon="""Translate|Chinese|QA|Review|Search|Diagnostics|Backups|Settings|Help|Translation|Normal translation queue|Remove selected|Clear all|Output|Open output|Add|Drag and drop enabled|Mod / Item|Start translation|Pause|Save and stop|Stopped (cache saved)|Translate everything from scratch|Translate differences only|Cancel|OK|Yes|No|Restore and resume|Unfinished work remains|Completed: 1/1 items|Unresolved: 0 items|File backup|Restore selected backup|Reload backups|View changes|Delete backup|Restore this file after backing up|Restored|sample_l_japanese.yml|sample_l_english.yml|localization|2 rows in total|up to 2 per batch|Waiting for a response|Bank 1|Bank 2|Bank 3|Bank 4|Remove|Open|Add YAML files|File name|English|Japanese|Start|Save|stop|Restore|Reload|backup|Source localization|Instructions|Queue|Diagnostics|Mod|Item|Restore target|Backup type|Changed lines|test-model-01|LLM running|LLM idle|Normal translation|Translation stopped|Cache saved|Cancel|Output root|Clear all|Completed|Unresolved""".split('|')
-
-          lexicon=list(dict.fromkeys(lexicon))
-
-          def public_words(words):
-              if words is None:return None
-              boxes=[[int(w[k]) for k in ('x','y','w','h')] for w in words]
-              matches=[]
-              for idx,key in enumerate(lexicon):
-                  for i,w in enumerate(words):
-                      if not key.startswith(w['s']):continue
-                      phrase=''
-                      for j,t in enumerate(words[i:i+9],i):
-                          if abs(w['y']-t['y'])>max(t['h'],w['h']):break
-                          phrase+=(' ' if phrase else '')+t['s']
-                          if phrase==key:matches.append([idx,i,j]);break
-                          if not key.startswith(phrase):break
-              return dict(boxes=boxes,matches=matches)
-
-          def collect(top):
-              handles=[]
-              @c.WINFUNCTYPE(I,H,wt.LPARAM)
-              def add(h,_):
-                  handles.append(h)
-                  return 1
-              if top:bind(u,'EnumChildWindows',I,H,type(add),wt.LPARAM)(top,add,0)
-              else:check(bind(u,'EnumWindows',I,type(add),wt.LPARAM)(add,0),'window enumeration')
-              return handles
-
-          def clipped(box,parent):
-              x,y,w,h=box;a,b,r,t=parent
-              return max(x,a),max(y,b),min(x+w,r),min(y+h,t)
-
-          def snapshot(s,reason,words=None):
-              front=u.GetForegroundWindow()
-              tops=collect(None)
-              groups={h:collect(h) for h in tops}
-              numbers={h:i+1 for i,h in enumerate(tops+[k for items in groups.values() for k in items])}
-              info=InputInfo();info.size=c.sizeof(info)
-              focus=info.focus if bind(u,'GetGUIThreadInfo',I,D,P(InputInfo))(0,c.byref(info)) else None
-              style=bind(u,'GetWindowLongW',c.c_long,H,I)
-              get=bind(u,'GetWindow',H,H,D)
-              control=bind(u,'GetDlgCtrlID',I,H)
-              data=[];work=desk.work();probes=[]
-              for top in tops:
-                  pid=desk.pid(top)
-                  who=('app' if pid==s.pid else 'sender' if pid==getattr(ocr,'pid',None) else desk.category(top))
-                  boxes={}
-                  def limits(h):
-                      seen=set();area=work
-                      while h and h not in seen:
-                          seen.add(h)
-                          area=clipped(rect(h),area)
-                          h=u.GetAncestor(h,1) if h!=top else None
-                      return area
-                  for h in [top,*groups[top]]:
-                      try:
-                          parent=u.GetAncestor(h,1) if h!=top else None
-                          box=rect(h);visible=bool(u.IsWindowVisible(h))
-                          own=who in ('app','sender')
-                          name=c.create_unicode_buffer(96)
-                          if own:u.GetClassNameW(h,name,len(name))
-                          x,y,w,height=box
-                          limit=clipped(box,limits(parent))
-                          boxes[h]=box
-                          cut=limit!=(x,y,x+w,y+height)
-                          hit=u.WindowFromPoint(wt.POINT(*middle(box))) if visible else None
-                          data.append([numbers[h],numbers.get(parent),numbers[top],who,safe_class(name.value) if own else 'other',
-                              box,visible,bool(u.IsWindowEnabled(h)),cut,numbers.get(hit),bool(h==focus),
-                              bool(style(h,-20)&8),numbers.get(get(h,4)) if h==top else None,
-                              control(h) if own and parent else None,
-                              [numbers.get(u.WindowFromPoint(wt.POINT(a,b))) for a in (x,x+w-1) for b in (y,y+height-1)]
-                              if visible and own and w>0 and height>0 else None])
-                      except Exception:data.append([numbers[h],None,numbers[top],'gone'])
-                  if top==s.main and pid==s.pid:
-                      for h,(x,y,w,height) in boxes.items():
-                          if not (8<=w<=32 and height>4*w and u.IsWindowVisible(h)):continue
-                          # Log all candidate bars, including inner tables. No interaction.
-                          probes.append([numbers[h],desk.probe((x+w//2,y+height-w//2),top),
-                                         desk.probe((x+w//2,y+height//2),top)])
-              return dict(case=mode,stage=last_stage,event=reason,screen=desk.size(),work=work,
-                  old=[desk.probe(p,s.main) for p in ((986,733),(986,521))],bars=probes,
-                  front=numbers.get(front),front_end=numbers.get(u.GetForegroundWindow()),
-                  main=numbers.get(s.main),ocr_window=numbers.get(s.h) if words is not None else None,
-                  ocr=public_words(words),windows=data)
-
-          def record(s,reason,words=None):
-              if not s:return False
-              if reason=='interrupted' or reason.startswith('missing-'):journal('gap')
-              try:
-                  item=snapshot(s,reason,words)
-                  check(item['windows'] and any(w[3]!='gone' for w in item['windows']),'empty map')
-                  last=getattr(s,'latest',None)
-                  item.update(serial=audit.serial,phase=getattr(audit,'phase',None),ms=round(time.monotonic()*1000),
-                      latest=last,relation='unread' if not last else 'earlier' if last['serial']!=audit.serial else
-                          'current' if words is not None else 'last-in-stage')
-                  raw=json.dumps(item,separators=(',',':')).encode('ascii')
-                  data=base64.b64encode(zlib.compress(raw,1)).decode('ascii')
-                  seq=getattr(audit,'seq',0)+1
-                  key=mode+'-'+str(seq)
-                  print('MAP',key,len(data),hashlib.sha256(raw).hexdigest(),last_stage,reason,flush=True)
-                  for i in range(0,len(data),2600):print('PART',key,i//2600,data[i:i+2600],flush=True)
-                  journal('map')
-                  audit.seq=seq
-                  return True
-              except Exception as e:
-                  journal('error')
-                  print('MAP-MISSING',last_stage,reason,type(e).__name__)
-                  return False
-
-          def focus_of(s):
-              info=InputInfo();info.size=c.sizeof(info)
-              check(bind(u,'GetGUIThreadInfo',I,D,P(InputInfo))(0,c.byref(info)) and info.active==s.h,'focus unknown')
-              f=info.focus
-              check(f and owner(f)==s.pid and u.GetAncestor(f,2)==s.h and s.active(f),'focus changed')
-              return f
-
-          def keyboard(s,label,dialog,required,stop):
-              h=s.h;pin=s.pin;target=pin[0];bank=s.bank
-              def safe():
-                  guard()
-                  watch.alive()
-                  verify_window(s,h,s.caption,s.bounds,(h,))
-                  check(not held() and not any(u.GetAsyncKeyState(k)&32768 for k in (9,13,32)),'key busy')
-                  if s.method:s.method.verify(h)
-                  if stop:stop.left(.2)
-                  else:check(time.monotonic()+.2<min(deadline,s.search_end),'time budget')
-                  return focus_of(s)
-              def tap(f,key):
-                  scan=bind(u,'MapVirtualKeyW',D,D,D)(key,0)
-                  check(scan and safe()==f,'focus changed')
-                  lp=1|(scan<<16)
-                  check(u.PostMessageW(f,256,key,lp),'key down')
-                  check(u.PostMessageW(f,257,key,lp|0xc0000000),'key up')
-                  print('KEY posted',key,'target',f==target,flush=True)
-                  time.sleep(.09)
-              print('KEY attempt',label,flush=True)
-              seen=set()
-              for i in range(33):
-                  f=safe()
-                  if f==target:break
-                  check(i<32 and f not in seen,'focus cycle')
-                  seen.add(f);tap(f,9)
-              print('KEY target focused',label,flush=True)
-              record(s,'key-focus')
-              # Never use default Enter on a multi-choice dialog. Never retry an activation.
-              s.scan(h,s.caption,s.bounds,stop.left if stop else None)
-              check(resolve(s,label,dialog,required)==pin and bank==s.bank,'child changed')
-              l=Layout(s,children_of(s))
-              check(s.active(target) and l.parent(target)==pin[1] and l.box(target)==pin[2] and
-                    ' '.join(w['s'] for w in l.words_in(target)).split()==label.split(),'key target')
-              only_ok=label=='OK' and dialog and s.kind=='#32770' and u.GetDlgItem(h,1)==target and [
-                  k for k,v in l.nodes.items() if v[1]=='Button' and v[3] and v[4]]==[target]
-              tap(target,13 if only_ok else 32)
-              if label=='Start translation' and not dialog:s.started_bank=s.bank
-              record(s,'key-return')
-
-          def optional(s,name,fn):
-              try:return fn()
-              except (RuntimeError,TimeoutError,ValueError,KeyError,FileNotFoundError) as exc:
-                  guard();watch.alive()
-                  check(not held() and time.monotonic()<deadline,'time budget')
-                  print('OBS missing',name,stop_code(exc))
-                  record(s,'missing-'+name)
-          '@ | Set-Content observe.py -Encoding UTF8
-      - name: Prepare observation coverage and guarded visibility checks
-        shell: powershell
-        run: |
-          $ErrorActionPreference='Stop'
-          Set-Location C:\PLT-R2034
-          @'
-          # Only move the bar belonging to the measured viewport, never its bottom arrow.
-          def pan(l,rail,start,end,identity,offset):
-              s=l.s
-              count=s.pan_count
-              check(count<4 and s.h==s.main and s.caption==main_title and audit.accepted is None,'unsafe pan')
-              check(not l.kids(rail) and l.nodes[rail][1]=='TkChild','unexpected bar')
-              pin=rail,l.parent(rail),l.box(rail),start
-              def verify():
-                  guard();watch.alive()
-                  fresh=children_of(s)
-                  check(all(fresh.get(h)==l.nodes[h] for h in (rail,pin[1],*identity)),'child changed')
-                  verify_window(s,s.h,main_title,s.bounds,(s.h,))
-                  for xy in (start,end):
-                      check(inside(s.bounds,xy),'bounds')
-                      verify_child(s,pin,xy)
-                  guard()
-                  check(not held() and cursor()==start and u.GetForegroundWindow()==s.h,'cursor changed')
-                  check(time.monotonic()+2<min(s.search_end,deadline),'time budget')
-              print('PAN',last_stage,l.box(rail),start,end,'prior',offset)
-              pointer(s,s.h,end,confirm=verify,slide=pin)
-              s.pan=count+1,identity,offset,rail,l.nodes[rail]
-              return False
-
-          def moved(l,identity,offset):
-              if not l.s.pan:return
-              count,prior,old,rail,node=l.s.pan
-              check(prior==identity and l.nodes.get(rail)==node,'child changed')
-              print('PAN shift',old-offset,'now',offset)
-              check(offset<old,'pan stalled')
-              l.s.pan=None
-              l.s.pan_count=count
-
-          def ready(l,label,prepare):
-              s=l.s
-              if label=='File backup':
-                  group=l.backup()
-                  if not group:return False
-                  _,tree,restore=group
-                  rows=l.words_in(tree)
-                  kind=locate(rows,'File backup',True)
-                  if not kind:return False
-                  left=int(kind[0]['x']+s.xy[0]-l.x(tree))
-                  table=l.parent(tree)
-                  identity=(tree,table,restore)
-                  moved(l,identity,left)
-                  if locate(rows,s.restore[0].name,True):return True
-                  # State ends >=485 px after the beginning of the type column.
-                  if not prepare or left<135 or l.box(tree)[2]-left>=485:return False
-                  rails=[h for h in l.kids(table) if l.y(h)==l.bottom(tree) and
-                         l.x(h)==l.x(tree) and l.right(h)==l.right(tree)]
-                  if len(rails)!=1:return False
-                  rail=rails[0]
-                  x,y,w,height=l.box(rail)
-                  if not 8<=height<=32 or w<400:return False
-                  start=x+w//3,y+height//2
-                  return pan(l,rail,start,(start[0]+w//14,start[1]),identity,left)
-
-              if not l.action(label):return False
-              actions=l.parent(l.bank[0]);body=l.parent(actions);view=l.parent(body)
-              if not view or l.kids(view)!=[body] or l.x(body)!=l.x(view) or l.right(body)!=l.right(view):return False
-              items=l.kids(body)
-              tail=items[items.index(actions)+1:]
-              if len(tail)!=3:return False
-              status,bar,log=tail
-              if l.kids(status) or l.kids(bar) or not l.kids(log):return False
-              if not l.bottom(actions)<=l.y(status)<l.bottom(status)<=l.y(bar)<l.bottom(bar)<=l.y(log):return False
-              identity=(view,body,actions,status,*l.bank)
-              offset=l.y(body)-l.y(view)
-              moved(l,identity,offset)
-              gap=l.bottom(view)-l.bottom(status)
-              reads=[' '.join(w['s'] for w in l.words_in(h)).split()==name.split()
-                     for h,name in zip(l.bank[::2],('Start translation','Save and stop'))]
-              print('ROOM',l.box(view),l.box(status),'gap',gap,'labels',reads)
-              if gap<60:
-                  rails=[h for h in l.kids(l.parent(view)) if h!=view]
-                  if not prepare or len(rails)!=1 or l.bottom(body)<=l.bottom(view):return False
-                  rail=rails[0]
-                  x,y,w,height=l.box(rail)
-                  if not (x==l.right(view) and y==l.y(view) and height==l.box(view)[3] and 8<=w<=32 and height>4*w):return False
-                  scale=(height-2*w)/l.box(body)[3]
-                  center=y+w+round((height/2-offset)*scale)
-                  distance=min(round((75-gap)*scale),y+height-2*w-center)
-                  if distance<=0:return False
-                  s.panned=True
-                  return pan(l,rail,(x+w//2,center),(x+w//2,center+distance),identity,offset)
-              if not all(l.x(view)<=l.x(h) and l.right(h)<=l.right(view) and l.y(view)<=l.y(h) and
-                         l.bottom(h)<=l.bottom(view) for h in (*l.bank,status)):return False
-              if getattr(s,'panned',False):
-                  if not all(reads) or any(l.hits(middle(l.box(h)))!=h for h in (*l.bank[::2],status)):return False
-              return True
-
-
-          # After the completion dialog has been acknowledged, restoration is optional.
-          def read_history(s,name,fn):
-              def read_value():
-                  try:return fn()
-                  except (OSError,TypeError,IndexError,AttributeError) as exc:
-                      raise RuntimeError('history unreadable') from exc
-              return optional(s,name,read_value)
-
-          def history(s,out,edited,initial):
-              translated=read_history(s,'output-read',out.read_bytes)
-              candidate=None
-              if translated is not None:
-                  if read_history(s,'output-shape',lambda:(verify_output(translated),True)[1]) and not initial:
-                      candidate=read_history(s,'generation',lambda:backup_check(out,edited,translated,initial))
-              if candidate is not None:
-                  prior=read_history(s,'prior-backup',generations)
-                  if prior is None:candidate=None
-              s.button('Backups')
-              s.history=True
-              s.button('Reload backups')
-              if candidate is None:
-                  s.find('Reload backups')
-                  return
-              s.restore=candidate
-              s.button('File backup')
-              s.find('Restore selected backup')
-              s.restoring=True
-              s.button('Restore selected backup')
-              expect=['Restore this file after backing up','sample_l_japanese']
-              s.find('Yes',True,expect)
-              s.shot('restore')
-              s.button('Yes',True,expect)
-              s.button('OK',True,['Restored','sample_l_japanese'])
-              s.restoring=False
-              restored=read_history(s,'restored-read',out.read_bytes)
-              if restored is not None:print('OBS restored bytes match',restored==edited)
-              read_history(s,'secondary-backup',lambda:backup_check(out,translated,edited,prior))
-              rows(2)
-              s.find('Reload backups')
-              s.shot('restored')
-
-          def observe_history(s,out,edited,initial):
-              try:history(s,out,edited,initial)
-              except (TimeoutError,RuntimeError) as exc:
-                  if s.restoring:raise
-                  if stop_code(exc) not in ('search-timeout','ambiguous','backup-change','label-change') and exc.args!=('pan stalled',):raise
-                  guard();watch.alive()
-                  record(s,'missing-history')
-                  print('OBS history display missing',last_stage)
-
-          def can_close(s):
-              guard();watch.alive()
-              check(not held() and not s.restoring and s.completed and time.monotonic()<deadline,'close unsafe')
-              check(not any((root/n).exists() for n in ('PROBE_TIMEOUT','PROBE_IO','WRITE_FAILED')),'probe')
-              check(s.main and s.active(s.main) and title(s.main)==main_title and kind(s.main)=='TkTopLevel'
-                    and u.GetForegroundWindow()==s.main,'close target')
-              check(not any(h!=s.main and u.IsWindowVisible(h) and owner(h)==s.pid
-                        and kind(h) in ('TkTopLevel','#32768','#32770') for h in collect(None)),'dialog open')
-
-          def history_idle(s):
-              can_close(s)
-              if s.history:
-                  def idle():
-                      can_close(s)
-                      if s.view(False) is None:return False
-                      return bool(re.search(r'\bBackups\s*:\s*\d+\s*\(\s*of\s+\d+\s*\)',s.text,re.I)
-                                  and 'loadingbackups' not in norm(s.text))
-                  wait('history idle',idle,6)
-              can_close(s)
-
-
-          def journal(event):
-              with (here/'map-index').open('a',encoding='ascii') as f:
-                  print(getattr(audit,'phase',-1),audit.serial,event,last_stage,file=f)
-
-          def cache_read(s,words):
-              ids=s.__dict__.setdefault('observed_windows',{})
-              s.latest=dict(phase=getattr(audit,'phase',None),stage=last_stage,serial=audit.serial,window=ids.setdefault(s.h,len(ids)+1),
-                            bounds=s.bounds,main=s.h==s.main,ms=round(time.monotonic()*1000),
-                            ocr=public_words(words),row=None)
-
-          def row_read(s,nodes):
-              if last_stage!='control File backup':return
-              l=Layout(s,nodes)
-              group=l.backup()
-              if not group:return
-              tree=group[1];rows=l.words_in(tree)
-              name='sample_l_japanese.yml'
-              def prefix():
-                  for i,w in enumerate(rows):
-                      part=''
-                      for t in rows[i:i+9]:
-                          if abs(w['y']-t['y'])>max(w['h'],t['h']):break
-                          part+=''.join(t['s'].split())
-                          n=0
-                          for a,b in zip(name,part):
-                              if a!=b:break
-                              n+=1
-                          yield n
-                          if not name.startswith(part):break
-              info=s.latest['row']=dict(box=l.box(tree),prefix=max(prefix(),default=0),kind=False,complete=False,aligned=False)
-              try:
-                  k=locate(rows,'File backup')
-                  info['kind']=bool(k)
-                  span=locate(rows,name,True)
-                  info['complete']=bool(span and ''.join(''.join(w['s'] for w in span).split())==name)
-                  if k and info['complete']:
-                      pos=locate(rows,name)
-                      info['aligned']=abs(pos[1]-k[1])<=10 and pos[0]>k[0]
-              except RuntimeError:info['ambiguous']=True
-
-          '@ | Set-Content measure.py -Encoding UTF8
       - name: Prepare the isolated Windows inspection driver
         shell: powershell
         env:
@@ -827,6 +446,7 @@ jobs:
               u=c.WinDLL('user32',use_last_error=True)
               k=c.WinDLL('kernel32',use_last_error=True)
               bind(u,'GetForegroundWindow',H)
+              bind(u,'IsWindow',I,H)
               bind(u,'GetDlgItem',H,H,I)
               bind(u,'FindWindowW',H,wt.LPCWSTR,wt.LPCWSTR)
               bind(u,'SetForegroundWindow',I,H)
@@ -904,17 +524,18 @@ jobs:
               try:trace(*args)
               except Exception:pass
 
-          def pointer(app,target,dest,src=None,confirm=None,slide=None):
+          def pointer(app,target,dest,src=None,confirm=None):
               origin=src[0] if src else target
-              a=src[1] if src else slide[-1] if slide else dest
-              path=[(a[0]+(dest[0]-a[0])*i//48,a[1]+(dest[1]-a[1])*i//48) for i in range(49)] if src or slide else [dest]
+              a=src[1] if src else dest
+              path=[(a[0]+(dest[0]-a[0])*i//48,a[1]+(dest[1]-a[1])*i//48) for i in range(49)] if src else [dest]
+              fronts=(target,app.main) if app.method else (origin,target)
               def safe():
                   guard()
-                  verify_window(app,target,app.caption,app.bounds,(origin,target))
+                  verify_window(app,target,app.caption,app.bounds,fronts)
                   if src:check(owner(origin)==src[2].pid and src[2].poll() is None,'source')
               audit.step='before-move'
               safe()
-              check(u.GetForegroundWindow() in (origin,target),'front changed')
+              check(u.GetForegroundWindow() in fronts,'front changed')
               check(not held(),'button busy')
               check(point(dest)==target and point(a)==origin,'point changed')
               check(all(point(p) in (target,origin) for p in path),'outside drag path')
@@ -927,6 +548,8 @@ jobs:
               check(not held(),'button busy')
               done=False
               if app.method:app.method.verify(target)
+              check_point(app,a,origin)
+              if src:check_point(app,dest,target)
               if confirm:confirm()
               try:
                   u.mouse_event(2,0,0,0,0)
@@ -939,16 +562,12 @@ jobs:
                   for xy in path[1:]:
                       safe()
                       check(held() and cursor()==last and point(xy) in (origin,target),'drag interrupted')
-                      if slide:
-                          verify_child(app,slide,xy)
-                          check(time.monotonic()<min(app.search_end,deadline),'time budget')
                       check(u.SetCursorPos(*xy),'pointer move')
                       last=xy;time.sleep(.023)
                   if src:
                       time.sleep(.30)
                       verify_child(app,app.pin,dest)
                   safe()
-                  if slide:verify_child(app,slide,dest)
                   check(cursor()==dest and point(dest)==target and held(),'release target')
                   done=True
               finally:
@@ -980,11 +599,15 @@ jobs:
                   audit.step='before-ocr'
                   guard()
                   h=u.GetForegroundWindow()
-                  if self.method and not self.method.select(h):return
+                  if self.method:
+                      if not self.method.select(h):return
+                      h=self.method.win
                   if not h or owner(h)!=self.pid:
                       if not dialog and not self.main:
                           own=u.FindWindowW('TkTopLevel',main_title)
-                          if own and self.active(own) and not held():u.SetForegroundWindow(own)
+                          if own and self.active(own) and not held():
+                              unverified(self,'main foreground request')
+                              u.SetForegroundWindow(own)
                       return self.pending('foreground')
                   buf=c.create_unicode_buffer(100);u.GetClassNameW(h,buf,len(buf))
                   self.kind=buf.value
@@ -1002,25 +625,27 @@ jobs:
                   x,y,w,hgt=bounds
                   check(0<w<=4096 and 0<hgt<=2400,'window dimensions')
                   if self.method:self.method.verify(h)
-                  ocr.stdin.write(f'{h} {self.pid} {w} {hgt}\n');ocr.stdin.flush()
+                  parent=f' {self.main}' if self.method else ''
+                  ocr.stdin.write(f'{h} {self.pid} {w} {hgt}{parent}\n');ocr.stdin.flush()
                   if not limit:audit.step='ocr'
                   words=json.loads(watch.line(ocr,limit() if limit else 10))
                   self.words=words
                   audit.step='after-confirm-ocr' if audit.step=='confirm-ocr' else 'after-ocr'
-                  verify_window(self,h,caption,bounds,(h,))
+                  verify_window(self,h,caption,bounds,(h,self.main) if self.method else (h,))
                   self.h=h;self.xy=(x,y);self.bounds=bounds;self.caption=caption
                   self.text=' '.join(t['s'] for t in words)
                   check(not any(t in norm(self.text) for t in ('usersrunner','usersadmin','runneradmin','githubtoken','password','smartscreen','kaspersky','securitywarning','accessdenied')),'unexpected window')
-                  cache_read(self,words)
                   return words
               def find(self,label,dialog=False,required=()):
-                  self.reason=None
                   self.anchor=search(self,label,dialog,required)
                   return self.anchor
               def shot(self,key):
-                  print('OBS landmark',key)
+                  try:watch.crop(self,key,globals())
+                  except Exception:
+                      print('UNVERIFIED no recognized crop',key)
+                      unverified(self,'crop '+key)
               def button(self,label,dialog=False,required=()):
-                  press_control(self,label,dialog,required)
+                  return press_control(self,label,dialog,required)
               def queue_row(self,mode=None):
                   a,b=self.find('Mod / Item',required=['Mod / Item','Output','Drag and drop enabled'])
                   dest=(self.xy[0]+a,self.xy[1]+b+24)
@@ -1033,7 +658,6 @@ jobs:
               def close(self):
                   guard()
                   check(not held() and self.main and self.active(self.main) and u.GetForegroundWindow()==self.main and title(self.main)==main_title,'close target')
-                  if audit.phase==2 or mode=='history' or self.history:can_close(self)
                   check(u.PostMessageW(self.main,16,0,0),'normal close')
 
           def endpoint():
@@ -1048,7 +672,6 @@ jobs:
               global last_stage
               audit.reset()
               last_stage=name
-              journal('stage')
               print('STAGE',name,'remaining',max(0,int(deadline-time.monotonic())),flush=True)
 
           def check(ok, msg):
@@ -1056,7 +679,6 @@ jobs:
 
           def wait(label, test, seconds=25):
               stage(label)
-              if not label.startswith('control ') and hasattr(audit,'screen'):record(audit.screen,'wait')
               end = time.monotonic()+seconds
               while time.monotonic()<end:
                   check(not (root/'BLOCKED').exists(), 'unexpected stub request')
@@ -1077,7 +699,7 @@ jobs:
               lines = (root/'rows.log').read_text().splitlines()
               expected = ['0|||Bank 1 1|||Bank 2','0|||Bank 3 1|||Bank 4'][:stage]
               check(lines==expected,'wrong rows or repeats')
-              print('Batches',len(lines))
+              print('Verified batches',len(lines))
 
           def verify_output(payload):
               check(payload.startswith(b'\xef\xbb\xbf'),'BOM missing')
@@ -1148,7 +770,7 @@ jobs:
               import runpy
               check(cfg.name==''.join(map(chr,(0x8a2d,0x5b9a))),'config name')
               check(os.name=='nt' and os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('HOST_CLASS')=='github-hosted' and
-                    here.parent==Path(r'C:\PLT-R2034') and mode in ('folder','file','add','history') and 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'host')
+                    here.parent==Path(r'C:\PLT-R2034') and mode in ('folder','file','add') and 'GH_TOKEN' not in os.environ and 'GITHUB_TOKEN' not in os.environ,'host')
               setup()
               desk=Desktop()
               env={k:os.environ[k] for k in ('SystemRoot','WINDIR','ComSpec','SystemDrive','OS','PROCESSOR_ARCHITECTURE','NUMBER_OF_PROCESSORS') if k in os.environ}
@@ -1176,7 +798,7 @@ jobs:
                               watch.alive()
                               phase(number)
                               rows(number)
-                              optional(audit.screen,'model-list',watch.after)
+                              watch.after()
                       finally:
                           cleanup(watch.finish)
                   finally:
@@ -1184,16 +806,218 @@ jobs:
                   print('Model list requests',len((root/'tags.log').read_text().splitlines()))
               finally:
                   if ocr is not None:cleanup(close_ocr)
-              print('OBS end',mode)
+              print('Completed automation',mode)
 
           if __name__=='__main__':
-              for name in ('checks.py', 'controls.py', 'layout.py', 'desktop.py', 'flow.py', 'observe.py', 'measure.py'):exec(compile((here/name).read_text(encoding='utf-8-sig'),name,'exec'),globals())
+              for name in ('checks.py', 'controls.py', 'layout.py', 'desktop.py', 'flow.py', 'extra.py', 'diagnostics.py'):exec(compile((here/name).read_text(encoding='utf-8-sig'),name,'exec'),globals())
               try:main()
               except Exception as exc:
                   note('stop')
-                  print('OBS interrupted',last_stage,type(exc).__name__,getattr(exc,'winerror',None))
+                  print('UNVERIFIED / FAIL',last_stage,type(exc).__name__,getattr(exc,'winerror',None))
                   sys.exit(1)
           '@ | Set-Content inspect_ui.py -Encoding UTF8
+
+      - name: Prepare measured dialog checks and restricted diagnostics
+        shell: powershell
+        run: |
+          $ErrorActionPreference='Stop'
+          Set-Location C:\PLT-R2034
+          @'
+          # Resume warning. The source fixture contains four rows; the first batch already consumed two.
+          def warning_boxes(l,pin):
+              # SimpleDialog: the message and the button row share a parent.
+              row=pin[1]
+              peers=l.kids(l.parent(row))
+              if len(peers)!=2 or peers[1]!=row:return
+              body=peers[0]
+              if l.bottom(body)>l.y(row) or l.kids(body):return
+              # folder-31/32: message 326x83, row 2 centred at 26. Split at the two measured
+              # inter-word spaces, snapped to actual gaps. No initial OCR spelling is needed.
+              x,y,width,height=l.box(body)
+              x-=l.s.xy[0];y-=l.s.xy[1]
+              line=sorted((w for w in l.words_in(body) if .22<(w['y']+w['h']/2-y)/height<.4),key=lambda w:w['x'])
+              gaps=[round((a['x']+a['w']+b['x'])/2) for a,b in zip(line,line[1:]) if a['x']+a['w']<b['x']]
+              if len(gaps)<2:return
+              def split(at):return min(gaps,key=lambda g:abs(g-x-width*at/326))
+              cuts=[x,split(82),split(224),x+width]
+              top=round(min(w['y'] for w in line))-2
+              bottom=round(max(w['y']+w['h'] for w in line))+2
+              if not y<=top<bottom<=y+height:return
+              if not all(0<a<b<l.s.bounds[2] and b-a<=600 for a,b in zip(cuts,cuts[1:])):return
+              return body,[(a,top,b-a,bottom-top) for a,b in zip(cuts,cuts[1:])]
+
+          def verify_estimate(l,pin):
+              s=l.s
+              found=warning_boxes(l,pin)
+              if not found:
+                  print('ESTIMATE regions unavailable, model total batch unread')
+                  return False
+              body,boxes=found
+              # u1.resume_send, stub model, 4 - 2 remaining, batch=2. No digit or spelling substitutions.
+              for scale in (4,3,5):
+                  matches=[]
+                  for i,box in enumerate(boxes):
+                      guard()
+                      verify_window(s,s.h,s.caption,s.bounds,(s.h,))
+                      left=min(s.search_end,deadline)-time.monotonic()
+                      check(left>0,'time budget')
+                      ocr.stdin.write('zoom '+' '.join(map(str,(*box,scale)))+'\n')
+                      ocr.stdin.flush()
+                      words=json.loads(watch.line(ocr,min(6,left)))
+                      text=''.join(''.join(w['s'].split()) for w in words)
+                      matches.append((text=='test-model-01',text.lower() in ('willreceive2rowsintotal,','willreceive2rowsintotal'),
+                                      text.lower() in ('upto2perbatch.','upto2perbatch'))[i])
+                  verify_window(s,s.h,s.caption,s.bounds,(s.h,))
+                  check(children_of(s).get(body)==l.nodes[body],'child changed')
+                  print('ESTIMATE',scale,'regions',boxes,'model',matches[0],'total',matches[1],'batch',matches[2])
+                  if all(matches):return True
+              return False
+
+          def check_point(s,xy,top):
+              a,b,r,t=desk.work()
+              x,y=xy
+              ok=a<=x<r and b<=y<t and point(xy)==top
+              print('POINT',last_stage,xy,'work',(a,b,r,t),'target',ok)
+              main=rect(s.main)
+              check(ok and contain(main,(a,b,r,t))==main,'point changed')
+
+          def profile_folder(base,name,configured):
+              folder=base/name
+              before=folder.is_dir()
+              if configured and not folder.exists():
+                  check(folder.parent==base and folder.resolve()==folder,'profile redirect')
+                  folder.mkdir()
+              readable=False
+              if folder.is_dir():
+                  try:
+                      with os.scandir(folder):readable=True
+                  except OSError:pass
+              print('PICKER folder',name,'redirect',configured,'before',before,'readable',readable)
+              if configured:check(readable,'profile unreadable')
+
+          def picker_environment():
+              # No initialdir in add_files. Only repair verified shell references to our empty test profile.
+              import winreg
+              base=Path(env['USERPROFILE'])
+              check(base==here/'USERPROFILE' and base.resolve()==base,'profile')
+              for key,name in [('Desktop','Desktop'),('Personal','Documents')]:
+                  try:
+                      with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                              r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as k:
+                          value,t=winreg.QueryValueEx(k,key)
+                      redirected=t==winreg.REG_EXPAND_SZ and value.casefold()==('%userprofile%\\'+name).casefold()
+                  except OSError:redirected=False
+                  profile_folder(base,name,redirected)
+              with os.scandir(here):print('PICKER working directory readable')
+              check(source.is_file() and source.parent==root,'sample missing')
+
+          def picker_notice(s,h):
+              # DirectUI has no Static text control. Only capture a modal owned by this exact picker.
+              get=bind(u,'GetWindow',H,H,D)
+              parent=get(h,4)
+              if not (parent and owner(parent)==s.pid and kind(parent)=='#32770' and get(parent,4)==s.main
+                      and title(parent)=='Select YAML files to translate' and u.IsWindowVisible(parent)
+                      and not u.IsWindowEnabled(parent)):return
+              bounds=rect(h)
+              caption=title(h)
+              w,height=bounds[2:]
+              check(0<w<=1200 and 0<height<=650,'notice bounds')
+              verify_window(s,h,caption,bounds,(h,))
+              ocr.stdin.write(f'{h} {s.pid} {w} {height}\n');ocr.stdin.flush()
+              words=json.loads(watch.line(ocr,6))
+              verify_window(s,h,caption,bounds,(h,))
+              check(get(h,4)==parent and get(parent,4)==s.main,'dialog changed')
+              print('PICKER modal',w,height,'message',safe_excerpt(' '.join(v['s'] for v in words)))
+              raise RuntimeError('unknown picker notice')
+
+          '@ | Set-Content extra.py -Encoding UTF8
+          @'
+          import re
+          from collections import Counter
+
+          # Never echo arbitrary OCR, exception arguments, context, paths or source lines.
+          def safe_excerpt(text):
+              phrases=('location is not available','is unavailable','if the location is on this pc',
+                  'make sure the device or drive is connected','or the disc is inserted','and then try again',
+                  'if the location is on a network','check your network connection','might have been moved or deleted',
+                  'the system cannot find the path specified','the system cannot find the file specified',
+                  'the directory name is invalid','file not found','access is denied','permission denied',
+                  'path does not exist','no such file or directory','not accessible','invalid argument',
+                  'the process cannot access the file','being used by another process','cannot find',
+                  'an error occurred','not enough memory','class not registered','not responding',
+                  'invalid command name','main thread is not in main loop','application has been destroyed',
+                  'has no attribute','is not defined','object is not callable','cannot unpack',
+                  'list index out of range','dictionary changed size during iteration','unexpected keyword argument',
+                  'unsupported operand type','timed out','connection refused','connection reset',
+                  'connection aborted','broken pipe','remote end closed connection','unable to connect',
+                  'translation stopped','stop requested','tkinter callback','unhandled exception',
+                  'thread exception','runtime marker start','runtime marker clean exit','save workspace',
+                  'failed to save','failed to load','translation queue item','translation queue retry','queue report',
+                  'translation status','save unattended run report','translation fatal error','error record',
+                  'save shared mod state cache','llm preflight connection check','gui log','file error','batch failed')
+              pattern=r'\b(?:'+'|'.join(map(re.escape,phrases))+r')\b'
+              hits=re.findall(pattern,' '.join(text.lower().split()))
+              return ' ... '.join(dict.fromkeys(hits))[:180] or '[redacted or unreadable]'
+
+          def log_summary(raw):
+              import builtins
+              counts=Counter()
+              if not raw:return counts
+              pieces=re.split(r'(?m)^={78}\n',raw.replace('\r\n','\n'))
+              if pieces[0] or len(pieces)==1:
+                  counts[False,'unknown','unknown','unknown','unframed log: '+safe_excerpt(pieces[0])]+=1
+              for block in pieces[1:]:
+                  match=re.search(r'(?m)^exception: ([A-Za-z_]\w*): *(.*)$',block)
+                  cls=match[1] if match else 'none'
+                  if cls!='none' and not (isinstance(getattr(builtins,cls,None),type) and issubclass(getattr(builtins,cls),BaseException)
+                          or cls in ('TclError','StopRequested','HTTPError','URLError','JSONDecodeError','RemoteDisconnected',
+                                      'BadStatusLine','BackupDeletionError','GlossaryLanguageError','ReasoningModelError')):
+                      cls='other'
+                  trace=block.partition('\ntraceback:\n')[2]
+                  frames=re.findall(r'(?m)^  File "(?:[^"\r\n]*[\\/])?([a-zA-Z_]\w*)\.py", line (\d{1,7}), in ([a-zA-Z_][a-zA-Z_0-9]{0,79}|<lambda>|<module>)\s*$',trace)
+                  local=[f for f in frames if f[0] in ('main','translator_core','app_state','ui_layout','ui_status')]
+                  def site(items):
+                      if not items:return 'unknown'
+                      module,line,fn=items[-1]
+                      if fn not in ('open','_save_workspace_state','_append_log','record_error','_read_backup',
+                                    '_selected_file_action','_on_close','on_close','save_and_stop','<lambda>','<module>'):
+                          fn=module if module in ('main','translator_core','app_state','ui_layout','ui_status') else 'other'
+                      return fn+'@'+line
+                  body='\n'.join(re.findall(r'(?m)^(?:context|detail|exception): (.*)$',block))
+                  gui=bool(re.search(r'(?m)^context: GUI log\r?$',block))
+                  app=site(local) if local or not gui else '_append_log@14122'
+                  # R2098: recognize complete GUI log records only. Never discard exceptions or trailing text.
+                  qa=len(block.splitlines())==6 and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\ncontext: GUI log\n'
+                      r'app: Paradox Localization Translator 0\.13\.16\nplatform: [^\n]+\npython: [^\n]+\n'
+                      r'detail: *Auto QA / repair: error [0-9]+ / warning [0-9]+ / notice [0-9]+ / Repaired [0-9]+'
+                      r'(?: / Attempts [0-9]+)?\n',block)
+                  if qa:
+                      excerpt=block.split('detail:')[-1].strip()[:140]
+                  else:
+                      code=re.search(r'\[(?:WinError|Errno) [0-9]{1,6}\]',body)
+                      excerpt=(code[0]+' ' if code else '')+safe_excerpt(body)
+                  counts[bool(qa),cls,site(frames),app,excerpt]+=1
+              return counts
+
+          def report_errors(data,stage):
+              folder=data/'\u30ed\u30b0'/'\u30a8\u30e9\u30fc'
+              if not folder.is_dir() or folder.resolve()!=folder:raise RuntimeError('log directory')
+              counts=Counter()
+              files=0
+              for p in folder.iterdir():
+                  if not p.match('errors_*.log'):continue
+                  files+=1
+                  if p.is_symlink() or not p.is_file() or p.resolve()!=p:raise RuntimeError('log path')
+                  counts.update(log_summary(p.read_bytes().decode('utf-8',errors='replace')))
+              known=sum(n for key,n in counts.items() if key[0])
+              other=sum(counts.values())-known
+              print('LOG',stage,'files',files,'known QA summaries',known,'other',other)
+              for (qa,kind,fn,app,body),n in counts.items():
+                  if qa:print('KNOWN QA logging issue',n,body)
+                  else:print('LOG exception',kind,'function',fn,'app',app,'count',n,'message',body)
+              if other:print('UNVERIFIED application log beyond QA summaries')
+              return other>0
+          '@ | Set-Content diagnostics.py -Encoding UTF8
 
       - name: Prepare read-only window layout checks
         shell: powershell
@@ -1425,9 +1249,10 @@ jobs:
                       check(not any(text==norm(cmd) and cmd!=label for cmd in commands),'label changed')
                       self.display(target,label)
                       audit.lookup='child+ocr' if text==norm(label) else 'child'
-                  if not inside(box,pt):return
-                  if not inside(s.bounds,pt) or self.hits(pt)!=target:
-                      if label in ('File backup','Mod / Item','Backups'):return
+                  if not inside(box,pt) or not inside(s.bounds,pt):return
+                  if self.hits(pt)!=target:
+                      if s.method and audit.step!='after-confirm-ocr':s.method.covered(pt)
+                      return
                   return (target,parent,box,pt)
 
           def verify_child(s,pin,pt=None):
@@ -1439,14 +1264,11 @@ jobs:
               check(rect(child)==box,'child bounds')
               check(inside(box,xy) and u.WindowFromPoint(wt.POINT(*xy))==child,'child changed')
 
-          def resolve(s,label,dialog,required,prepare=False):
+          def resolve(s,label,dialog,required):
               nodes=children_of(s)
-              verify_window(s,s.h,s.caption,s.bounds,(s.h,))
+              verify_window(s,s.h,s.caption,s.bounds,(s.h,s.main) if s.method else (s.h,))
               with frame.open('rb') as image:head=image.read(24)
               check(head.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack('>II',head[16:24])==tuple(s.bounds[2:]),'frame mismatch')
-              row_read(s,nodes)
-              if getattr(audit,'captured',None)!=audit.serial and record(s,'scan',s.words):
-                  audit.captured=audit.serial
               audit.lookup='layout'
               for i,item in enumerate(required):
                   if item=='Completed: 1/1 items':
@@ -1455,10 +1277,10 @@ jobs:
                       if len(re.findall(r'\bUnresolved\s*:',s.text))!=1 or not re.search(r'\bUnresolved\s*:\s*0\s+items\b',s.text):return s.pending('unresolved')
                   elif norm(item) not in norm(s.text):return s.pending('required-'+str(i))
               layout=Layout(s,nodes)
-              if not dialog and (label=='File backup' or (label=='Start translation' and not required)):
-                  if not ready(layout,label,prepare):return s.pending('viewport')
+              if not dialog and not room(layout,label,required):return s.pending('viewport')
               pin=layout.choose(label,dialog)
               if pin:
+                  if dialog and label=='Start translation' and not verify_estimate(layout,pin):return s.pending('estimate')
                   if 'Stopped (cache saved)' in required and not layout.stopped_status():return s.pending('progress')
                   if label in ('File backup','Restore selected backup') or (label=='Yes' and hasattr(s,'restore')):
                       restore_target(s,label,nodes)
@@ -1471,11 +1293,9 @@ jobs:
           def search(s,label,dialog,required):
               def match():
                   if s.view(dialog) is None:return
-                  return resolve(s,label,dialog,required,True) or s.pending('layout')
-              s.pan=None;s.pan_count=0
-              s.search_end=time.monotonic()+12
-              s.pin=wait('control '+label,match,12)
-              record(s,'located',s.words) if s.reason else None
+                  return resolve(s,label,dialog,required) or s.pending('layout')
+              s.search_end=time.monotonic()+30
+              s.pin=wait('control '+label,match,30)
               check(time.monotonic()<min(deadline,s.search_end),'time budget')
               x,y=s.pin[-1]
               return x-s.xy[0],y-s.xy[1]
@@ -1484,14 +1304,6 @@ jobs:
               pin,bank=s.pin,s.bank
               dest=pin[-1]
               h,caption,bounds=s.h,s.caption,s.bounds
-              hit=u.WindowFromPoint(wt.POINT(*dest))
-              print('POINT',label,desk.probe(dest,s.main),'child',hit==pin[0])
-              if not inside(bounds,dest) or hit!=pin[0] or point(dest)!=h:
-                  check(label not in ('File backup','Mod / Item','Backups'),'point changed')
-                  try:return keyboard(s,label,dialog,required,stop)
-                  except Exception as exc:
-                      print('KEY stopped',label,stop_code(exc),type(exc).__name__)
-                      raise
               def confirm():
                   verify_child(s,pin)
                   audit.step='confirm-ocr'
@@ -1503,8 +1315,11 @@ jobs:
                   audit.step='before-press'
                   guard()
                   check(not held() and cursor()==dest,'cursor changed')
-                  if s.method:s.method.verify(h)
-                  verify_window(s,h,caption,bounds,(h,))
+                  if s.method:
+                      s.method.verify(h)
+                      s.method.before_click()
+                  verify_window(s,h,caption,bounds,(h,s.main) if s.method else (h,))
+                  check_point(s,dest,h)
                   verify_child(s,pin)
                   if stop:stop.left()
                   else:check(time.monotonic()<min(deadline,s.search_end),'time budget')
@@ -1514,7 +1329,47 @@ jobs:
 
           def unverified(s,reason):
               watch.incomplete=True
-              print('OBS note',last_stage,reason)
+              print('UNVERIFIED',last_stage,reason)
+
+          def room(l,label,required):
+              if label=='Add':
+                  button=l.add()
+                  if not button:return False
+                  view=l.parent(l.parent(l.parent(l.parent(button))))
+                  if not view:return False
+                  targets=(button,)
+                  pad=0
+              elif label not in ('Start translation','Save and stop'):return True
+              else:return action_room(l,label,required)
+              return visible_targets(l,view,targets,pad)
+
+          def action_room(l,label,required):
+              if not l.action(label):return False
+              actions=l.parent(l.bank[0])
+              body=l.parent(actions)
+              view=l.parent(body)
+              items=l.kids(body)
+              tail=items[items.index(actions)+1:]
+              if len(tail)!=3 or not view or l.kids(view)!=[body]:return False
+              status,bar,log=tail
+              if l.kids(status) or l.kids(bar) or not l.kids(log):return False
+              if not l.bottom(actions)<=l.y(status)<l.bottom(status)<=l.y(bar)<l.bottom(bar)<=l.y(log):return False
+              pad=60 if label=='Start translation' and not required else 0
+              print('VIEW',label,l.box(view),l.box(status),'gap',l.bottom(view)-l.bottom(status))
+              identity=(l.s.h,l.s.bounds,view,body,l.bank,status)
+              check(getattr(l.s,'view_id',identity)==identity,'viewport changed')
+              if not visible_targets(l,view,(*l.bank,status),pad):return False
+              l.s.view_id=identity
+              return True
+
+          def visible_targets(l,view,targets,pad):
+              for h in targets:
+                  x,y,w,height=l.box(h)
+                  if not (l.x(view)<=x and l.y(view)<=y and l.right(h)<=l.right(view) and l.bottom(h)+pad<=l.bottom(view)):return False
+                  for pt in ((x+1,y+1),middle(l.box(h)),(x+w-2,y+height-2)):
+                      if not inside(l.s.bounds,pt) or l.hits(pt)!=h:return False
+              return True
+
           '@ | Set-Content layout.py -Encoding UTF8
 
       - name: Prepare queue controls
@@ -1585,15 +1440,12 @@ jobs:
                   return h if good==[h] and s.proc.poll() is None and owner(s.main)==s.pid and title(s.main)==main_title else None
 
               def log(self,stage):
-                  print('METHOD',self.name,stage,self.data,'action='+self.action,
-                        'natural='+('UNVERIFIED' if self.asked or self.action!='natural' else 'observed'),flush=True)
+                  print('METHOD',self.name,stage,self.data,'action='+self.action,'asked='+str(self.asked),flush=True)
 
               seen=None
               def observe(self,w,h):
                   now=time.monotonic()
-                  if not self.seen:
-                      self.seen=w,now
-                      record(self.s,'method-initial')
+                  if not self.seen:self.seen=w,now
                   check(self.seen[0]==w,'method changed')
                   age=now-self.seen[1]
                   def top(x):
@@ -1610,33 +1462,38 @@ jobs:
               def select(self,h):
                   audit.step='method-observe'
                   win=self.inspect(h)
-                  if win and not self.win and self.observe(win,h):return False
-                  if self.win:
-                      check(win==self.win,'method changed')
-                      if h==self.s.main and self.action in ('requested','refused'):return False
-                      check(h==win,'method lost foreground')
-                  elif not win:return False
-                  elif h==self.s.main:
-                      self.log('before')
-                      audit.step='method-request'
+                  if not self.win:
+                      if not win or self.observe(win,h):return False
                       self.win=win
-                      check(self.inspect(h)==win,'method changed')
-                      guard()
-                      check(not held(),'button busy')
-                      check(u.GetForegroundWindow()==h,'method lost foreground')
-                      self.asked=True
-                      unverified(self.s,'method foreground request')
-                      self.action='requested' if u.SetForegroundWindow(win) else 'refused'
-                      self.inspect(u.GetForegroundWindow())
-                      self.log('request')
-                      return False
-                  else:self.win=win
-                  self.action='after-request' if self.asked else 'natural'
+                  self.verify(win)
                   return True
 
               def verify(self,h):
-                  check(h and h==self.win==self.inspect(h),'method changed')
-                  check(u.GetForegroundWindow()==h,'method lost foreground')
+                  front=u.GetForegroundWindow()
+                  check(h and h==self.win==self.inspect(front),'method changed')
+                  check(front in (self.s.main,h),'method lost foreground')
+
+              def covered(self,pt):
+                  # Only a different, identified top-level window at the chosen button permits a request.
+                  if self.asked or point(pt) in (None,0,self.win):return
+                  guard()
+                  self.verify(self.win)
+                  check(not held(),'button busy')
+                  if point(pt) in (None,0,self.win):return
+                  audit.step='method-request'
+                  self.asked=True
+                  unverified(self.s,'method foreground request')
+                  self.action='requested' if u.SetForegroundWindow(self.win) else 'refused'
+                  self.log('request')
+
+              def before_click(self):
+                  if self.name=='full':rows(0)  # The first batch must follow the actual choice.
+                  self.action='after-request' if self.asked else 'direct'
+                  self.log('before-click')
+
+              def progress(self,step):
+                  check(not u.IsWindow(self.win),'method still open')
+                  print('METHOD',self.name,'closed',step,'result='+('assisted-unverified' if self.asked else 'direct'),flush=True)
 
           def press_control(s,label,dialog,required):
               name={'Translate everything from scratch':'full','Translate differences only':'diff'}.get(label)
@@ -1647,8 +1504,8 @@ jobs:
                   else:
                       s.find(label,dialog,required)
                       press_pin(s,label,dialog,required)
-                  if m:m.log('result')
                   time.sleep(.35)
+                  return m
               except Exception:
                   if m:
                       if audit.step!='method-request':
@@ -1698,7 +1555,6 @@ jobs:
                   return u.GetForegroundWindow()==h
               wait('confirmed source foreground',ready,6)
               note('source foreground')
-              record(s,'drag-source')
               x,y,w,height=rect(h)
               pointer(s,s.h,dest,(h,(x+w//2,y+height*2//3),ocr))
               note('await receipt')
@@ -1747,9 +1603,9 @@ jobs:
                   s.shot('resume')
                   before=read(session)
                   s.button('Yes',True,expect)
-                  optional(s,'fallback-save',lambda:verify_fallback(before))
+                  verify_fallback(before)
               else:check(route=='automatic','unknown restore')
-              optional(s,'resume-row',lambda:verify_row(s,'demo/localization'))
+              verify_row(s,'demo/localization')
               queue(folder_input)
               rows(1)
               if route=='automatic':
@@ -1759,6 +1615,7 @@ jobs:
           def add_sample(s):
               # Required in its own fresh process; never substitutes for a drop.
               check(not queue_data(True) and not queue_data(False),'not empty')
+              picker_environment()
               s.button('Add',required=['Mod / Item','Output','Drag and drop enabled'])
               menu_text=bind(u,'GetMenuStringW',I,H,I,wt.LPWSTR,I,D)
               message=bind(u,'SendMessageTimeoutW',wt.LPARAM,H,D,wt.WPARAM,wt.LPARAM,D,D,P(c.c_size_t))
@@ -1809,6 +1666,7 @@ jobs:
                   guard()
                   check(not held() and cursor()==xy and u.GetForegroundWindow() in front and owner(h)==s.pid and
                         u.WindowFromPoint(wt.POINT(*xy))==h,'unexpected window')
+                  check_point(s,xy,u.GetAncestor(h,2))
                   input_guard(s,front)
                   try:u.mouse_event(2,0,0,0,0);note('press',xy,xy);time.sleep(.07)
                   finally:u.mouse_event(4,0,0,0,0)
@@ -1821,11 +1679,11 @@ jobs:
               choose_file(s,click,send,message,window_class)
               wait('Add workspace',lambda:len(queue_data(True))==1)
               queue(source,False)
-              optional(s,'add-row',lambda:verify_row(s,'sample_l_english'))
+              verify_row(s,'sample_l_english')
               s.queue_row()
               s.button('Remove selected')
               wait('removed Add',lambda:not queue_data(True) and not queue_data(False))
-              print('OBS Add removed')
+              print('VERIFIED INPUT add')
 
           '@ | Set-Content controls.py -Encoding UTF8
           @'
@@ -1878,13 +1736,9 @@ jobs:
                   finally:self.dispose()
 
           def suite(base):
-              cases=(('folder',380),('file',145),('add',155),('history',80))
-              completed=0
-              ran=[]
-              status=0
+              cases=(('folder',380),('file',145),('add',155))
+              failed=[]
               for i,(case,seconds) in enumerate(cases):
-                  if case=='history' and completed==3 and all((base/k/'empty-seen').is_file() for k in ('file','add')):break
-                  ran.append(case)
                   print('CASE',case,flush=True)
                   work=base/case
                   end=time.monotonic()+seconds
@@ -1893,7 +1747,7 @@ jobs:
                   try:
                       fence.open()
                       work.mkdir()
-                      for name in ('inspect_ui.py','checks.py','controls.py','layout.py','desktop.py','flow.py','observe.py','measure.py','watch.py','stub.py','ocr.ps1','drag.ps1'):
+                      for name in ('inspect_ui.py','checks.py','controls.py','layout.py','desktop.py','flow.py','extra.py','diagnostics.py','watch.py','stub.py','ocr.ps1','drag.ps1'):
                           shutil.copyfile(base/name,work/name)
                       # Give the driver 27s for teardown, then reserve 8s for the parent.
                       rc=sp.run([sys.executable,'-I','-u','inspect_ui.py',fence.name,str(end-35)],cwd=work,
@@ -1909,50 +1763,24 @@ jobs:
                                   if not fence.k.TerminateJobObject(fence.job,1):raise OSError('private cleanup')
                               clean=fence.close(end)
                           else:fence.dispose()
-                      except OSError:
-                          fence.dispose();clean=False
+                      except OSError:clean=False
                   flags=[f for f in ('BLOCKED','PROBE_TIMEOUT','PROBE_IO','WRITE_FAILED') if (work/'trial'/f).exists()]
                   if flags:print('UNVERIFIED stub',case,*flags)
                   print('CLEANUP',case,'verified' if clean else 'unverified','remaining',max(0,int(end-time.monotonic())))
-                  print('OBS case',case,'reached-end' if ok else 'interrupted')
+                  if clean:
+                      try:
+                          import runpy
+                          if runpy.run_path(str(base/'diagnostics.py'))['report_errors'](work/'trial'/'data',case+' final'):ok=False
+                      except Exception:
+                          print('UNVERIFIED log inspection')
+                          ok=False
+                  ok=ok and clean and not flags
+                  print('RESULT',case,'AUTOMATED OK' if ok else 'INCOMPLETE',flush=True)
+                  if not ok:failed.append(case)
                   if not clean or flags:
                       if i+1<len(cases):print('NOT RUN',*(name for name,_ in cases[i+1:]))
-                      status=1
-                      break
-                  completed+=int(ok)
-              total=coverage(base,ran)
-              if not completed:print('OBS infrastructure: all cases interrupted')
-              return int(bool(status or not total or not completed))
-
-          def coverage(base,cases):
-              from collections import Counter
-              planned={'folder':['1 control Mod / Item','1 control Start translation','1 control Translate everything from scratch',
-                  '1 control Save and stop','1 normal close 1','2 control Mod / Item','2 control Start translation',
-                  '2 control Translate differences only','2 control OK','2 control Backups','2 control Reload backups',
-                  '2 control File backup','2 control Restore selected backup','2 control Yes','2 normal close 2'],
-                  'file':['0 control Mod / Item','0 control Remove selected','0 normal close 0'],
-                  'add':['0 control Add','0 own Add YAML files menu','0 own file picker','0 control Remove selected','0 normal close 0'],
-                  'history':['0 control Backups','0 control Reload backups','0 normal close 0']}
-              total=0
-              for case in cases:
-                  p=base/case/'map-index'
-                  stages={}
-                  for line in p.read_text(encoding='ascii').splitlines() if p.exists() else []:
-                      fields=line.split(' ',3)
-                      if len(fields)!=4:continue
-                      phase,serial,event,stage=fields
-                      stages.setdefault((serial,phase+' '+stage),Counter())[event]+=1
-                  count=0
-                  for (serial,label),events in stages.items():
-                      count+=events['map']
-                      print('COVER',case,serial,label,'maps',events['map'],'gaps',events['gap'],'errors',events['error'])
-                  for name in planned[case]:
-                      if not any(name==label for _,label in stages):print('UNREACHED',case,name)
-                  print('MAPCOUNT',case,count)
-                  total+=count
-              if not total:print('OBS infrastructure: zero MAP')
-              return total
-
+                      return 1
+              return int(bool(failed))
 
           if __name__=='__main__':
               import runpy
@@ -1991,7 +1819,6 @@ jobs:
 
           class Audit:
               def reset(self):
-                  self.serial=getattr(self,"serial",0)+1
                   self.step=self.lookup='none'
                   self.accepted=None
               def report(self,exc):
@@ -2019,7 +1846,7 @@ jobs:
                       'window dimensions':'size','bounds':'geometry','outside drag path':'path-check',
                       'move':'cursor-move','cursor':'cursor-read','UNVERIFIED OCR ended':'ocr-end',
                       'time budget':'budget','release target':'release','mouse still down':'still-down',
-                      'method enumeration':'method-enum','method changed':'method-change',
+                      'method enumeration':'method-enum','method changed':'method-change','method still open':'method-open',
                       'method lost foreground':'method-front','ambiguous target':'ambiguous',
                       'missing target':'target-missing','child changed':'child-change','child disabled':'child-disabled',
                       'child hidden':'child-hidden','label changed':'label-change','child bounds':'child-bounds',
@@ -2027,8 +1854,6 @@ jobs:
                       'restore message unreadable':'restore-message','restore target mismatch':'restore-target',
                       'dialog changed':'picker-change','wrong file':'picker-file','picker entry':'picker-entry',
                       'UNVERIFIED incomplete observations':'incomplete',
-                      'focus unknown':'focus-unknown','focus cycle':'focus-cycle','focus changed':'focus-changed',
-                      'key busy':'key-busy','key target':'key-label','key down':'key-down','key up':'key-up',
                       'first stamp':'hold-stamp','hold expired':'hold-expired','hold reserve':'hold-reserve'}.get(exc.args[0],'other')
 
           def verify_window(s,h,caption,bounds,front):
@@ -2164,6 +1989,26 @@ jobs:
               question='Restore this file after backing up any different current contents?'
               check(texts==[f'{question}\n{identity}\n{out}'],'restore target mismatch')
 
+          def emit(key,data):
+              # Only a new, bounded single-control bitmap. Drop all metadata.
+              import zlib,struct
+              sig=b'\x89PNG\r\n\x1a\n'
+              check(data[:8]==sig and len(data)<160000,'bitmap')
+              head=None;body=b'';i=8
+              while i<len(data):
+                  size=int.from_bytes(data[i:i+4],'big')
+                  tag=data[i+4:i+8];part=data[i+8:i+8+size];i+=12+size
+                  check(zlib.crc32(tag+part)==int.from_bytes(data[i-4:i],'big'),'bitmap CRC')
+                  if tag==b'IHDR':head=part
+                  if tag==b'IDAT':body+=part
+                  if tag==b'IEND':break
+              check(i==len(data) and tag==b'IEND' and len(head)==13,'bitmap end')
+              w,h,depth,kind,_,_,interlace=struct.unpack('>IIBBBBB',head)
+              check(0<w<=400 and 0<h<=65 and (depth,kind,interlace) in ((8,2,0),(8,6,0)),'crop bounds')
+              raw=zlib.decompress(body)
+              check(len(raw)==h*(1+w*(3 if kind==2 else 4)) and len(set(raw))>3,'blank crop')
+              print('CROP',key,w,h,'checked locally')
+
           class InputInfo(c.Structure):
               _fields_=[('size',D),('flags',D),('active',H),('focus',H),('capture',H),('menu',H),('move',H),('caret',H),('rect',wt.RECT)]
 
@@ -2178,23 +2023,16 @@ jobs:
               known=bind(u,'GetGUIThreadInfo',I,D,P(InputInfo))(0,c.byref(info))
               from types import SimpleNamespace
               nodes=children_of(SimpleNamespace(h=h,pid=s.pid))
-              ids={child:i for i,child in enumerate(nodes,1)}
               control=bind(u,'GetDlgCtrlID',I,H)
               controls={k:control(k) for k in nodes}
-              rows=[(ids[k],ids.get(v[0],0),controls[k],safe_class(v[1]),*v[2:]) for k,v in nodes.items()]
-              data=dict(stage=last_stage,kind=kind,active=bool(known and info.active==h),
-                        focus=ids.get(info.focus) if known else None,
-                        columns=['id','parent','control','class','screen_xywh','visible','enabled'],children=rows,**extra)
-              if data!=getattr(s,'input_record',None):
-                  s.input_record=data
-                  record(s,kind)
-                  print('INPUT',kind,'focus',data['focus'],'active',data['active'],flush=True)
-              return nodes,controls,info.focus if data['active'] else None
+              return nodes,controls,info.focus if known and info.active==h else None
 
           def choose_file(s,click,send,message,window_class):
               def picker():
                   h=u.GetForegroundWindow()
-                  if not h or owner(h)!=s.pid or window_class(h)!='#32770' or title(h)!='Select YAML files to translate':return
+                  if not h or owner(h)!=s.pid or window_class(h)!='#32770':return
+                  if bind(u,'GetWindow',H,H,D)(h,4)!=s.main:return picker_notice(s,h)
+                  if title(h)!='Select YAML files to translate':return
                   nodes,ids,focus=input_record(s,h,'picker')
                   def filename(k):
                       parent,cls,_,vis,enabled=nodes[k]
@@ -2325,6 +2163,26 @@ jobs:
                   require(value.strip(),'OCR ended')
                   return value.strip()
 
+              def crop(self,s,key,d):
+                  # Only exact words in a previously identified control, using this OCR frame.
+                  label={'start':'Mod','drop':'Remove','folder':'Start','stopped':'Start','resume':'Yes',
+                         'estimate':'Start','restore':'Yes','restored':'Reload'}[key]
+                  if key=='resume' and getattr(s,'automatic',False):label='Mod'
+                  require(s.active(s.h) and d['u'].GetForegroundWindow()==s.h and d['title'](s.h)==s.caption,'capture ownership')
+                  x,y=s.anchor
+                  words=[r for r in s.words if r['s']==label and abs(r['y']+r['h']/2-y)<=r['h']*.6 and r['x']<=x+5 and x-r['x']<=140]
+                  if not words and label=='Mod':
+                      words=[r for r in s.words if r['s'] in ('Mod/Item','Mod/','Mod / Item') and abs(r['y']+r['h']/2-y)<r['h'] and abs(r['x']-x)<140]
+                  require(len(words)==1,'unknown crop')
+                  w=words[0]
+                  bounds=[int(w[k]) for k in ('x','y','w','h')]
+                  require(0<bounds[2]<=160 and 0<bounds[3]<=50,'word size')
+                  ocr=d['ocr']
+                  ocr.stdin.write('crop '+' '.join(map(str,bounds))+'\n');ocr.stdin.flush()
+                  b=d['base64'].b64decode(self.line(ocr),validate=True)
+                  require(s.active(s.h) and d['u'].GetForegroundWindow()==s.h and d['title'](s.h)==s.caption,'changed window')
+                  d['emit'](key,b)
+
               def empty(self,s,d):
                   d['guard']()
                   self.alive()
@@ -2397,7 +2255,7 @@ jobs:
                   self.stop.set()
                   self.thread.join(5)
                   self.alive()
-                  print('OBS end of monitoring')
+                  require(not self.incomplete,'incomplete observations')
                   require(not self.thread.is_alive(),'probe timeout')
           '@ | Set-Content watch.py -Encoding UTF8
           @'
@@ -2524,6 +2382,7 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class Capture {
+           [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h,uint cmd);
            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr target,uint flags);
            [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
            [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
@@ -2548,12 +2407,45 @@ jobs:
           if(!$engine){throw 'English OCR unavailable'}
           [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
           [Console]::WriteLine('READY')
+          function Read-Frame($name,$scale){
+            $file=Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync("$PSScriptRoot\$name")) ([Windows.Storage.StorageFile])
+            $stream=Wait-Result ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+            try{
+              $decoder=Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+              $bmp=Wait-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+              try{
+                $result=Wait-Result ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+                $lines=@(foreach($line in $result.Lines){foreach($word in $line.Words){
+                  $r=$word.BoundingRect
+                  [pscustomobject]@{s=$word.Text;x=($r.X/$scale);y=($r.Y/$scale);w=($r.Width/$scale);h=($r.Height/$scale)}
+                }})
+              }finally{$bmp.Dispose()}
+            }finally{$stream.Dispose()}
+            return $lines
+          }
           while($line=[Console]::ReadLine()){
             $a=$line.Split(' ')
             if($a[0] -eq 'drag'){
               if($line -notmatch '^drag (file|folder) [0-9]+ [0-9]+$'){throw 'source parameters'}
               $ready=$false
               & "$PSScriptRoot\drag.ps1" -Kind ([string]$a[1]) -Left ([int]$a[2]) -Top ([int]$a[3])
+              continue
+            }
+            if($a[0] -eq 'zoom'){
+              if(!$ready -or $line -notmatch '^zoom (\d+ ){4}[345]$' -or [Capture]::GetForegroundWindow() -ne $win){throw 'zoom guard'}
+              $src=[Drawing.Bitmap]::new("$PSScriptRoot\frame.png")
+              try{
+                $box=[Drawing.Rectangle]::new([int]$a[1],[int]$a[2],[int]$a[3],[int]$a[4])
+                $factor=[int]$a[5]
+                if($box.Width -gt 600 -or $box.Height -gt 100 -or $box.Right -gt $src.Width -or $box.Bottom -gt $src.Height){throw 'zoom bounds'}
+                $part=$src.Clone($box,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
+                try{
+                  $big=[Drawing.Bitmap]::new($part,($part.Width*$factor),($part.Height*$factor))
+                  try{$big.Save("$PSScriptRoot\zoom.png",[Drawing.Imaging.ImageFormat]::Png)}finally{$big.Dispose()}
+                }finally{$part.Dispose()}
+              }finally{$src.Dispose()}
+              $zoomed=@(Read-Frame 'zoom.png' $factor)
+              [Console]::WriteLine((ConvertTo-Json -InputObject $zoomed -Compress))
               continue
             }
             if($a[0] -in @('crop','row')){
@@ -2580,7 +2472,13 @@ jobs:
             $ready=$false
             $win=[IntPtr]([long]$a[0])
             [uint32]$owner=0
-            if([Capture]::GetForegroundWindow() -ne $win -or ![Capture]::GetWindowThreadProcessId($win,[ref]$owner) -or $owner -ne [int]$a[1]){throw 'ownership'}
+            $front=[Capture]::GetForegroundWindow()
+            if($front -ne $win){
+              # Only the method dialog may name its verified main window as the active owner.
+              if($a.Count -ne 5 -or $front -eq [IntPtr]::Zero -or $front -ne [IntPtr]([long]$a[4]) -or [Capture]::GetWindow($win,4) -ne $front){throw 'foreground'}
+              if(![Capture]::GetWindowThreadProcessId($front,[ref]$owner) -or $owner -ne [int]$a[1]){throw 'parent'}
+            }
+            if(![Capture]::GetWindowThreadProcessId($win,[ref]$owner) -or $owner -ne [int]$a[1]){throw 'ownership'}
             $image=[Drawing.Bitmap]::new([int]$a[2],[int]$a[3],[Drawing.Imaging.PixelFormat]::Format32bppRgb)
             try{
               $graphics=[Drawing.Graphics]::FromImage($image)
@@ -2602,19 +2500,7 @@ jobs:
                 try{$large.Save("$PSScriptRoot\$name",[Drawing.Imaging.ImageFormat]::Png)}finally{$large.Dispose()}
               }finally{$source.Dispose()}
             }
-            $file=Wait-Result ([Windows.Storage.StorageFile]::GetFileFromPathAsync("$PSScriptRoot\$name")) ([Windows.Storage.StorageFile])
-            $stream=Wait-Result ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
-            try{
-              $decoder=Wait-Result ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
-              $bmp=Wait-Result ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
-              try{
-                $result=Wait-Result ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
-                $lines=@(foreach($line in $result.Lines){foreach($word in $line.Words){
-                  $r=$word.BoundingRect
-                  [pscustomobject]@{s=$word.Text;x=($r.X/$scale);y=($r.Y/$scale);w=($r.Width/$scale);h=($r.Height/$scale)}
-                }})
-              }finally{$bmp.Dispose()}
-            }finally{$stream.Dispose()}
+            $lines=@(Read-Frame $name $scale)
             $ready=$lines.Count -gt 0
             [Console]::WriteLine((ConvertTo-Json -InputObject $lines -Compress))
           }
@@ -2709,7 +2595,7 @@ jobs:
             Write-Output ("Effective ranges: "+($got -join ","))
             if($got.Count -ne $remote.Count -or (Compare-Object $remote $got)){throw 'UNVERIFIED ranges'}
             }
-            Write-Output 'Confirmed effective outbound EXE block on all profiles, IPv4 and IPv6'
+            Write-Output 'PASS effective outbound EXE block on all profiles, IPv4 and IPv6'
           }
           if(Get-NetFirewallRule -Name $name -PolicyStore ActiveStore -ErrorAction SilentlyContinue){throw 'UNVERIFIED existing rule'}
           New-NetFirewallRule -Name $name -DisplayName $name -Direction Outbound -Action Block -Program $exe -RemoteAddress $remote -Enabled True -Profile Any -Protocol Any | Out-Null
@@ -2724,5 +2610,5 @@ jobs:
             python.exe -I -u suite.py 2>$null
             $rc=$LASTEXITCODE
           }finally{Assert-Policy}
-          if($rc -ne 0){throw 'Observation infrastructure stopped'}
-          Write-Output 'Observation only. No product verdict.'
+          if($rc -ne 0){Write-Output 'UNVERIFIED or failed. Review the last stage.';exit 1}
+          Write-Output 'AUTOMATED ONLY. Human review pending. Leave the block until VM disposal.'
