@@ -23,6 +23,7 @@ from functools import lru_cache
 import json
 import math
 import os
+import stat
 import io
 import uuid
 import re
@@ -499,7 +500,7 @@ def _save_before_change(path, before, after, mod=None):
         raise ValueError(str(path))
     count, changes = _line_changes(before, after)
     folder = create_qa_repair_backup_dir(root, uuid.uuid4().hex)
-    saved = _backup_qa_repair_target(path, folder, path.parent, True)
+    saved = _backup_qa_repair_target(path, folder, path.parent)
     if saved.read_bytes() != before:
         raise OSError(str(saved))
     diff = folder / "changes.pending"
@@ -513,9 +514,18 @@ def _save_before_change(path, before, after, mod=None):
     }
     manifest = folder / "manifest.json"
     save_json(manifest, data)
-    for file in (diff, manifest):
-        with file.open("r+b") as stream:
-            os.fsync(stream.fileno())
+    for file in (saved, diff, manifest):
+        # Windows requires write access to flush. Only adjust our private copy.
+        mode = file.stat().st_mode
+        readonly = os.name == "nt" and file == saved and not mode & stat.S_IWRITE
+        if readonly:
+            file.chmod(mode | stat.S_IWRITE)
+        try:
+            with file.open("r+b" if os.name == "nt" else "rb") as stream:
+                os.fsync(stream.fileno())
+        finally:
+            if readonly:
+                file.chmod(mode)
     if load_json(manifest, None) != data or path.read_bytes() != before:
         raise OSError(str(path))
     return folder
@@ -4627,7 +4637,7 @@ def create_qa_repair_backup_dir(backup_root: Path, label: str = "qa_auto_repair"
 
 
 def _backup_qa_repair_target(target_path: Path, backup_dir: Path,
-                             relative_root: Optional[Path] = None, sync=False) -> Path:
+                             relative_root: Optional[Path] = None) -> Path:
     target_path = Path(target_path)
     backup_dir = Path(backup_dir)
     try:
@@ -4639,15 +4649,7 @@ def _backup_qa_repair_target(target_path: Path, backup_dir: Path,
     destination = backup_dir / "files" / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not destination.exists() and target_path.exists():
-        if sync:
-            # Flush before copying read-only permissions. Windows requires write access.
-            with target_path.open("rb") as source, destination.open("xb") as output:
-                shutil.copyfileobj(source, output)
-                output.flush()
-                os.fsync(output.fileno())
-            shutil.copystat(target_path, destination)
-        else:
-            shutil.copy2(target_path, destination)
+        shutil.copy2(target_path, destination)
         manifest_path = backup_dir / "manifest.json"
         manifest = load_json(manifest_path, {})
         files = list(manifest.get("files") or [])
