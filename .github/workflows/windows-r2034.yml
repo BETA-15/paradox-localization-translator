@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'bbdc496225cd2c06124fcdef6498d01ce080bbca' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -826,14 +826,22 @@ jobs:
             if((Get-Service MpsSvc).Status -ne 'Running'){throw 'UNVERIFIED firewall service'}
             $profiles=@(Get-NetFirewallProfile -PolicyStore ActiveStore)
             if($profiles.Count -ne 3 -or @($profiles|Where-Object {[string]$_.Enabled -ne 'True' -or @($_.DisabledInterfaceAliases|Where-Object {$_ -and $_ -ne 'NotConfigured'}).Count -or [string]$_.AllowLocalFirewallRules -eq 'False'}).Count){throw 'UNVERIFIED profiles'}
-            $rules=@(Get-NetFirewallRule -Name $name -PolicyStore ActiveStore)
-            if($rules.Count -ne 1){throw 'UNVERIFIED effective rule'}
-            $r=$rules[0]
-            $enforced=@($r.EnforcementStatus)
-            if($enforced.Count -ne 1 -or [string]$enforced[0] -notin 'Full','1'){throw 'UNVERIFIED rule not fully enforced'}
+            # Re-read the resultant policy after propagation, including its raw CIM status.
+            for($i=0;$i -lt 6;$i++){
+              $rules=@(Get-NetFirewallRule -PolicyStore ActiveStore -TracePolicyStore | Where-Object Name -eq $name)
+              if($rules.Count -ne 1){throw 'UNVERIFIED effective rule'}
+              $r=$rules[0]
+              $enforced=@($r.CimInstanceProperties['EnforcementStatus'].Value)
+              $full=($enforced.Count -eq 1 -and [string]$enforced[0] -eq '1')
+              Write-Output ("Policy read {0}: raw={1}, display={2}, primary={3}, source={4}" -f $i,($enforced -join ','),($r.EnforcementStatus -join ','),$r.PrimaryStatus,$r.PolicyStoreSourceType)
+              if($full){break}
+              Start-Sleep -Milliseconds 750
+            }
+            if(!$full){throw 'UNVERIFIED rule not fully enforced'}
             if($r.Enabled -ne 'True' -or $r.Direction -ne 'Outbound' -or $r.Action -ne 'Block' -or $r.Profile -ne 'Any' -or $r.PrimaryStatus -ne 'OK'){throw 'UNVERIFIED block'}
             if(($r|Get-NetFirewallApplicationFilter).Program -ine $exe -or ($r|Get-NetFirewallPortFilter).Protocol -ne 'Any' -or ($r|Get-NetFirewallInterfaceFilter).InterfaceAlias -ne 'Any'){throw 'UNVERIFIED scope'}
             $got=@(($r|Get-NetFirewallAddressFilter).RemoteAddress)
+            Write-Output ("Effective ranges: "+($got -join ","))
             if($got.Count -ne $remote.Count -or (Compare-Object $remote $got)){throw 'UNVERIFIED ranges'}
             Write-Output 'PASS effective outbound EXE block on all profiles, IPv4 and IPv6'
           }
