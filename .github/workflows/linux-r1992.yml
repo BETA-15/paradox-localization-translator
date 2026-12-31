@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '55c12241dc611b473b59d17a71eaac5798dc857d' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '28ebbac2b0f5ca648e9712f5cc2b3da5cc2156f1' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -581,7 +581,13 @@ jobs:
                       print('Japanese faces in fontconfig',len(sp.check_output(['fc-list',':lang=ja']).splitlines()))
                   # Check only preinstalled font resources. No font downloads or installation.
                   if shutil.which('fc-query'):
-                      resources=sp.run(['find','/opt','/usr/share','-type','f','(','-iname','*.ttf','-o','-iname','*.otf','-o','-iname','*.ttc',')','-readable','-print0'],stderr=sp.DEVNULL,stdout=sp.PIPE,timeout=30).stdout
+                      # Avoid traversing large tool caches. Keep the Java glyph gate mandatory.
+                      stage('preinstalled font discovery')
+                      resources=sp.run(['timeout','12','find','/usr/share','/usr/local/share','/opt',
+                          '-maxdepth','7','-type','f','(','-iname','*.ttf','-o','-iname','*.otf','-o','-iname','*.ttc',')',
+                          '-readable','-print0'],stderr=sp.DEVNULL,stdout=sp.PIPE,timeout=20)
+                      print('Optional font search status',resources.returncode)
+                      resources=resources.stdout.rpartition(b'\0')[0]
                       faces=[]
                       for resource in resources.split(b'\0'):
                           if not resource:continue
@@ -593,6 +599,7 @@ jobs:
                           conf=here/'fonts.conf'
                           conf.write_text('<fontconfig><include>/etc/fonts/fonts.conf</include>'+''.join('<dir>'+escape(str(d))+'</dir>' for d in sorted(set(faces)))+'</fontconfig>')
                           os.environ['FONTCONFIG_FILE']=str(conf)
+                  stage('Java font check')
                   font=sp.run(['java','Pointer','font','0','0'],timeout=15)
                   check(font.returncode in (0,2),'AWT or X unavailable')
                   stage('stub')
