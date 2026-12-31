@@ -1,0 +1,16 @@
+name: Windows history R2134
+on:
+  push:
+    branches: [check/windows-r2134]
+permissions:
+  contents: read
+jobs:
+  history:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements-test.txt
+      - run: python -m pytest -v tests/test_file_history.py -k "readonly_snapshot or localized_error_log or round_trip_and_noop or restore_deleted_and_rewritten"
