@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'f9ba88643c63d848ee5a6f652529069dd9898630' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == 'e9f51f3a47f6b4c7fbf00cef023119b47c5689cc' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -225,7 +225,7 @@ jobs:
                   check(app.active(target) and title(target)==app.caption and rect(target)==app.bounds and u.GetForegroundWindow() in (origin,target),'focus or ownership')
                   if src:check(owner(origin)==src[2].pid and src[2].poll() is None,'source')
               safe()
-              check(u.GetForegroundWindow()==origin and not held() and point(dest)==target and point(a)==origin,'input busy')
+              check(u.GetForegroundWindow() in (origin,target) and not held() and point(dest)==target and point(a)==origin,'input busy')
               check(all(point(p) in (target,origin) for p in path),'outside drag path')
               check(u.SetCursorPos(*a),'move')
               time.sleep(.08)
@@ -235,6 +235,7 @@ jobs:
               try:
                   u.mouse_event(2,0,0,0,0)
                   time.sleep(.16 if src else .06)
+                  if src:check(u.GetForegroundWindow()==origin,'source activation')
                   last=a
                   for xy in path[1:]:
                       safe()
@@ -338,13 +339,10 @@ jobs:
                       pointer(self,self.h,dest)
                       time.sleep(.3)
                       return
-                  left=max(10,dest[0]-230);top=max(10,dest[1]-145)
+                  left=max(self.bounds[0]+5,dest[0]-185);top=max(self.bounds[1]+5,dest[1]-140)
                   p=helper('drag.ps1',mode,left,top,stdout=sp.DEVNULL)
                   try:
-                      def ready():
-                          h=u.GetForegroundWindow()
-                          return h if h and owner(h)==p.pid and title(h)=='R2034-'+mode else None
-                      src=wait('own drag source',ready,8)
+                      src=wait('own drag source',lambda:watch.origin(p,mode,self,globals()),12)
                       x,y,w,h=rect(src)
                       pointer(self,self.h,dest,(src,(x+w//2,y+h*2//3),p))
                       check(p.wait(timeout=8)==0,'source failed')
@@ -779,6 +777,15 @@ jobs:
                           if b and label=='Restore selected backup' and center(a)[1]<s.bounds[3]*.55 and center(a)[0]>s.bounds[2]*.55:return center(a)
                   return None
 
+              def origin(self,p,mode,s,d):
+                  u=d['u']
+                  require(p.poll() is None,'source ended')
+                  h=u.FindWindowW(None,'R2034-'+mode)
+                  if not h or d['owner'](h)!=p.pid or not u.IsWindowVisible(h) or not u.IsWindowEnabled(h):return None
+                  if d['title'](h)!='R2034-'+mode or u.GetForegroundWindow() not in (s.h,h):return None
+                  if u.GetForegroundWindow()!=h:u.SetForegroundWindow(h)
+                  return h
+
               def inspect_start(self,proc,d,n,is_running):
                   try:
                       self.alive()
@@ -1111,9 +1118,11 @@ jobs:
           $f.Text="R2034-$Kind"
           $f.StartPosition='Manual'
           $f.Location=[Drawing.Point]::new($Left,$Top)
-          $f.ClientSize=[Drawing.Size]::new(160,60)
+          $f.FormBorderStyle=[Windows.Forms.FormBorderStyle]::FixedToolWindow
+          $f.ClientSize=[Drawing.Size]::new(125,48)
           $f.BackColor=[Drawing.Color]::LightBlue
-          $f.Add_Shown({$f.Activate()})
+          $f.TopMost=$true
+          $f.Add_Shown({$f.BringToFront();$f.Activate()})
           $f.Add_MouseDown({
             param($sender,$e)
             if($e.Button -ne [Windows.Forms.MouseButtons]::Left){return}
@@ -1128,7 +1137,7 @@ jobs:
             if($e.EscapePressed -or (Test-Path "$PSScriptRoot\cancel")){$e.Action=[Windows.Forms.DragAction]::Cancel}
           })
           $timer=[Windows.Forms.Timer]::new()
-          $timer.Interval=15000
+          $timer.Interval=24000
           $timer.Add_Tick({$f.Close()})
           $timer.Start()
           try{[Windows.Forms.Application]::Run($f)}finally{$timer.Dispose();$f.Dispose()}
