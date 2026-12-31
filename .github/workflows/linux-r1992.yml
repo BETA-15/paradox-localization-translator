@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '7dee0a5b65ee9dd0c2f344b08d650f54de22645f' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.forced == false && github.event.deleted == false && github.event.before == '55c12241dc611b473b59d17a71eaac5798dc857d' && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
@@ -344,6 +344,7 @@ jobs:
                   stage('Tk_Init and X authentication')
                   check(tk.Tk_Init(self.i)==0,'Tk unavailable')
                   self.eval('wm withdraw .; tk appname driver')
+                  self.dnd=lib/'tkinterdnd2'/'tkdnd'/'linux-x64'
                   wait('one application',lambda:self.eval('llength [lsearch -all -inline -not -exact [winfo interps] driver]')=='1')
                   self.eval('set peer [lindex [lsearch -all -inline -not -exact [winfo interps] driver] 0]')
               def eval(self,s):
@@ -364,7 +365,32 @@ jobs:
                   x,y,w,h=map(int,row[2:6])
                   check(w>=10 and h>=10 and 0<=x+w//2<1920 and 0<=y+h//2<1200,'control not visible')
                   stage(('XDND ' if drag else 'click ')+kind+' '+text)
-                  robot('drag' if drag else 'click',x+w//2,y+h//2,*([drag] if drag else []))
+                  if drag:
+                      # The independent driver owns the drag source. Only Robot moves the pointer.
+                      def literal(p):return '[encoding convertfrom utf-8 [binary decode hex '+os.fsencode(p).hex()+']]'
+                      self.eval('lappend auto_path '+literal(self.dnd)+'; package require tkdnd')
+                      self.eval('set sample '+literal(drag))
+                      self.eval("""
+                          toplevel .src
+                          wm geometry .src 160x70+1720+1020
+                          label .src.item -text "Synthetic file"
+                          pack .src.item -fill both -expand 1
+                          tkdnd::drag_source register .src.item DND_Files 1
+                          bind .src.item <<DragInitCmd>> {set ::began 1; list copy DND_Files [list $::sample]}
+                          bind .src.item <<DragEndCmd>> {set ::effect %A}
+                          set began 0
+                          unset -nocomplain effect
+                          raise .src
+                          update
+                      """)
+                      move=sp.Popen(['java','Pointer','drag',str(x+w//2),str(y+h//2)])
+                      try:
+                          effect=self.eval('set timer [after 12000 {set effect timeout}]; vwait effect; after cancel $timer; list $began $effect')
+                          print('XDND source start and result',effect)
+                          check(move.wait(timeout=5)==0 and effect=='1 copy','XDND transfer unverified')
+                      finally:
+                          self.eval('destroy .src; update')
+                  else:robot('click',x+w//2,y+h//2)
                   time.sleep(.25)
               def button(self,label,dialog=False):
                   self.hit('Button','^'+re.escape(label)+'$',dialog)
@@ -550,6 +576,23 @@ jobs:
                   wait('X display',lambda:Path('/tmp/.X11-unix/X97').is_socket(),8)
                   check(x.poll() is None,'X server')
                   stage('X connection and Japanese glyphs')
+                  import shutil
+                  if shutil.which('fc-list'):
+                      print('Japanese faces in fontconfig',len(sp.check_output(['fc-list',':lang=ja']).splitlines()))
+                  # Check only preinstalled font resources. No font downloads or installation.
+                  if shutil.which('fc-query'):
+                      resources=sp.run(['find','/opt','/usr/share','-type','f','(','-iname','*.ttf','-o','-iname','*.otf','-o','-iname','*.ttc',')','-readable','-print0'],stderr=sp.DEVNULL,stdout=sp.PIPE,timeout=30).stdout
+                      faces=[]
+                      for resource in resources.split(b'\0'):
+                          if not resource:continue
+                          langs=sp.run(['fc-query','-f','|%{lang}|',resource],stdout=sp.PIPE,stderr=sp.DEVNULL,timeout=3).stdout
+                          if b'|ja|' in langs:faces.append(Path(os.fsdecode(resource)).parent)
+                      print('Preinstalled Japanese font folders',len(set(faces)))
+                      if faces:
+                          from xml.sax.saxutils import escape
+                          conf=here/'fonts.conf'
+                          conf.write_text('<fontconfig><include>/etc/fonts/fonts.conf</include>'+''.join('<dir>'+escape(str(d))+'</dir>' for d in sorted(set(faces)))+'</fontconfig>')
+                          os.environ['FONTCONFIG_FILE']=str(conf)
                   font=sp.run(['java','Pointer','font','0','0'],timeout=15)
                   check(font.returncode in (0,2),'AWT or X unavailable')
                   stage('stub')
@@ -629,35 +672,11 @@ jobs:
                       return;
                   }
                   if (!args[0].equals("drag")) throw new IOException();
-                  JWindow w = new JWindow();
-                  JLabel src = new JLabel("Synthetic file");
-                  src.setTransferHandler(new TransferHandler() {
-                      public int getSourceActions(JComponent c) { return COPY; }
-                      protected Transferable createTransferable(JComponent c) {
-                          return new Transferable() {
-                              public DataFlavor[] getTransferDataFlavors() { return new DataFlavor[]{DataFlavor.javaFileListFlavor}; }
-                              public boolean isDataFlavorSupported(DataFlavor t) { return t.equals(DataFlavor.javaFileListFlavor); }
-                              public Object getTransferData(DataFlavor t) throws UnsupportedFlavorException {
-                                  if (!isDataFlavorSupported(t)) throw new UnsupportedFlavorException(t);
-                                  return List.of(new File(args[3]));
-                              }
-                          };
-                      }
-                  });
-                  src.addMouseMotionListener(new MouseMotionAdapter() {
-                      boolean once;
-                      public void mouseDragged(MouseEvent e) {
-                          if (!once) { once=true; src.getTransferHandler().exportAsDrag(src,e,TransferHandler.COPY); }
-                      }
-                  });
-                  SwingUtilities.invokeAndWait(() -> {
-                      w.add(src); w.setBounds(1720,1020,160,70); w.setVisible(true); w.toFront();
-                  });
                   try {
                       r.delay(350); r.mouseMove(1800,1055); r.delay(120); r.mousePress(LEFT);
                       for(int k=1;k<=90;k++) { r.mouseMove(1800+(x-1800)*k/90,1055+(y-1055)*k/90); r.delay(19); }
                       r.delay(350);
-                  } finally { r.mouseRelease(LEFT); r.delay(500); SwingUtilities.invokeAndWait(w::dispose); }
+                  } finally { r.mouseRelease(LEFT); r.delay(500); }
               }
               static class BufferedImageCheck {
                   static void save(Robot r, int x, int y, String[] a) throws IOException {
