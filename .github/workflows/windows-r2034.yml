@@ -7,7 +7,7 @@ permissions:
   actions: read
 jobs:
   inspect:
-    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '6efbf258dcc4138c2a04034eb532bfde4f6ecabf' && github.run_attempt == 1
+    if: github.repository == 'BETA-15/paradox-localization-translator' && github.event.created == false && github.event.deleted == false && github.event.forced == false && github.event.before == '5a7b128728d681d0732e7865a1bfa0ae24e25a59' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 14
     steps:
@@ -236,6 +236,7 @@ jobs:
               safe()
               check(cursor()==a and point(a)==origin and not held(),'press')
               done=False
+              if app.method:app.method.verify(target)
               try:
                   u.mouse_event(2,0,0,0,0)
                   note('press',a,dest)
@@ -289,6 +290,7 @@ jobs:
 
           main_title='Paradox Localization Translator 0.13.16'
           class Screen:
+              method=None
               def __init__(self,proc,marker):
                   self.proc=proc;self.pid=marker['pid'];self.h=None;self.main=None;self.reason=None
               def active(self,h):
@@ -298,6 +300,7 @@ jobs:
               def view(self,dialog):
                   guard()
                   h=u.GetForegroundWindow()
+                  if self.method and not self.method.select(h):return
                   if not h or owner(h)!=self.pid:
                       if not dialog and not self.main:
                           own=u.FindWindowW('TkTopLevel',main_title)
@@ -310,6 +313,7 @@ jobs:
                   if not dialog:self.main=h
                   x,y,w,hgt=rect(h)
                   check(0<w<=4096 and 0<hgt<=2400,'window dimensions')
+                  if self.method:self.method.verify(h)
                   ocr.stdin.write(f'{h} {self.pid} {w} {hgt}\n');ocr.stdin.flush()
                   words=json.loads(watch.line(ocr))
                   self.words=words
@@ -336,9 +340,7 @@ jobs:
                       print('UNVERIFIED no recognized crop',key)
                       watch.incomplete=True
               def button(self,label,dialog=False,required=()):
-                  a,b=self.find(label,dialog,required)
-                  pointer(self,self.h,(self.xy[0]+a,self.xy[1]+b))
-                  time.sleep(.35)
+                  press_control(self,label,dialog,required)
               def queue_row(self,mode=None):
                   a,b=self.find('Mod / Item',required=['Mod / Item','Output','Drag and drop enabled'])
                   dest=(self.xy[0]+a,self.xy[1]+b+24)
@@ -664,6 +666,82 @@ jobs:
               print('FOREGROUND',who,kind(h),caption)
               try:inventory()
               except Exception:pass
+
+          class Method:
+              def __init__(self,s,name):
+                  self.s,self.name=s,name
+                  self.win=None
+                  self.action='waiting'
+                  self.asked=False
+                  self.get=bind(u,'GetWindow',H,H,D)
+                  self.data='count=? pid=? owner=? title=unknown visible=? enabled=? tk=? front=?'
+
+              def inspect(self,front):
+                  s=self.s
+                  handles=[]
+                  @c.WINFUNCTYPE(I,H,wt.LPARAM)
+                  def visit(h,_):
+                      if h!=s.main:handles.append(h)
+                      return 1
+                  self.data='count=? pid=? owner=? title=unknown visible=? enabled=? tk=? front=?'
+                  check(bind(u,'EnumWindows',I,type(visit),wt.LPARAM)(visit,0),'method enumeration')
+                  candidates=[h for h in handles if kind(h)=='TkTopLevel']
+                  def facts(h):
+                      if not h:return ('?','?','unknown','?','?')
+                      t=title(h)
+                      return (int(owner(h)==s.pid),int(bool(s.main) and self.get(h,4)==s.main),
+                              'match' if t=='Normal translation \u2014 Method' else 'other' if t else 'unknown',
+                              int(bool(u.IsWindowVisible(h))),int(bool(u.IsWindowEnabled(h))))
+                  rows={h:facts(h) for h in candidates}
+                  good=[h for h,row in rows.items() if row==(1,1,'match',1,1)]
+                  h=self.win or (front if front!=s.main else next(iter(good or candidates),None))
+                  row=rows[h] if h in rows else facts(h)
+                  self.data=('count=%d pid=%s owner=%s title=%s visible=%s enabled=%s'%(len(rows),*row)
+                             +' tk='+str(int(h in rows))+' front='+str(int(bool(h) and h==front)))
+                  return h if good==[h] and s.proc.poll() is None and owner(s.main)==s.pid and title(s.main)==main_title else None
+
+              def log(self,stage):
+                  print('METHOD',self.name,stage,self.data,'action='+self.action,
+                        'natural='+('UNVERIFIED' if self.asked or self.action!='natural' else 'observed'),flush=True)
+
+              def select(self,h):
+                  win=self.inspect(h)
+                  if self.win:
+                      check(win==self.win,'method changed')
+                      if h==self.s.main and self.action in ('requested','refused'):return False
+                      check(h==win,'method lost foreground')
+                  elif not win:return False
+                  elif h==self.s.main:
+                      if held() or u.GetForegroundWindow()!=h:return False
+                      self.win=win
+                      self.asked=watch.incomplete=True
+                      self.log('before')
+                      self.action='requested' if u.SetForegroundWindow(win) else 'refused'
+                      self.inspect(u.GetForegroundWindow())
+                      self.log('request')
+                      return False
+                  else:self.win=win
+                  self.action='after-request' if self.asked else 'natural'
+                  return True
+
+              def verify(self,h):
+                  check(h and h==self.win==self.inspect(h) and u.GetForegroundWindow()==h,'method identity')
+
+          def press_control(s,label,dialog,required):
+              name={'Translate everything from scratch':'full','Translate differences only':'diff'}.get(label)
+              m=s.method=Method(s,name) if dialog and name else None
+              try:
+                  a,b=s.find(label,dialog,required)
+                  pointer(s,s.h,(s.xy[0]+a,s.xy[1]+b))
+                  if m:m.log('result')
+                  time.sleep(.35)
+              except Exception:
+                  if m:
+                      try:m.inspect(u.GetForegroundWindow())
+                      except Exception:pass
+                      m.log('stop')
+                  raise
+              finally:s.method=None
 
           def resume_route():
               # INV-54. Decide before restart, before a periodic save can reorder records.
