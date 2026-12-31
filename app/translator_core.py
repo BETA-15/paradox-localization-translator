@@ -499,7 +499,7 @@ def _save_before_change(path, before, after, mod=None):
         raise ValueError(str(path))
     count, changes = _line_changes(before, after)
     folder = create_qa_repair_backup_dir(root, uuid.uuid4().hex)
-    saved = _backup_qa_repair_target(path, folder, path.parent)
+    saved = _backup_qa_repair_target(path, folder, path.parent, True)
     if saved.read_bytes() != before:
         raise OSError(str(saved))
     diff = folder / "changes.pending"
@@ -513,8 +513,8 @@ def _save_before_change(path, before, after, mod=None):
     }
     manifest = folder / "manifest.json"
     save_json(manifest, data)
-    for file in (saved, diff, manifest):
-        with file.open("rb") as stream:
+    for file in (diff, manifest):
+        with file.open("r+b") as stream:
             os.fsync(stream.fileno())
     if load_json(manifest, None) != data or path.read_bytes() != before:
         raise OSError(str(path))
@@ -4627,7 +4627,7 @@ def create_qa_repair_backup_dir(backup_root: Path, label: str = "qa_auto_repair"
 
 
 def _backup_qa_repair_target(target_path: Path, backup_dir: Path,
-                             relative_root: Optional[Path] = None) -> Path:
+                             relative_root: Optional[Path] = None, sync=False) -> Path:
     target_path = Path(target_path)
     backup_dir = Path(backup_dir)
     try:
@@ -4639,7 +4639,15 @@ def _backup_qa_repair_target(target_path: Path, backup_dir: Path,
     destination = backup_dir / "files" / relative
     destination.parent.mkdir(parents=True, exist_ok=True)
     if not destination.exists() and target_path.exists():
-        shutil.copy2(target_path, destination)
+        if sync:
+            # Flush before copying read-only permissions. Windows requires write access.
+            with target_path.open("rb") as source, destination.open("xb") as output:
+                shutil.copyfileobj(source, output)
+                output.flush()
+                os.fsync(output.fileno())
+            shutil.copystat(target_path, destination)
+        else:
+            shutil.copy2(target_path, destination)
         manifest_path = backup_dir / "manifest.json"
         manifest = load_json(manifest_path, {})
         files = list(manifest.get("files") or [])

@@ -322,15 +322,17 @@ def test_localized_error_log(monkeypatch):
     monkeypatch.setattr(main, "record_error", record)
     app = Mock()
     for lang in i18n.UI_LANGUAGES:
-        for key in ("u9.qa_repair_summary", "u9.chinese_qa_summary"):
+        for key in ("u1.auto_qa_result", "u1.processing_result", "u9.qa_repair_summary", "u9.chinese_qa_summary"):
             for errors in (0, 1, 10):
                 text = i18n.t_lang(lang, key, error_count=errors, warning_count=2,
-                                   notice_count=3, repaired_count=4, repair_attempts=5)
+                                   notice_count=3, repaired_count=4, repair_attempts=5,
+                                   errors=errors, warnings=2, notices=3, repaired=4,
+                                   mod="Error", failed=errors, jobs=2, processed=1, skipped=0)
                 record.reset_mock()
                 main.App._append_log(app, text.strip())
                 assert record.call_count == bool(errors), text
         for text in (i18n.t_lang(lang, "p0.file_error", name="a", stage="b",
-                                 error_type="OSError", action="c"), "Exception: bad input"):
+                                 error_type="Value", action="c"), "Exception: bad input"):
             record.reset_mock()
-            main.App._append_log(app, text)
+            main.App._append_log(app, text, is_error=True)
             record.assert_called_once()

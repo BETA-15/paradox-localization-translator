@@ -2348,6 +2348,33 @@ def _save_editor(action):
     return save
 
 
+def _summary_patterns():
+    from string import Formatter
+    for lang in i18n.UI_LANGUAGES:
+        for key in ("u1.auto_qa_result", "u1.processing_result",
+                    "u9.qa_repair_summary", "u9.chinese_qa_summary"):
+            parts = []
+            for literal, field, _, _ in Formatter().parse(i18n.lookup(key, lang).strip()):
+                parts.append(re.escape(literal))
+                if field in ("errors", "error_count", "failed"):
+                    parts.append(r"(?P<count>\d+)")
+                elif field:
+                    parts.append(r".*" if field == "mod" else r"\d+")
+            yield re.compile("".join(parts))
+
+
+_SUMMARY_PATTERNS = tuple(_summary_patterns())
+
+
+def _log_is_error(text):
+    line = text.strip()
+    for pattern in _SUMMARY_PATTERNS:
+        match = pattern.fullmatch(line)
+        if match:
+            return int(match["count"]) > 0
+    return any(token in line.lower() for token in ("エラー", "失敗", "error", "exception", "traceback"))
+
+
 class App(BaseTk):
     def __init__(self):
         super().__init__()
@@ -14115,10 +14142,11 @@ class App(BaseTk):
         if not path: return
         self._open_path(path)
 
-    def _append_log(self,text):
+    def _append_log(self,text, *, is_error=None):
         self.log.config(state="normal"); self.log.insert("end",text+"\n"); self.log.see("end"); self.log.config(state="disabled")
-        low=str(text).lower()
-        if any(token in low for token in ("エラー", "失敗", "error", "exception", "traceback")):
+        if is_error is None:
+            is_error = _log_is_error(str(text))
+        if is_error:
             record_error("GUI log", detail=str(text))
 
     def _clear_log(self):
@@ -14318,7 +14346,7 @@ class App(BaseTk):
                     elif payload.get("kind")=="encoding_recovered":
                         self._append_log(i18n.t('p0.auto_repair_utf_8_bom', name=Path(payload.get('file','')).name, detected_encoding=payload.get('detected_encoding','')))
                     elif payload.get("kind")=="file_error":
-                        self._append_log(payload.get('source_error') or i18n.t('p0.file_error', name=Path(payload.get('file','')).name, stage=payload.get('stage',''), error_type=payload.get('error_type',''), action=payload.get('action','')))
+                        self._append_log(payload.get('source_error') or i18n.t('p0.file_error', name=Path(payload.get('file','')).name, stage=payload.get('stage',''), error_type=payload.get('error_type',''), action=payload.get('action','')), is_error=True)
                 elif kind=="chinese_queue_status":
                     item_id,status=payload
                     item=app_state.queue_item_by_id(self.chinese_queue_items,item_id)
@@ -14340,7 +14368,9 @@ class App(BaseTk):
                         self.chinese_progress_var.set(i18n.t('p0.queue_file_lines', value=self.chinese_queue_index+1, count=len(self.chinese_queue_items), file_no=payload.get('file_no',0), file_total=payload.get('file_total',0), done=done, total=total))
                         self._append_chinese_log(i18n.t('p0.translating_lines', name=Path(payload.get('file','')).name, done=done, total=total))
                     elif payload.get("kind")=="file_error":
-                        self._append_chinese_log(payload.get("source_error") or f"{payload.get('file', '')} {payload.get('message', '')}")
+                        message = payload.get("source_error") or f"{payload.get('file', '')} {payload.get('message', '')}"
+                        self._append_chinese_log(message)
+                        record_error("GUI log", detail=str(message))
                     elif payload.get("kind")=="file_preserved":
                         self._append_chinese_log(payload["message"])
                     elif payload.get("kind")=="file_done":
